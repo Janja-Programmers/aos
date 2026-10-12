@@ -4,8 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from app import worker
-from app.config import get_settings
+from app import config, worker
 
 
 def test_s3_configuration_is_provider_neutral(monkeypatch):
@@ -15,19 +14,19 @@ def test_s3_configuration_is_provider_neutral(monkeypatch):
     monkeypatch.setenv("AOS_OBJECT_STORAGE_SECURE", "true")
     monkeypatch.setenv("AOS_OBJECT_STORAGE_REGION", "fsn1")
     monkeypatch.setenv("AOS_OBJECT_STORAGE_PATH_STYLE", "false")
-    config = get_settings()
+    config = config.get_settings()
     assert config.object_storage_endpoint == "fsn1.your-objectstorage.com"
     assert config.object_storage_secure
     assert config.object_storage_region == "fsn1"
     assert not config.object_storage_path_style
     assert config.object_storage_access_key == "test-key"
-    assert config.object_storage_secret_key == "test-secret"
+    assert config.object_storage_secret_key == "test-secret"  # pragma: allowlist secret
 
 
 @pytest.mark.parametrize("path_style", [True, False])
 def test_s3_client_addressing_modes_without_network(monkeypatch, path_style):
     config = replace(
-        get_settings(),
+        config.get_settings(),
         object_storage_endpoint="minio:9000" if path_style else "fsn1.your-objectstorage.com",
         object_storage_access_key="key",  # pragma: allowlist secret
         object_storage_secret_key="secret",  # pragma: allowlist secret
@@ -41,7 +40,7 @@ def test_s3_client_addressing_modes_without_network(monkeypatch, path_style):
 
 
 def test_s3_client_requires_credentials(monkeypatch):
-    config = replace(get_settings(), object_storage_access_key="", object_storage_secret_key="")
+    config = replace(config.get_settings(), object_storage_access_key="", object_storage_secret_key="")
     monkeypatch.setattr(worker, "get_settings", lambda: config)
     with pytest.raises(worker.VideoProcessingError, match="Object storage credentials"):
         worker._object_storage_client()
