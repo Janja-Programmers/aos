@@ -28,13 +28,13 @@ def test_s3_configuration_is_provider_neutral(monkeypatch):
 @pytest.mark.parametrize("path_style", [True, False])
 def test_s3_client_addressing_modes_without_network(monkeypatch, path_style):
 	config = replace(
-	    storage_config.get_settings(),
-	    object_storage_endpoint="minio:9000" if path_style else "fsn1.your-objectstorage.com",
-	    object_storage_access_key="key",  # pragma: allowlist secret
-	    object_storage_secret_key="secret",  # pragma: allowlist secret
-	    object_storage_secure=not path_style,
-	    object_storage_region="" if path_style else "fsn1",
-	    object_storage_path_style=path_style,
+		storage_config.get_settings(),
+		object_storage_endpoint="minio:9000" if path_style else "fsn1.your-objectstorage.com",
+		object_storage_access_key="key",  # pragma: allowlist secret
+		object_storage_secret_key="secret",  # pragma: allowlist secret
+		object_storage_secure=not path_style,
+		object_storage_region="" if path_style else "fsn1",
+		object_storage_path_style=path_style,
 	)
 	monkeypatch.setattr(worker, "get_settings", lambda: config)
 	client = worker._object_storage_client()
@@ -47,4 +47,4 @@ def test_s3_client_requires_credentials(monkeypatch):
 	)
 	monkeypatch.setattr(worker, "get_settings", lambda: config)
 	with pytest.raises(worker.VideoProcessingError, match="Object storage credentials"):
-	    worker._object_storage_client()
+		worker._object_storage_client()
