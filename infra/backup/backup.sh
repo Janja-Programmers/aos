@@ -51,7 +51,7 @@ case "${BACKUP_LOCAL_RETENTION_MODE,,}" in
   *) echo "Unsupported BACKUP_LOCAL_RETENTION_MODE. Use encrypted-artifact or plaintext-development." >&2; exit 1 ;;
 esac
 WORK_DIR="${BACKUP_DIR}/.work"
-STOPPED_SERVICES=()
+RECOVERY_SERVICES=()
 
 log() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*"; }
 is_true() { [[ "${1,,}" == "true" || "$1" == "1" || "${1,,}" == "yes" ]]; }
@@ -64,9 +64,20 @@ compose() {
 cleanup() {
   local exit_code=$?
   trap - EXIT INT TERM 2>/dev/null || true
-  if ((${#STOPPED_SERVICES[@]})); then
-    log "Restarting quiesced services: ${STOPPED_SERVICES[*]}"
-    compose start "${STOPPED_SERVICES[*]}" >/dev/null 2>&1 || true
+  if ((${#RECOVERY_SERVICES[@]})); then
+    local service id
+    for service in "${RECOVERY_SERVICES[@]}"; do
+      log "Restoring originally running service: $service"
+      if ! compose start "$service" >/dev/null; then
+        echo "ERROR: Failed to restart $service after backup." >&2
+        exit_code=1
+      fi
+      id="$(compose ps -q "$service")" || id=""
+      if [[ -z "$id" ]] || [[ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" != "true" ]]; then
+        echo "ERROR: Service $service is not running after recovery." >&2
+        exit_code=1
+      fi
+    done
   fi
   rm -rf "$WORK_DIR"
   if [[ "${BACKUP_LOCAL_RETENTION_MODE,,}" == "encrypted-artifact" || $exit_code -ne 0 ]]; then
@@ -140,9 +151,19 @@ if is_true "$QUIESCE_DOCKER_VOLUMES"; then
   is_true "$INCLUDE_MINIO_DATA" && services+=(minio)
   is_true "$INCLUDE_NOMINATIM_DATA" && services+=(nominatim)
   if ((${#services[@]})); then
+    # Register recovery obligations before any stop; failures can be partial.
+    for service in "${services[@]}"; do
+      id="$(compose ps -q "$service")"
+      [[ -n "$id" ]] || { echo "Missing service container: $service" >&2; exit 1; }
+      running="$(docker inspect --format '{{.State.Running}}' "$id")"
+      case "$running" in
+        true) RECOVERY_SERVICES+=("$service") ;;
+        false) ;;
+        *) echo "Unobservable service state: $service" >&2; exit 1 ;;
+      esac
+    done
     log "Quiescing Docker services: ${services[*]}"
     compose stop "${services[*]}"
-    STOPPED_SERVICES=("${services[@]}")
   fi
 fi
 
