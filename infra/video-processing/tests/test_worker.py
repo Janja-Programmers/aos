@@ -68,7 +68,7 @@ def configure_boundaries(monkeypatch, tmp_path):
 	work_dir.mkdir()
 	uploads = []
 	monkeypatch.setattr(worker, "get_settings", settings)
-	monkeypatch.setattr(worker, "_minio_client", object)
+	monkeypatch.setattr(worker, "_object_storage_client", object)
 	monkeypatch.setattr(worker.tempfile, "mkdtemp", lambda **_kwargs: str(work_dir))
 	monkeypatch.setattr(worker.uuid, "uuid4", lambda: SimpleNamespace(hex="fixed-version"))
 	monkeypatch.setattr(
