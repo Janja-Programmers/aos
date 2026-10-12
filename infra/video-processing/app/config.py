@@ -78,12 +78,12 @@ class Settings:
     request_secret: str = field(default=_clean(os.getenv("VIDEO_SERVICE_SECRET"), ""), repr=False)
     callback_secret: str = field(default=_clean(os.getenv("VIDEO_SERVICE_CALLBACK_SECRET"), ""), repr=False)
 
-    object_storage_endpoint: str = _clean(os.getenv("AOS_OBJECT_STORAGE_ENDPOINT"), "minio:9000")
-    object_storage_access_key: str = field(default=_clean(os.getenv("AOS_OBJECT_STORAGE_ACCESS_KEY"), ""), repr=False)
-    object_storage_secret_key: str = field(default=_clean(os.getenv("AOS_OBJECT_STORAGE_SECRET_KEY"), ""), repr=False)
-    object_storage_secure: bool = _bool("AOS_OBJECT_STORAGE_SECURE", False)
-    object_storage_region: str = _clean(os.getenv("AOS_OBJECT_STORAGE_REGION"))
-    object_storage_path_style: bool = _bool("AOS_OBJECT_STORAGE_PATH_STYLE", True)
+    object_storage_endpoint: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_ENDPOINT"), "minio:9000"))
+    object_storage_access_key: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_ACCESS_KEY"), ""), repr=False)
+    object_storage_secret_key: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_SECRET_KEY"), ""), repr=False)
+    object_storage_secure: bool = field(default_factory=lambda: _bool("AOS_OBJECT_STORAGE_SECURE", False))
+    object_storage_region: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_REGION")))
+    object_storage_path_style: bool = field(default_factory=lambda: _bool("AOS_OBJECT_STORAGE_PATH_STYLE", True))
 
     max_duration_seconds: int = _int("VIDEO_MAX_DURATION_SECONDS", 600, min_value=1, max_value=3600)
     max_input_bytes: int = _int("VIDEO_MAX_INPUT_BYTES", 536870912, min_value=1048576, max_value=2147483648)
