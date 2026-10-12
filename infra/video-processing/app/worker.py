@@ -30,16 +30,22 @@ class VideoProcessingError(Exception):
 	pass
 
 
-def _minio_client() -> Minio:
+def _object_storage_client() -> Minio:
 	settings = get_settings()
-	if not settings.minio_access_key or not settings.minio_secret_key:
-		raise VideoProcessingError("MinIO credentials are missing")
-	return Minio(
-		endpoint=settings.minio_endpoint,
-		access_key=settings.minio_access_key,
-		secret_key=settings.minio_secret_key,
-		secure=settings.minio_secure,
+	if not settings.object_storage_access_key or not settings.object_storage_secret_key:
+		raise VideoProcessingError("Object storage credentials are missing")
+	client = Minio(
+		endpoint=settings.object_storage_endpoint,
+		access_key=settings.object_storage_access_key,
+		secret_key=settings.object_storage_secret_key,
+		secure=settings.object_storage_secure,
+		region=settings.object_storage_region or None,
 	)
+	base_url = getattr(client, "_base_url", None)
+	if base_url is None or not hasattr(base_url, "virtual_style_flag"):
+		raise VideoProcessingError("S3 SDK does not expose URL addressing configuration")
+	base_url.virtual_style_flag = not settings.object_storage_path_style
+	return client
 
 
 def _download_object(client: Minio, *, bucket: str, object_key: str, destination: str, max_bytes: int) -> None:
@@ -604,7 +610,7 @@ def _failure_payload(payload: dict[str, Any], error: str) -> dict[str, Any]:
 
 def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 	settings = get_settings()
-	client = _minio_client()
+	client = _object_storage_client()
 	work_dir = tempfile.mkdtemp(prefix="aos_video_")
 	try:
 		short_id = str(payload.get("short_id") or "").strip()
