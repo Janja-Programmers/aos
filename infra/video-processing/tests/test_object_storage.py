@@ -4,8 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from app import worker
-from app import config as storage_config
+from app import config as storage_config, worker
 
 
 def test_s3_configuration_is_provider_neutral(monkeypatch):
