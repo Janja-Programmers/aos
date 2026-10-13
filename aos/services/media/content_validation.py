@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import zipfile
 import os
 import re
 import unicodedata
@@ -133,8 +134,14 @@ def sniff_content_type(head: bytes) -> str | None:
         return "image/png"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
-    if data.startswith(b"%PDF-"):
+    if b"%PDF-" in data[:1024] and data[:1024].split(b"%PDF-", 1)[0].strip(b"\x00\r\n\t ") == b"":
         return "application/pdf"
+    if data.startswith(b"{\\rtf"):
+        return "application/rtf"
+    if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        return "application/x-ole-storage"
+    if data.startswith(b"PK\x03\x04"):
+        return "application/zip"
     if len(data) >= 12 and data[4:8] == b"ftyp":
         brand = data[8:12]
         if brand == b"qt  ":
@@ -161,6 +168,75 @@ def sniff_content_type(head: bytes) -> str | None:
     if data.startswith(b"#!") or data.startswith(b"MZ") or data.startswith(b"\x7fELF"):
         return "application/x-executable"
     return None
+
+
+def validate_chat_document_bytes(*, data: bytes, filename: str, claimed_content_type: str) -> str:
+    """Verify chat documents with bounded archive inspection, not an extension-only decision.
+
+    ZIP-based Office/OpenDocument formats must contain the format's expected
+    package markers. Reject encrypted entries, macros, ZIP bombs and path traversal.
+    """
+    from aos.services.media.media_purposes import CHAT_DOCUMENT_MIME_BY_EXTENSION
+
+    extension = os.path.splitext(filename)[1].lower()
+    expected = CHAT_DOCUMENT_MIME_BY_EXTENSION.get(extension)
+    if not expected:
+        raise MediaContentValidationError("Document extension is not supported.", code="UNSUPPORTED_MEDIA_TYPE")
+    claimed = normalize_content_type(claimed_content_type)
+    aliases = {"application/x-pdf": "application/pdf", "application/x-rtf": "application/rtf",
+               "text/rtf": "application/rtf", "application/vnd.ms-office": "application/x-ole-storage"}
+    claimed = aliases.get(claimed, claimed)
+    # Generic binary uploads occur on some browsers, but specific conflicting
+    # MIME claims are never silently accepted.
+    if claimed not in {expected, "application/octet-stream", "application/zip", "application/x-ole-storage"}:
+        raise MediaContentValidationError("Document MIME type and extension differ.", code="CONTENT_TYPE_MISMATCH")
+    if expected == "application/pdf":
+        if b"%PDF-" not in data[:1024]:
+            raise MediaContentValidationError("Invalid PDF header.", code="INVALID_FILE")
+        return expected
+    if expected in {"application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"}:
+        if not data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            raise MediaContentValidationError("Invalid legacy Office document header.", code="INVALID_FILE")
+        return expected
+    if expected == "application/rtf":
+        if not data.startswith(b"{\\rtf"):
+            raise MediaContentValidationError("Invalid RTF document.", code="INVALID_FILE")
+        return expected
+    if expected in {"text/plain", "text/csv"}:
+        if b"\x00" in data or any(c in data for c in (b"<script", b"<?php")):
+            raise MediaContentValidationError("Unsafe text document content.", code="INVALID_FILE")
+        try:
+            data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise MediaContentValidationError("Text documents must be UTF-8.", code="INVALID_FILE") from exc
+        return expected
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if not entries or len(entries) > 2048:
+                raise ValueError("Invalid package structure")
+            names = set()
+            total = 0
+            for entry in entries:
+                name = entry.filename
+                if name.startswith("/") or "\\" in name or ".." in name.split("/") or entry.flag_bits & 1:
+                    raise ValueError("Unsafe package entry")
+                if any(part.lower() in {"vbaproject.bin", "activex"} for part in name.split("/")):
+                    raise ValueError("Active content is not allowed")
+                total += entry.file_size
+                if total > 200 * 1024 * 1024 or (entry.file_size > 1048576 and entry.file_size > 100 * max(entry.compress_size, 1)):
+                    raise ValueError("Excessive uncompressed size")
+                names.add(name)
+            if expected.startswith("application/vnd.openxmlformats-"):
+                folder = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx": "ppt/presentation.xml"}[extension]
+                if "[Content_Types].xml" not in names or folder not in names:
+                    raise ValueError("Office package structure does not match extension")
+            else:
+                if "mimetype" not in names or archive.read("mimetype") != expected.encode("ascii"):
+                    raise ValueError("OpenDocument package type does not match extension")
+    except (zipfile.BadZipFile, RuntimeError, ValueError, OSError) as exc:
+        raise MediaContentValidationError("Invalid or unsafe document package.", code="INVALID_FILE") from exc
+    return expected
 
 
 def validate_magic_type(

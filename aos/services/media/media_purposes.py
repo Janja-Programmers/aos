@@ -20,6 +20,25 @@ SHORT_RAW_VIDEO_TYPES = VIDEO_TYPES | frozenset({"video/webm"})
 SHORT_RAW_VIDEO_EXTENSIONS = VIDEO_EXTENSIONS | frozenset({".webm"})
 AUDIO_EXTENSIONS = frozenset({".mp3", ".m4a", ".aac", ".wav", ".ogg"})
 DOCUMENT_EXTENSIONS = frozenset({".pdf"})
+# Chat files deliberately do not expand verification-document permissions.
+CHAT_DOCUMENT_MIME_BY_EXTENSION = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+    ".txt": "text/plain",
+    ".csv": "text/csv",
+    ".rtf": "application/rtf",
+}
+CHAT_DOCUMENT_TYPES = frozenset(CHAT_DOCUMENT_MIME_BY_EXTENSION.values())
+CHAT_DOCUMENT_EXTENSIONS = frozenset(CHAT_DOCUMENT_MIME_BY_EXTENSION)
+
 HLS_TYPES = frozenset({"application/vnd.apple.mpegurl", "application/x-mpegURL"})
 HLS_EXTENSIONS = frozenset({".m3u8"})
 JSON_TYPES = frozenset({"application/json"})
@@ -212,8 +231,8 @@ MEDIA_PURPOSES: dict[str, MediaPurpose] = {
         bucket_type="private",
         prefix="chat/attachments",
         visibility="Private",
-        allowed_content_types=frozenset({*IMAGE_TYPES, *VIDEO_TYPES, *AUDIO_TYPES, *DOCUMENT_TYPES}),
-        allowed_extensions=frozenset({*IMAGE_EXTENSIONS, *VIDEO_EXTENSIONS, *AUDIO_EXTENSIONS, *DOCUMENT_EXTENSIONS}),
+        allowed_content_types=frozenset({*IMAGE_TYPES, *VIDEO_TYPES, *AUDIO_TYPES, *CHAT_DOCUMENT_TYPES}),
+        allowed_extensions=frozenset({*IMAGE_EXTENSIONS, *VIDEO_EXTENSIONS, *AUDIO_EXTENSIONS, *CHAT_DOCUMENT_EXTENSIONS}),
         max_size_bytes=50 * 1024 * 1024,
         media_kind="mixed",
         max_items_per_resource=10,

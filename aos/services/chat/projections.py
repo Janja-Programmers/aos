@@ -96,6 +96,10 @@ def fetch_attachments(message_ids: Iterable[str], *, viewer: str) -> dict[str, l
     except Exception:
         frappe.log_error("Chat attachment URL projection failed.", "AOS Chat Media Projection")
         urls = {}
+    try:
+        thumbnails = MediaService().get_chat_video_thumbnail_url_map(media_ids, user=viewer) if media_ids else {}
+    except Exception:
+        thumbnails = {}
     result: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         media_id = str(row.media or "")
@@ -115,6 +119,7 @@ def fetch_attachments(message_ids: Iterable[str], *, viewer: str) -> dict[str, l
                 "width": media.width,
                 "height": media.height,
                 "duration_seconds": media.duration_seconds,
+                "thumbnail_url": thumbnails.get(media_id),
             }
         )
     return result

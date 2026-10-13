@@ -5,6 +5,7 @@ from __future__ import annotations
 import frappe
 
 from aos.services.media.media_service import MediaService
+from aos.services.storage.base import StorageNotFoundError
 from aos.services.media.background_processing import MediaProcessingService
 from aos.utils.aos_config import get_env_int
 
@@ -80,3 +81,48 @@ def cleanup_media_objects() -> int:
     except Exception:
         frappe.log_error(frappe.get_traceback(), "AOS Media Cleanup Failed")
         return 0
+
+
+def generate_chat_video_thumbnail(media_id: str) -> str:
+    """Best-effort idempotent thumbnail derivation for private Chat videos.
+
+    The derivative is never public and is only signed after checking permission
+    on the parent message. FFmpeg receives a local file, never a remote URL.
+    """
+    import os
+    import subprocess
+    import tempfile
+
+    service = MediaService()
+    doc = service.get_media_doc(media_id)
+    if str(doc.purpose) != "chat_attachment" or not str(doc.content_type).startswith("video/"):
+        return "not_video"
+    if str(doc.status) not in {"Uploaded", "Attached"}:
+        return "not_ready"
+    derived_key = f"{doc.object_key}.thumbnail.jpg"
+    try:
+        service.storage.stat_object(doc.bucket, derived_key)
+        return "exists"
+    except StorageNotFoundError:
+        pass
+    with tempfile.TemporaryDirectory(prefix="aos-chat-thumb-") as workdir:
+        source = os.path.join(workdir, "source.video")
+        dest = os.path.join(workdir, "thumbnail.jpg")
+        # Chat video policy enforces a 50 MiB bound before this task is queued.
+        payload = service.storage.get_bytes(doc.bucket, doc.object_key, max_bytes=50 * 1024 * 1024)
+        with open(source, "wb") as stream:
+            stream.write(payload)
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+             "-i", source, "-frames:v", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease",
+             "-q:v", "4", dest],
+            check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        with open(dest, "rb") as stream:
+            thumbnail = stream.read(1024 * 1024 + 1)
+        if not thumbnail or len(thumbnail) > 1024 * 1024:
+            raise ValueError("Chat thumbnail exceeds output size limits")
+        service.storage.put_bytes(
+            bucket=doc.bucket, object_key=derived_key, data=thumbnail, content_type="image/jpeg"
+        )
+    return "generated"

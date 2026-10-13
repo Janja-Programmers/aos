@@ -26,8 +26,9 @@ from aos.services.media.content_validation import (
     validate_filename_extension,
     validate_image_bytes,
     validate_magic_type,
+    validate_chat_document_bytes,
 )
-from aos.services.media.media_purposes import MediaPurpose, get_media_purpose
+from aos.services.media.media_purposes import MediaPurpose, get_media_purpose, CHAT_DOCUMENT_EXTENSIONS
 from aos.services.media.observability import media_log
 from aos.services.media.resource_authorization import (
     ResourceAuthorizationError,
@@ -874,6 +875,18 @@ class MediaService:
             raise
 
         self._cleanup_staging_after_finalize(doc)
+        if policy.key == "chat_attachment" and str(validated.content_type).startswith("video/"):
+            try:
+                frappe.enqueue(
+                    "aos.tasks.media.generate_chat_video_thumbnail",
+                    media_id=doc.name,
+                    queue="long",
+                    timeout=300,
+                    enqueue_after_commit=True,
+                    job_id=f"aos-chat-thumbnail-{doc.name}",
+                )
+            except Exception:
+                frappe.log_error("Unable to enqueue chat video thumbnail", "AOS Media Thumbnail")
         media_log(
             "upload_completed",
             media_id=doc.name,
@@ -1247,6 +1260,33 @@ class MediaService:
             except StorageUnavailableError:
                 continue
         return result
+
+    def get_chat_video_thumbnail_url_map(self, media_ids: Iterable[str], *, user: str) -> dict[str, str]:
+        """Sign only existing derived thumbnails whose parent is readable by this user."""
+        # The same attachment permission SQL is used as for video URLs;
+        # never authorize derivative keys independently of their parent message.
+        authorized = self.get_chat_attachment_url_map(media_ids, user=user)
+        if not authorized:
+            return {}
+        rows = frappe.get_all(
+            "AOS Media Object", filters={"name": ["in", list(authorized)]},
+            fields=["name", "bucket", "object_key", "content_type"],
+            limit=len(authorized),
+        )
+        urls = {}
+        minutes = self._normalize_download_expiry(None)
+        for row in rows:
+            if not str(row.content_type or "").startswith("video/"):
+                continue
+            thumbnail_key = f"{row.object_key}.thumbnail.jpg"
+            try:
+                self.storage.stat_object(row.bucket, thumbnail_key)
+                urls[str(row.name)] = self.storage.presigned_get_url(
+                    row.bucket, thumbnail_key, expiry_minutes=minutes
+                )
+            except (StorageNotFoundError, StorageUnavailableError):
+                continue
+        return urls
 
     def get_chat_group_avatar_url_map(
         self,
@@ -2300,11 +2340,17 @@ class MediaService:
         finalized_bytes: bytes | None = None
         try:
             head = self.storage.get_range(bucket, object_key, length=64 * 1024)
-            detected = validate_magic_type(
-                head=head,
-                claimed_content_type=claimed,
-                allowed_content_types=purpose_rule.allowed_content_types,
-            )
+            if purpose_rule.key == "chat_attachment" and os.path.splitext(str(doc.original_filename or ""))[1].lower() in CHAT_DOCUMENT_EXTENSIONS:
+                document_bytes = self.storage.get_bytes(bucket, object_key, max_bytes=purpose_rule.max_size_bytes)
+                detected = validate_chat_document_bytes(
+                    data=document_bytes, filename=str(doc.original_filename or ""), claimed_content_type=claimed
+                )
+            else:
+                detected = validate_magic_type(
+                    head=head,
+                    claimed_content_type=claimed,
+                    allowed_content_types=purpose_rule.allowed_content_types,
+                )
             width = None
             height = None
             duration_seconds = None
@@ -2525,6 +2571,8 @@ class MediaService:
         upload_key = str(getattr(doc, "upload_object_key", "") or "")
         if upload_bucket and upload_key:
             identities.add((upload_bucket, upload_key))
+        if str(getattr(doc, "purpose", "")) == "chat_attachment" and str(getattr(doc, "content_type", "")).startswith("video/"):
+            identities.add((str(doc.bucket or ""), f"{doc.object_key}.thumbnail.jpg"))
         for bucket, object_key in identities:
             if bucket and object_key:
                 self.storage.delete_object(bucket, object_key)
