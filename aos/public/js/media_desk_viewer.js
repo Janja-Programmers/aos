@@ -106,10 +106,39 @@
     void display(content, items[0]);
   }
   function refresh(frm) {
-    if (frm.is_new()) return;
+    if (!frm || frm.is_new()) return;
     const items = entries(frm.doctype, frm.doc);
-    if (!items.length || !(frm.perm && frm.perm[0] && frm.perm[0].read)) return;
-    frm.add_custom_button(__("View Media"), () => openEntries(items), __("Media"));
+    // Backend get_media_url remains the final authority; do not hide the
+    // entire viewer based on potentially stale client-side permission data.
+    frm.remove_custom_button(__("View Media"), __("Media"));
+    if (items.length) {
+      frm.add_custom_button(__("View Media"), () => openEntries(entries(frm.doctype, frm.doc)), __("Media"));
+    }
+    // Evidence must be discoverable on the verification form itself, not
+    // concealed solely inside Frappe's custom-button overflow menu.
+    if (frm.doctype === "AOS Verification Request") {
+      const target = frm.fields_dict && frm.fields_dict.verification_documents;
+      const wrapper = target && target.$wrapper && target.$wrapper[0];
+      if (!wrapper) return;
+      let panel = wrapper.querySelector(".aos-verification-media-panel");
+      if (!panel) {
+        panel = node("div", { class: "aos-verification-media-panel", style: "margin:12px 0;padding:12px;border:1px solid var(--border-color);border-radius:6px" });
+        wrapper.appendChild(panel);
+      }
+      panel.replaceChildren();
+      panel.appendChild(node("h5", {}, __("Verification document previews")));
+      if (!items.length) {
+        panel.appendChild(node("p", {class:"text-muted"}, __("No uploaded documents are attached to this request.")));
+        return;
+      }
+      const buttons = node("div", {style:"display:flex;flex-wrap:wrap;gap:8px"});
+      for (const entry of items) {
+        const button = node("button", {type:"button",class:"btn btn-default btn-sm"}, `${__("View")} · ${entry.label}`);
+        button.addEventListener("click", () => openEntries([entry]));
+        buttons.appendChild(button);
+      }
+      panel.appendChild(buttons);
+    }
   }
   globalThis.AOSMediaDeskViewer = Object.freeze({ refresh, openEntries });
   Object.keys(MODEL).forEach(doctype => {

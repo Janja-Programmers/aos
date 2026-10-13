@@ -15,6 +15,9 @@
   }
   frappe.ui.form.on("AOS Short", {
     refresh(frm) {
+      frappe.require("/assets/aos/js/media_desk_viewer.js", () => {
+        if (globalThis.AOSMediaDeskViewer) globalThis.AOSMediaDeskViewer.refresh(frm);
+      });
       clear(frm);
       if (frm.is_new() || !canWrite(frm) || frm.doc.lifecycle_status === "Deleted") return;
       if (["Pending", "Rejected", "Hidden"].includes(String(frm.doc.moderation_status || "")) && ["Ready", "Not Required"].includes(String(frm.doc.processing_status || ""))) {
