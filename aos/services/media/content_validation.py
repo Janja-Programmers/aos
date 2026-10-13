@@ -196,7 +196,7 @@ def validate_chat_document_bytes(*, data: bytes, filename: str, claimed_content_
         return expected
     if expected in {"application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"}:
         if not data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
-            raise MediaContentValidationError("Invalid legacy Office document header.", code="INVALID_FILE")
+            raise MediaContentValidationError("Invalid binary Office document header.", code="INVALID_FILE")
         return expected
     if expected == "application/rtf":
         if not data.startswith(b"{\\rtf"):
