@@ -369,6 +369,7 @@
     refresh(frm) {
       renderUploader(frm);
       resolvePreview(frm);
+      frappe.require("/assets/aos/js/media_desk_viewer.js", () => globalThis.AOSMediaDeskViewer.refresh(frm));
     },
     image_media(frm) {
       renderUploader(frm);

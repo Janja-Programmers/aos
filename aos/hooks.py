@@ -44,6 +44,14 @@ app_license = "mit"
 
 # include js in doctype views
 doctype_js = {
+	"AOS Verification Request": "public/js/media_desk_viewer.js",
+	"AOS Ad": "public/js/media_desk_viewer.js",
+	"AOS Review": "public/js/media_desk_viewer.js",
+	"AOS Short": "public/js/media_desk_viewer.js",
+	"AOS Live Stream": "public/js/media_desk_viewer.js",
+	"AOS Seller": "public/js/media_desk_viewer.js",
+	"AOS Profile": "public/js/media_desk_viewer.js",
+	"AOS Media Processing Job": "public/js/media_desk_viewer.js",
 	"AOS User Report": "public/js/report_review.js",
 	"AOS Ad Report": "public/js/report_review.js",
 	"AOS Short Report": "public/js/report_review.js",

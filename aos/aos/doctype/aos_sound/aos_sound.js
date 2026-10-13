@@ -60,7 +60,10 @@
   }
 
   frappe.ui.form.on("AOS Sound", {
-    refresh: render,
+    refresh(frm) {
+      render(frm);
+      frappe.require("/assets/aos/js/media_desk_viewer.js", () => globalThis.AOSMediaDeskViewer.refresh(frm));
+    },
     sound_media: render,
     duration_seconds: render,
   });

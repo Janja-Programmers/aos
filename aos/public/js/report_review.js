@@ -88,6 +88,16 @@
 
   function render(frm) {
     clear(frm);
+    const target = {
+      "AOS Ad Report": ["ad", "AOS Ad"],
+      "AOS Short Report": ["short", "AOS Short"],
+      "AOS Review Report": ["review", "AOS Review"],
+    }[frm.doctype];
+    if (!frm.is_new() && target && frm.doc[target[0]] && frm.perm && frm.perm[0] && frm.perm[0].read) {
+      frm.add_custom_button(__("View Reported Content"), () => {
+        frappe.set_route("Form", target[1], frm.doc[target[0]]);
+      }, __("Media"));
+    }
     if (frm.is_new() || busy.has(frm) || !canWrite(frm) || String(frm.doc.status || "") !== "Reviewing") return;
     frm.add_custom_button(__("Resolve Report"), () => resolve(frm), GROUP);
     frm.add_custom_button(__("Reject Report"), () => reject(frm), GROUP);
