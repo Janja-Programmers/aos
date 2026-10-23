@@ -13,7 +13,7 @@ from aos.services.shorts.identity import SHORT_ID_RE
 
 VALID_MESSAGE_TYPES = {"text", "media", "ad", "short", "live", "mixed", "system"}
 IMMUTABLE_REFERENCE_FIELDS = [
-    "conversation", "sender", "message_type", "ad", "short", "live", "reply_to_message",
+    "conversation", "sender", "message_type", "system_event", "ad", "short", "live", "reply_to_message",
 ]
 SYSTEM_MANAGED_FIELDS = [
     "is_forwarded", "forwarded_from_message", "forwarded_from_conversation", "is_edited", "edited_at",

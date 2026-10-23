@@ -19,6 +19,7 @@ from aos.services.chat.errors import ChatError
 from aos.services.chat.events import publish_after_commit
 from aos.services.chat.lock import authorize_locked_conversation, credential_state, token_valid
 from aos.services.chat.system_messages import display_name, format_display_names, group_system_message
+from aos.services.chat.system_event_text import render_system_event
 from aos.services.chat.membership import (
     ACTIVE,
     GROUP,
@@ -83,13 +84,15 @@ def _group_avatar_url_map(conversations: list[Any], *, user: str) -> dict[str, s
         return {}
 
 
-def _last_message_preview(row: Any) -> str | None:
+def _last_message_preview(row: Any, *, viewer: str) -> str | None:
     if not getattr(row, "last_visible_message", None):
         return None
     if int(getattr(row, "last_visible_deleted", 0) or 0):
         return "This message was deleted"
     content = str(getattr(row, "last_visible_content", "") or "").strip()
     if content:
+        if getattr(row, "last_visible_type", None) == "system":
+            return render_system_event(getattr(row, "last_visible_system_event", None), viewer=viewer, fallback=content)
         return content
     if getattr(row, "last_visible_short", None):
         return "[Short]"
@@ -146,7 +149,7 @@ def _serialize_conversation_rows(rows: list[Any], *, current_user: str) -> list[
             "my_role": my_member.role if my_member else getattr(row, "role", None),
             "unread_count": int(getattr(row, "unread_count", 0) or 0),
             "is_locked": bool(int(getattr(row, "is_locked", 0) or 0)),
-            "last_message": _last_message_preview(row),
+            "last_message": _last_message_preview(row, viewer=current_user),
             "last_message_id": getattr(row, "last_visible_message", None),
             "last_message_at": getattr(row, "last_visible_message_at", None),
             "last_sender": public_account_id_for_user(getattr(row, "last_visible_sender", None)),
@@ -194,7 +197,7 @@ def _conversation_list_query(*, user: str, locked: bool, limit: int, cursor: str
                c.participant_count, c.membership_version, c.last_message, c.last_message_at, c.last_sender,
                cp.role, cp.unread_count, cp.is_locked, cp.last_visible_message,
                cp.last_visible_message_at, cp.last_visible_sender,
-               m.content AS last_visible_content, m.message_type AS last_visible_type,
+               m.content AS last_visible_content, m.system_event AS last_visible_system_event, m.message_type AS last_visible_type,
                m.ad AS last_visible_ad, m.short AS last_visible_short, m.live AS last_visible_live,
                m.call_id AS last_visible_call_id, m.has_attachments AS last_visible_has_attachments,
                m.deleted_for_everyone AS last_visible_deleted
@@ -269,7 +272,7 @@ def open_conversation_impl(**kwargs):
         SELECT c.name, c.conversation_type, c.title, c.avatar_media, c.created_by, c.participant_count,
                c.membership_version, c.last_message, c.last_message_at, c.last_sender,
                cp.role, cp.unread_count, cp.is_locked, cp.last_visible_message, cp.last_visible_message_at,
-               cp.last_visible_sender, m.content AS last_visible_content, m.message_type AS last_visible_type,
+               cp.last_visible_sender, m.content AS last_visible_content, m.system_event AS last_visible_system_event, m.message_type AS last_visible_type,
                m.ad AS last_visible_ad, m.short AS last_visible_short, m.live AS last_visible_live,
                m.call_id AS last_visible_call_id, m.has_attachments AS last_visible_has_attachments,
                m.deleted_for_everyone AS last_visible_deleted
@@ -395,7 +398,7 @@ def create_group_impl(**kwargs):
     group_system_message(
         conversation_id=doc.name,
         actor=current_user,
-        content=f"{display_name(current_user)} created the group.",
+        content=f"{display_name(current_user)} created the group.", event_type="created",
     )
     for recipient in [str(m.user) for m in active_members(doc.name)]:
         _publish_group_update(
@@ -409,11 +412,14 @@ def create_group_impl(**kwargs):
         SELECT c.name, c.conversation_type, c.title, c.avatar_media, c.created_by, c.participant_count,
                c.membership_version, c.last_message, c.last_message_at, c.last_sender,
                cp.role, cp.unread_count, cp.is_locked, cp.last_visible_message, cp.last_visible_message_at,
-               cp.last_visible_sender, NULL AS last_visible_content, NULL AS last_visible_type,
+               cp.last_visible_sender, m.content AS last_visible_content,
+               m.system_event AS last_visible_system_event, m.message_type AS last_visible_type,
                NULL AS last_visible_ad, NULL AS last_visible_short, NULL AS last_visible_live,
                NULL AS last_visible_call_id, 0 AS last_visible_has_attachments, 0 AS last_visible_deleted
         FROM `tabAOS Conversation` c JOIN `tabAOS Conversation Participant` cp
-          ON cp.conversation=c.name AND cp.user=%s WHERE c.name=%s
+          ON cp.conversation=c.name AND cp.user=%s
+        LEFT JOIN `tabAOS Message` m ON m.name=cp.last_visible_message
+        WHERE c.name=%s
         """,
         (current_user, row.name), as_dict=True,
     )[0]
@@ -431,14 +437,14 @@ def update_group_impl(**kwargs):
     conv, member = require_active_membership(conv_id, current_user, for_update=True)
     assert_group_manager(conv, member)
     updates: dict[str, Any] = {}
-    event_messages: list[str] = []
+    event_messages: list[tuple[str, str, str | None]] = []
     if "title" in kwargs:
         title = str(kwargs.get("title") or "").strip()
         if not title:
             return fail("Group title is required.", error="CHAT_INVALID_REQUEST", http_status=422)
         if title != str(conv.title or ""):
             updates["title"] = title
-            event_messages.append(f"{display_name(current_user)} changed the group name to “{title}”.")
+            event_messages.append(("title_changed", f"{display_name(current_user)} changed the group name to “{title}”.", title))
     media = MediaService()
     old_avatar = str(conv.avatar_media or "").strip() or None
     new_avatar = str(kwargs.get("avatar_media_id") or "").strip() or None
@@ -458,16 +464,17 @@ def update_group_impl(**kwargs):
                 attached_name=conv_id, replacement_media_id=new_avatar,
             )
         updates["avatar_media"] = new_avatar
-        event_messages.append(f"{display_name(current_user)} changed the group photo.")
+        event_messages.append(("avatar_changed", f"{display_name(current_user)} changed the group photo.", None))
     elif remove_avatar and old_avatar:
         media.release_media(media_id=old_avatar, user=current_user, attached_doctype="AOS Conversation", attached_name=conv_id)
         updates["avatar_media"] = None
-        event_messages.append(f"{display_name(current_user)} removed the group photo.")
+        event_messages.append(("avatar_removed", f"{display_name(current_user)} removed the group photo.", None))
     if updates:
         frappe.db.set_value("AOS Conversation", conv_id, updates, update_modified=True)
         increment_membership_version(conv_id)
-        for event_message in event_messages:
-            group_system_message(conversation_id=conv_id, actor=current_user, content=event_message)
+        for event_type, event_message, event_title in event_messages:
+            group_system_message(conversation_id=conv_id, actor=current_user, content=event_message,
+                                 event_type=event_type, title=event_title)
     for target in active_members(conv_id):
         _publish_group_update(conversation_id=conv_id, recipient=str(target.user), payload={"conversation_id": conv_id, "change": "metadata"})
     return ok("Group updated.", data={"conversation_id": conv_id})
@@ -500,6 +507,7 @@ def add_group_members_impl(**kwargs):
             conversation_id=conv_id,
             actor=current_user,
             content=f"{display_name(current_user)} added {format_display_names(to_add)}.",
+            event_type="members_added", targets=to_add,
         )
         recipients = [str(m.user) for m in active_members(conv_id)]
         for recipient in recipients:
@@ -536,6 +544,7 @@ def remove_group_member_impl(**kwargs):
         conversation_id=conv_id,
         actor=current_user,
         content=f"{display_name(current_user)} removed {target_name}.",
+        event_type="member_removed", targets=[target_user],
     )
     recipients = [str(m.user) for m in active_members(conv_id)] + [target_user]
     for recipient in dict.fromkeys(recipients):
@@ -575,6 +584,7 @@ def set_group_member_role_impl(**kwargs):
             if role == ROLE_ADMIN
             else f"{display_name(current_user)} removed {target_name} as a group admin."
         ),
+        event_type="made_admin" if role == ROLE_ADMIN else "removed_admin", targets=[target_user],
     )
     for recipient in [str(m.user) for m in active_members(conv_id)]:
         _publish_group_update(conversation_id=conv_id, recipient=recipient, payload={"conversation_id": conv_id, "change": "role", "account_id": public_account_id_for_user(target_user), "role": role})
@@ -606,6 +616,7 @@ def transfer_group_ownership_impl(**kwargs):
         conversation_id=conv_id,
         actor=current_user,
         content=f"{display_name(current_user)} made {display_name(target_user)} the group owner.",
+        event_type="owner_transferred", targets=[target_user],
     )
     for recipient in [str(m.user) for m in active_members(conv_id)]:
         _publish_group_update(conversation_id=conv_id, recipient=recipient, payload={"conversation_id": conv_id, "change": "owner", "account_id": public_account_id_for_user(target_user)})
@@ -633,7 +644,7 @@ def leave_group_impl(**kwargs):
         group_system_message(
             conversation_id=conv_id,
             actor=current_user,
-            content=f"{actor_name} left the group.",
+            content=f"{actor_name} left the group.", event_type="left",
         )
     recipients = [str(m.user) for m in active_members(conv_id)] + [current_user]
     for recipient in dict.fromkeys(recipients):

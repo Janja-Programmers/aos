@@ -7,6 +7,7 @@
   "sender",
   "message_type",
   "content",
+  "system_event",
   "reply_to_message",
   "is_forwarded",
   "forwarded_from_message",
@@ -59,6 +60,14 @@
    "fieldname": "content",
    "fieldtype": "Small Text",
    "label": "Content"
+  },
+  {
+   "fieldname": "system_event",
+   "fieldtype": "Long Text",
+   "label": "System Event Metadata",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "reply_to_message",

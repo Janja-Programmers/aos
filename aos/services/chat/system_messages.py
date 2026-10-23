@@ -8,6 +8,7 @@ refresh.
 from __future__ import annotations
 
 from collections.abc import Iterable
+import json
 
 import frappe
 from frappe.utils import now_datetime
@@ -15,6 +16,7 @@ from frappe.utils import now_datetime
 from aos.api.shared.user_display import get_user_display_map
 from aos.services.chat.events import publish_after_commit
 from aos.services.chat.membership import active_members
+from aos.services.chat.system_event_text import KINDS
 
 SYSTEM_MESSAGE_SENDER = "Administrator"
 
@@ -51,7 +53,10 @@ def format_display_names(users: Iterable[str]) -> str:
     return f"{', '.join(names[:-1])}, and {names[-1]}"
 
 
-def group_system_message(*, conversation_id: str, actor: str, content: str) -> str:
+def group_system_message(
+    *, conversation_id: str, actor: str, content: str,
+    event_type: str | None = None, targets: Iterable[str] = (), title: str | None = None,
+) -> str:
     """Insert one durable group event and project it into every active member inbox.
 
     The actor sees the event but it does not increment their unread count. Other
@@ -70,7 +75,19 @@ def group_system_message(*, conversation_id: str, actor: str, content: str) -> s
     msg.conversation = conversation_id
     msg.sender = SYSTEM_MESSAGE_SENDER
     msg.message_type = "system"
-    msg.content = clean
+    msg.content = clean  # Durable canonical fallback for older clients and records.
+    if event_type is not None:
+        if event_type not in KINDS:
+            raise ValueError("Unknown Chat system event")
+        users = list(dict.fromkeys(str(user) for user in targets))
+        names = _display_names([actor, *users])
+        msg.system_event = json.dumps({
+            "version": 1,
+            "kind": event_type,
+            "actor": {"user": actor, "name": names.get(actor, "AOS User")},
+            "targets": [{"user": user, "name": names.get(user, "AOS User")} for user in users],
+            "title": title,
+        }, ensure_ascii=False, separators=(",", ":"))
     msg.recipient_count = max(0, len(recipients) - (1 if actor in recipients else 0))
     msg.insert(ignore_permissions=True)
 

@@ -11,6 +11,7 @@ from aos.api.shared.blocking import get_blocked_user_set
 from aos.api.shared.user_display import get_user_display_map
 from aos.services.accounts.constants import ACCOUNT_STATUS_ACTIVE
 from aos.services.chat.shared_objects import fetch_chat_ad_previews
+from aos.services.chat.system_event_text import render_system_event
 from aos.services.live.policy import LiveError, LivePolicy
 from aos.services.media.media_service import MediaNotFoundError, MediaPermissionError, MediaService, MediaValidationError
 
@@ -299,7 +300,7 @@ def serialize_messages(
         frappe.get_all(
             "AOS Message",
             filters={"name": ["in", list(dict.fromkeys(reply_ids))]},
-            fields=["name", "sender", "content", "message_type", "ad", "short", "live", "call_id", "has_attachments", "is_forwarded", "is_edited", "edited_at", "deleted_for_everyone", "deleted_for_everyone_at", "creation"],
+            fields=["name", "sender", "content", "system_event", "message_type", "ad", "short", "live", "call_id", "has_attachments", "is_forwarded", "is_edited", "edited_at", "deleted_for_everyone", "deleted_for_everyone_at", "creation"],
             limit=max(1, len(set(reply_ids))),
         )
         if reply_ids
@@ -355,7 +356,8 @@ def serialize_messages(
         return {
             "id": replied.name,
             **sender,
-            "content": replied.content,
+            "content": render_system_event(getattr(replied, "system_event", None), viewer=viewer, fallback=replied.content)
+                       if replied.message_type == "system" else replied.content,
             "message_type": replied.message_type,
             **ref_payload(replied),
             "call_id": replied.call_id,
@@ -411,9 +413,11 @@ def serialize_messages(
                 "delivery_summary": receipt.get("summary"),
             })
             continue
+        text = (render_system_event(getattr(row, "system_event", None), viewer=viewer, fallback=row.content)
+                if row.message_type == "system" else row.content)
         result.append({
             **base,
-            "content": row.content,
+            "content": text,
             "message_type": row.message_type,
             **ref_payload(row),
             "call_id": row.call_id,

@@ -71,7 +71,7 @@ def _request_hash(*, content: str, attachments: list[dict[str, str]], ad: str | 
 
 def _message_fields() -> list[str]:
     return [
-        "name", "conversation", "sender", "message_type", "content", "ad", "short", "live", "call_id",
+        "name", "conversation", "sender", "message_type", "content", "system_event", "ad", "short", "live", "call_id",
         "reply_to_message", "has_attachments", "recipient_count", "is_forwarded", "forwarded_from_message",
         "forwarded_from_conversation", "is_edited", "edited_at", "original_content", "deleted_for_everyone",
         "deleted_for_everyone_at", "idempotency_key", "idempotency_request_hash", "creation",
@@ -439,7 +439,7 @@ def list_messages_impl(**kwargs):
         cursor_sql = "AND (m.creation < %(cursor_at)s OR (m.creation=%(cursor_at)s AND m.name < %(cursor_id)s))"
     rows = frappe.db.sql(
         f"""
-        SELECT m.name, m.conversation, m.sender, m.message_type, m.content, m.ad, m.short, m.live, m.call_id,
+        SELECT m.name, m.conversation, m.sender, m.message_type, m.content, m.system_event, m.ad, m.short, m.live, m.call_id,
                m.reply_to_message, m.has_attachments, m.recipient_count, m.is_forwarded,
                m.forwarded_from_message, m.forwarded_from_conversation, m.is_edited, m.edited_at,
                m.deleted_for_everyone, m.deleted_for_everyone_at, m.creation
