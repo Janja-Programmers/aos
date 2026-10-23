@@ -25,9 +25,12 @@ def test_private_endpoints_require_secret(monkeypatch):
 	client = TestClient(main.app)
 	assert client.get("/languages").status_code == 401
 	assert client.post("/detect", json={"text": "Hello world"}).status_code == 401
-	assert client.post(
-		"/translate", json={"text": "hello", "source_language": "en", "target_language": "sw"}
-	).status_code == 401
+	assert (
+		client.post(
+			"/translate", json={"text": "hello", "source_language": "en", "target_language": "sw"}
+		).status_code
+		== 401
+	)
 	monkeypatch.delenv("TRANSLATION_INTERNAL_TOKEN")
 	assert client.get("/languages", headers=AUTH).status_code == 503
 
@@ -80,7 +83,9 @@ def test_detection_response_and_busy_failure(monkeypatch):
 
 	monkeypatch.setattr(main, "get_detector", FakeDetector)
 	assert (
-		TestClient(main.app).post("/detect", headers=AUTH, json={"text": "Habari za asubuhi"}).json()["language"]
+		TestClient(main.app)
+		.post("/detect", headers=AUTH, json={"text": "Habari za asubuhi"})
+		.json()["language"]
 		== "sw"
 	)
 

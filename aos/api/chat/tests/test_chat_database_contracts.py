@@ -350,6 +350,7 @@ class TestChatDatabaseContracts(AOSFeatureTestMixin, FrappeTestCase):
         mock_languages = {"items": [{"code": "en"}, {"code": "de"}], "model_build": "m2m100-test-v1"}
         with (
             patch("aos.services.translation.service.TranslationClient") as client,
+            patch("aos.services.translation.service.provider_capabilities", return_value=mock_languages),
             patch("aos.services.translation.service.resolve_target", return_value="de"),
             patch("aos.services.translation.service.frappe.enqueue") as queue,
         ):

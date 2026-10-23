@@ -139,7 +139,7 @@ def _translate_one(payload: dict, *, actor: str, count_rate=True):
         # enqueue_after_commit ensures inference never observes an uncommitted row.
         try:
             frappe.enqueue("aos.services.translation.worker.translate_pending", queue="long",
-                           enqueue_after_commit=True, job_name="translation:" + key[:32],
+                           enqueue_after_commit=True, job_id="translation:" + key[:32],
                            cache_key=key, actor=actor)
         except Exception as exc:
             frappe.db.set_value(repository.DOCTYPE, row.name, {"status": "FAILED", "error_class": "TRANSLATION_UNAVAILABLE"})
