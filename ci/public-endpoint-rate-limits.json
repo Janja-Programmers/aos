@@ -594,12 +594,6 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
-    "endpoint": "aos.api.v1.chat.__init__.translate_message",
-    "access": "authenticated",
-    "policy": "baseline_authenticated",
-    "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
-  },
-  {
     "endpoint": "aos.api.v1.chat.__init__.update_group",
     "access": "authenticated",
     "policy": "baseline_authenticated",
@@ -1396,6 +1390,30 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Nginx authenticated baseline plus Social application limit: 36 unfollow requests per account per minute."
+  },
+  {
+    "endpoint": "aos.api.v1.translation.__init__.get_translation_languages",
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Application Translation service enforces per-user/IP rate limits and content-specific authorization; edge guest API bucket is additionally bounded."
+  },
+  {
+    "endpoint": "aos.api.v1.translation.__init__.get_translation_status",
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Application Translation service enforces per-user/IP rate limits and content-specific authorization; edge guest API bucket is additionally bounded."
+  },
+  {
+    "endpoint": "aos.api.v1.translation.__init__.translate_batch",
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Application Translation service enforces per-user/IP rate limits and content-specific authorization; edge guest API bucket is additionally bounded."
+  },
+  {
+    "endpoint": "aos.api.v1.translation.__init__.translate_content",
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Application Translation service enforces per-user/IP rate limits and content-specific authorization; edge guest API bucket is additionally bounded."
   },
   {
     "endpoint": "aos.api.v1.verification.__init__.get_my_verification",

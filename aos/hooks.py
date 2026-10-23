@@ -146,15 +146,18 @@ after_migrate = "aos.migrate.after_migrate"
 # ---------------
 # Hook on document methods and events
 
-# doc_events = {
-# 	"*": {
-# 		"on_update": "method",
-# 		"on_cancel": "method",
-# 		"on_trash": "method"
-# 	}
-# }
+# Domain lifecycle hooks below purge translations when authored source data is deleted.
+
 
 doc_events = {
+	"AOS Ad Attribute Value": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Message": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Live Message": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Live Stream": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Short Comment": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Short": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Review": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
+	"AOS Ad": {"on_trash": "aos.services.translation.lifecycle.purge_on_trash"},
 	"Country": {
 		"after_insert": "aos.services.localization.localization_master_changed",
 		"on_update": "aos.services.localization.localization_master_changed",
@@ -174,7 +177,8 @@ doc_events = {
 		"on_update": "aos.services.marketplace_discovery.signals.seller_signal_changed",
 	},
 	"AOS Profile": {
-		"on_update": "aos.services.marketplace_discovery.signals.profile_signal_changed",
+		"on_update": ["aos.services.marketplace_discovery.signals.profile_signal_changed", "aos.services.translation.lifecycle.purge_profile_bio_on_update"],
+		"on_trash": "aos.services.translation.lifecycle.purge_on_trash",
 	},
 	"User": {
 		"on_update": "aos.services.marketplace_discovery.signals.user_signal_changed",
@@ -217,6 +221,8 @@ scheduler_events = {
 		"aos.tasks.search_ranking.refresh_search_indexes",
 	],
 	"daily": [
+		"aos.services.translation.maintenance.maintain_translation_cache",
+		"aos.services.translation.maintenance.purge_orphan_translations",
 		"aos.tasks.fx.update_exchange_rates",
 		"aos.tasks.service_hardening.cleanup_external_service_jobs",
 		"aos.tasks.shorts.maintain_short_integrity",

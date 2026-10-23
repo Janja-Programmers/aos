@@ -22,7 +22,6 @@ PUBLIC_ACCOUNT_ID_RE = re.compile(r"^ACC-[A-Z2-7]{20}$")
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_CONTENT_LENGTH = 4000
-MAX_TRANSLATION_LANGUAGE_LENGTH = 32
 MAX_EMOJI_LENGTH = 16
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
 MAX_CURSOR_LENGTH = 512
@@ -145,9 +144,6 @@ def validate_public_kwargs(kwargs: Mapping[str, Any], spec: EndpointSpec) -> dic
         clean["lock_token"] = normalize_text(clean["lock_token"], field="lock_token", max_length=MAX_LOCK_TOKEN_LENGTH, required=True)
     if "emoji" in clean and clean.get("emoji") is not None:
         clean["emoji"] = normalize_text(clean["emoji"], field="emoji", max_length=MAX_EMOJI_LENGTH)
-    for field in ("source_language", "target_language"):
-        if field in clean and clean.get(field) is not None:
-            clean[field] = normalize_text(clean[field], field=field, max_length=MAX_TRANSLATION_LANGUAGE_LENGTH)
     if "idempotency_key" in clean and clean.get("idempotency_key") is not None:
         clean["idempotency_key"] = normalize_text(
             clean["idempotency_key"], field="idempotency_key", max_length=MAX_IDEMPOTENCY_KEY_LENGTH

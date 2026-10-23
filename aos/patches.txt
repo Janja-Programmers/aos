@@ -21,3 +21,6 @@ aos.patches.v1_0.install_call_public_indexes
 aos.patches.v1_0.install_report_indexes
 aos.patches.v1_0.install_activity_indexes
 aos.patches.v1_0.install_notification_indexes
+
+aos.patches.v1_0.install_translation_indexes
+aos.patches.v1_0.remove_legacy_translation

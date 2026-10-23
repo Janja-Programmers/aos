@@ -56,7 +56,6 @@ SET_MESSAGE_REACTION_LIMIT_PER_MINUTE_PER_USER = 120
 LIST_MESSAGE_REACTIONS_LIMIT_PER_MINUTE_PER_USER = 120
 
 # Translate one visible text message for the current user.
-TRANSLATE_MESSAGE_LIMIT_PER_MINUTE_PER_USER = 60
 
 # Message pagination can happen more often while scrolling.
 LIST_MESSAGES_LIMIT_PER_MINUTE_PER_USER = 300

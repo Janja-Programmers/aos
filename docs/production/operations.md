@@ -138,7 +138,7 @@ print(health_check())
 print(ready_check())
 ```
 
-If direct service testing works but the app fails, inspect chat membership, deleted-message rules, rate limits, `AOS Message Translation` cache records, and `aos/api/chat/translate_message.py` logs.
+If the translation inference service is healthy but client translation fails, inspect the unified Translation API, the source feature authorization adapter, user language preference, model/LID readiness, background jobs and `AOS Content Translation` cache status. See `docs/production/translation.md`.
 
 ## Incident priorities
 

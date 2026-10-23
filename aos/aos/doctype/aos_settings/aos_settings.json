@@ -258,7 +258,7 @@
    "fieldname": "translation_max_characters",
    "fieldtype": "Int",
    "label": "Translation Max Characters",
-   "default": "1000"
+   "default": "5000"
   },
   {
    "fieldname": "column_break_translation",

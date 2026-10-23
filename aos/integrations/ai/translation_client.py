@@ -39,7 +39,7 @@ class TranslationUnavailableError(TranslationServiceError):
 
 DEFAULT_SERVICE_URL = "http://127.0.0.1:8100"
 DEFAULT_TIMEOUT_SECONDS = 30
-DEFAULT_MAX_CHARACTERS = 1000
+DEFAULT_MAX_CHARACTERS = 5000
 MAX_CHARACTERS = 5000
 
 
@@ -179,6 +179,8 @@ def _validate_translation_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             "Translation service returned an invalid target language."
         )
 
+    if not str(payload.get("model_build") or "").strip():
+        raise TranslationUnavailableError("Translation provider did not return model build identity.")
     provider = str(payload.get("provider") or "").strip() or None
     model_name = str(payload.get("model_name") or "").strip() or None
 
@@ -196,6 +198,7 @@ def _validate_translation_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         # Frappe must not hard-code or decide model/provider behavior.
         "provider": provider,
         "model_name": model_name,
+        "model_build": str(payload.get("model_build") or "").strip(),
     }
 
 
@@ -261,6 +264,24 @@ class TranslationClient:
         if not str(self.settings.internal_token or "").strip():
             raise TranslationUnavailableError("Translation service authentication is not configured.")
         return self._request_json("GET", "/languages")
+
+    def detect_language(self, *, text: str) -> Dict[str, Any]:
+        clean = _clean_text(text)
+        if len(clean) > self.settings.max_characters:
+            raise TranslationValidationError("Text exceeds the translation limit.")
+        try:
+            response = self.session.post(self._url("/detect"), json={"text": clean},
+                                         timeout=self._timeout(), headers=self._headers(required=True))
+        except requests.RequestException as exc:
+            raise TranslationUnavailableError("Language detection is unavailable.") from exc
+        payload = _parse_json_response(response)
+        if response.status_code >= 400:
+            raise TranslationUnavailableError("Language detection is unavailable.")
+        if not isinstance(payload.get("uncertain"), bool):
+            raise TranslationUnavailableError("Invalid language detection response.")
+        if not payload["uncertain"] and not payload.get("language"):
+            raise TranslationUnavailableError("Language detection omitted its result.")
+        return payload
 
     def translate_text(
         self,

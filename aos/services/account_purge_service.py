@@ -188,14 +188,13 @@ def _purge_chat_private_batch(*, user: str, limit: int) -> dict[str, int]:
     """Remove one bounded batch of account-private Chat state."""
     removed_stars=_delete_name_batch("AOS Message Star",where_sql="user = %s",params=(user,),limit=limit)
     removed_reactions=_delete_name_batch("AOS Message Reaction",where_sql="user = %s",params=(user,),limit=limit)
-    removed_translations=_delete_name_batch("AOS Message Translation",where_sql="translated_by = %s",params=(user,),limit=limit)
     removed_states=_delete_name_batch("AOS Message User State",where_sql="user = %s",params=(user,),limit=limit)
     removed_locks=_delete_name_batch("AOS Chat Lock Credential",where_sql="user = %s",params=(user,),limit=limit)
     deactivated = 0
     if _doctype_exists("AOS Conversation Participant"):
         from aos.services.chat.membership import deactivate_account_memberships
         deactivated = deactivate_account_memberships(user, limit=limit)
-    return {"chat_stars_removed":removed_stars,"chat_reactions_removed":removed_reactions,"chat_translation_cache_removed":removed_translations,"chat_message_state_removed":removed_states,"chat_lock_credentials_removed":removed_locks,"chat_conversations_deactivated":deactivated}
+    return {"chat_stars_removed":removed_stars,"chat_reactions_removed":removed_reactions,"chat_message_state_removed":removed_states,"chat_lock_credentials_removed":removed_locks,"chat_conversations_deactivated":deactivated}
 
 
 def _purge_reports_private_batch(*, user: str, limit: int) -> dict[str, int]:
@@ -408,7 +407,6 @@ def _remaining_bounded_private_rows(user: str) -> int:
         ("AOS User Preference", "user = %s", (user,)),
         ("AOS Message Star", "user = %s", (user,)),
         ("AOS Message Reaction", "user = %s", (user,)),
-        ("AOS Message Translation", "translated_by = %s", (user,)),
         ("AOS Message User State", "user = %s", (user,)),
         ("AOS Chat Lock Credential", "user = %s", (user,)),
         ("AOS Conversation Participant", "user = %s AND status = 'active'", (user,)),
@@ -493,6 +491,8 @@ def _anonymize_profile(*, profile, user: str) -> dict[str, int]:
     profile.display_name = "Deleted User"
     profile.legal_name = ""
     profile.bio = ""
+    from aos.services.translation.repository import purge
+    purge("profile", profile.name, field="bio")
     profile.phone = ""
     profile.date_of_birth = None
     profile.gender = ""

@@ -27,7 +27,7 @@ class TestChatSourceGuards(unittest.TestCase):
             "stop_live_location", "forward_message", "edit_message", "delete_messages",
             "clear_chat", "set_message_star", "list_starred_messages", "set_message_reaction",
             "list_message_reactions",
-            "translate_message", "mark_delivered", "mark_read", "send_typing_event", "get_presence",
+            "mark_delivered", "mark_read", "send_typing_event", "get_presence",
         }
         self.assertEqual(endpoints, expected)
         self.assertIn("run_chat_api(", source)
@@ -160,15 +160,17 @@ class TestChatSourceGuards(unittest.TestCase):
         self.assertIn("AOS Conversation Participant", calls)
         self.assertIn("Conversation participants do not match this call", calls)
 
-    def test_translation_cache_is_source_aware_and_german_supported(self):
-        indexes = _source("aos/patches/v1_0/install_chat_indexes.py")
-        translation = _source("aos/services/chat/translation_ops.py")
-        languages = _source("infra/translation/app/languages.py")
-        self.assertIn("uniq_chat_translation_request_cache", indexes)
-        self.assertIn("request_source_language", translation)
-        self.assertIn("request_target_language", translation)
-        self.assertIn('"de": LanguageInfo("deu_Latn", "German")', languages)
-        self.assertNotIn('"translated_by":', translation.split("def _serialize", 1)[1].split("def translate_message_impl", 1)[0])
+    def test_translation_is_owned_by_an_independent_domain(self):
+        chat_api = _source("aos/api/v1/chat/__init__.py")
+        translation_api = _source("aos/api/v1/translation/__init__.py")
+        cache = _source("aos/services/translation/repository.py")
+        identity = _source("aos/services/translation/contracts.py")
+        self.assertNotIn("translate_message", chat_api)
+        self.assertIn("def translate_content", translation_api)
+        self.assertIn("def translate_batch", translation_api)
+        self.assertIn('DOCTYPE = "AOS Content Translation"', cache)
+        self.assertIn("source.source_hash", identity)
+        self.assertIn("build", identity)
 
     def test_translation_client_uses_aos_runtime_config_fallback_for_shared_secret(self):
         client = _source("aos/integrations/ai/translation_client.py")

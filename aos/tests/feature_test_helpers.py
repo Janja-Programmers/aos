@@ -868,7 +868,7 @@ class AOSFeatureTestMixin:
                 )
             )
             if chat_messages:
-                frappe.db.sql("DELETE FROM `tabAOS Message Translation` WHERE message IN %s", (chat_messages,))
+                frappe.db.sql("DELETE FROM `tabAOS Content Translation` WHERE content_type=%s AND content_id IN %s", ("chat_message", chat_messages))
                 frappe.db.sql("DELETE FROM `tabAOS Message User State` WHERE message IN %s", (chat_messages,))
                 frappe.db.sql("DELETE FROM `tabAOS Message Attachment` WHERE message IN %s", (chat_messages,))
                 frappe.db.sql("DELETE FROM `tabAOS Message Reaction` WHERE message IN %s", (chat_messages,))

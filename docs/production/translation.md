@@ -1,298 +1,79 @@
-# AOS Translation Service
+# AOS Translation — unified backend deployment and operations
 
-## Purpose
+## Scope and architecture
 
-AOS uses a private translation service for chat message translation. The service owns the AI runtime, while the Frappe backend owns chat permissions, message access checks, rate limits, cache records, and API response serialization.
+Translation is a first-class backend domain (`aos/services/translation`) and **not** a Chat endpoint. Its public namespace is `aos.api.v1.translation`; its cache DocType is `AOS Content Translation`. Original user text is owned and authorized by Ads, Reviews, Shorts, Live, Chat and Profiles. The inference process is a private, self-hosted CTranslate2 MT service with a separate fastText/GlotLID language identifier. Localization remains the *sole* source of preferred target language. Chat permits an optional per-call target/source override; other content does not.
 
-The production boundary is:
+## Model/license gate — required before serving real traffic
 
-```text
-Flutter / API client
-→ Frappe chat translate endpoint
-→ aos.integrations.ai.translation_client
-→ private aos-translation service
-→ NLLB runtime
-→ Frappe saves/returns AOS Message Translation
-```
+The former NLLB-200 checkpoint was non-commercially licensed and is **not used** by this source configuration. The implementation targets **M2M100 418M (MIT)** via CTranslate2 and **GlotLID v3 (Apache-2.0 plus notices)** for source-language identification. Model checkpoint choice is provisional until real-world African-language evaluation, hardware load measurement, dependency/license review and checksum pinning. No model weights ship in the backend ZIP and this implementation was not tested on actual weights.
 
-The frontend should never call the translation container directly.
+Authoritative reference model cards:
+- https://huggingface.co/facebook/m2m100_418M
+- https://huggingface.co/cis-lmu/glotlid
+- Conversion guide: https://github.com/OpenNMT/CTranslate2/blob/master/docs/guides/transformers.md
 
-## Ownership boundary
+### Prepare weights outside the container
 
-### Frappe backend owns
-
-- User authentication and session validation
-- Chat conversation membership checks
-- Message lookup and deleted-message rules
-- Rate limiting
-- Source/target language request validation
-- Translation cache lookup and creation
-- `AOS Message Translation` records
-- Friendly business/API errors
-
-### Translation service owns
-
-- NLLB/CT2 model loading
-- Tokenizer/runtime dependencies
-- Device and compute-type configuration
-- Language normalization
-- Translation inference
-- Provider/model metadata returned for audit/debugging
-
-Do not import translation AI dependencies inside the Frappe backend. The backend should call the private HTTP service through `aos.integrations.ai.translation_client` only.
-
-## Runtime service
-
-Default private service URL:
-
-```text
-http://127.0.0.1:8100
-```
-
-Container/service name:
-
-```text
-aos-translation
-```
-
-Main endpoints:
-
-```text
-GET  /health
-GET  /ready
-GET  /languages
-POST /translate
-```
-
-## Environment variables
-
-Translation model/runtime variables belong in the infra `.env` file used by Docker Compose:
-
-```env
-TRANSLATION_BIND_ADDRESS=127.0.0.1
-TRANSLATION_PORT=8100
-
-TRANSLATION_MODEL_NAME=nllb-200-distilled-1.3B-ct2-int8
-TRANSLATION_DEVICE=cpu
-TRANSLATION_COMPUTE_TYPE=int8
-TRANSLATION_DEFAULT_SOURCE_LANGUAGE=eng_Latn
-TRANSLATION_MAX_CHARS=1000
-TRANSLATION_MAX_SOURCE_TOKENS=768
-TRANSLATION_MAX_DECODING_LENGTH=384
-TRANSLATION_BEAM_SIZE=4
-TRANSLATION_MAX_CONCURRENT_REQUESTS=4
-TRANSLATION_INTER_THREADS=2
-TRANSLATION_INTRA_THREADS=0
-TRANSLATION_INTERNAL_TOKEN=<long-random-private-token>
-TRANSLATION_MODEL_HOST_PATH=./models/nllb-200-distilled-1.3B-ct2-int8
-
-TRANSLATION_MEMORY_LIMIT=4g
-TRANSLATION_CPU_LIMIT=3.00
-TRANSLATION_PIDS_LIMIT=1024
-```
-
-These runtime details should not be hard-coded in Frappe business logic.
-
-## AOS Settings and environment
-
-Configure the private translation service URL in `.env` and keep only product limits/timeouts in AOS Settings:
-
-```text
-# .env
-TRANSLATION_SERVICE_URL=http://127.0.0.1:8100
-TRANSLATION_INTERNAL_TOKEN=<same-long-random-private-token>
-
-# AOS Settings
-translation_max_characters: 1000
-translation_service_timeout_seconds: 30
-```
-
-Do not add provider/model/device/compute settings to Frappe unless they are passive display metadata. Model and runtime decisions belong to the translation service.
-
-
-## Private-service authentication
-
-`/translate` and `/languages` require the shared `TRANSLATION_INTERNAL_TOKEN` in the `X-AOS-Internal-Token` header. The service fails closed with `503` when the token is not configured and rejects missing/incorrect tokens with `401`. `/health` and `/ready` remain unauthenticated so loopback/container probes can work without exposing the secret in process arguments.
-
-Use a long random token and keep it identical in the Frappe/backend environment and the translation container environment. Do not commit a real token to the repository.
-
-## Supported languages
-
-The canonical registry lives in `infra/translation/app/languages.py`. German is production-supported and accepts `de`, `de-DE`, `deu`, and `deu_Latn`, all normalized to `deu_Latn`. Clients may use the normal BCP-47-style `de`/`de-DE` aliases; the backend/service returns the normalized model language.
-
-## Model setup
-
-The default model path is:
-
-```text
-models/nllb-200-distilled-1.3B-ct2-int8
-```
-
-Example setup:
+On an **approved build machine** with licensed/vetted model assets, download `facebook/m2m100_418M` at a pinned Git revision and run the official converter:
 
 ```bash
-cd /home/aos/aos
-mkdir -p models
-git lfs install
-git clone https://huggingface.co/OpenNMT/nllb-200-distilled-1.3B-ct2-int8 models/nllb-200-distilled-1.3B-ct2-int8
+# Example ONLY: use your pinned local checkpoint path, not the unpinned Hub name.
+ct2-transformers-converter \
+    --model /srv/models/m2m100-source \
+    --output_dir /srv/models/m2m100-418m-ct2 \
+    --quantization int8 \
+    --copy_files tokenizer_config.json special_tokens_map.json vocab.json sentencepiece.bpe.model
 ```
 
-Confirm `.env` points to the model directory:
+Confirm the files actually present in the selected checkpoint before passing `--copy_files`; copied M2M100 tokenizer files must be loadable with `AutoTokenizer.from_pretrained(output_dir, local_files_only=True)`. Keep an immutable revision and SHA-256 inventory of model and tokenizer assets. Convert with verified CTranslate2/Transformers versions only. Mount the **GlotLID v3** `model_v3.bin` (or verifiably matching `model.bin`) as `./models/glotlid-v3/model.bin`. Preserve its LICENSE and NOTICE files.
 
-```env
-TRANSLATION_MODEL_HOST_PATH=./models/nllb-200-distilled-1.3B-ct2-int8
-```
+Set `TRANSLATION_MODEL_BUILD` to a stable name incorporating checkpoint SHA/revision, quantization, tokenizer and text/LID pipeline versions (e.g. `m2m100-418m@<gitsha>-ct2int8-glotlidv3-textv1`). Never silently change weights behind the same build key. The default intentionally leaves this blank; `/ready` will not claim production readiness until explicitly configured.
 
-## Deployment
+### Environment and deployment
 
-Build and start only translation:
+- `TRANSLATION_MODEL_HOST_PATH`: local converted M2M100 checkpoint directory.
+- `TRANSLATION_LID_MODEL_HOST_PATH`: approved local GlotLID checkpoint directory.
+- `TRANSLATION_MODEL_BUILD`: immutable calibrated build identity; mandatory.
+- `TRANSLATION_INTERNAL_TOKEN`: required strong shared secret in Frappe and Docker; service binds to loopback by default.
+- `TRANSLATION_MAX_CHARS=5000` maximum per item; model token budget is independently configured.
+- `TRANSLATION_LID_MIN_CONFIDENCE=0.80` initial **uncalibrated** abstention threshold. Calibrate with regional/language datasets.
+- `TRANSLATION_MEMORY_LIMIT`/`TRANSLATION_CPU_LIMIT`: set only after actual model+LID concurrency benchmarking. GlotLID v3 has a substantial memory footprint; default limits are not validated.
 
-```bash
-cd /home/aos/aos
-docker compose build translation
-docker compose up -d translation
-```
+**Dependency lock status:** `infra/translation/requirements.lock` was generated for the old runtime. The implementation adds pinned `fasttext==0.9.3` in the Docker build/requirements manifest, but the dependency hash lock **could not be regenerated in this offline workspace**. Regenerate and commit a complete `uv`-produced hash lock (`ci/update-locks.sh`) before deployment; then remove the temporary separate pip install layer. Do not treat the current container image as a production-reproducible artifact until the lock is refreshed and Docker builds successfully on the target CPU/OS/Python version.
 
-Or start all infra services:
+### Migrate schema
 
-```bash
-docker compose up -d --build
-```
+Run the normal Frappe `bench --site <site> migrate` after backing up the staging database. The after-model-sync patches install `uniq_translation_key` / lookup indexes, then drop the obsolete `AOS Message Translation` DocType. This is a **destructive pre-production migration**; old cached translations are intentionally not preserved. Backend deploy and API client updates must be coordinated: the old `aos.api.v1.chat.translate_message` endpoint has been removed.
 
-Check container status:
+### Public endpoints
 
-```bash
-docker compose ps translation
-```
+| Method | Frappe method | Purpose |
+|---|---|---|
+| POST | `aos.api.v1.translation.translate_content` | Translate authorized kind/ID/field; returns PENDING (HTTP 202), READY or ORIGINAL |
+| POST | `aos.api.v1.translation.translate_batch` | Max 20 individually authorized requests with per-item results |
+| GET | `aos.api.v1.translation.get_translation_status` | Poll by opaque translation ID; performs current authorization and source-hash check |
+| GET | `aos.api.v1.translation.get_translation_languages` | Provider/Localization supported-language intersection |
 
-## Health checks
-
-```bash
-curl http://127.0.0.1:8100/health
-curl http://127.0.0.1:8100/ready
-```
-
-Expected readiness includes:
+Example request:
 
 ```json
-{
-  "ok": true,
-  "model_loaded": true
-}
+{"content_type":"short_comment","content_id":"COMMENT-ID","field":"comment"}
 ```
 
-## Direct service test
+Chat may also supply `target_language` or `source_language` (source correction). When Chat lock is enabled, send `access_context: {"lock_token":"..."}` for both the translation request and subsequent status polls. The lock token is **not** sent to workers or persisted. The Frappe enqueued job runs after the request transaction commits; workers repeat source access/version checks and save only a model-build-matched result. Permissions always recheck during status reads, including cached reads.
 
-```bash
-curl -X POST http://127.0.0.1:8100/translate \
-  -H "Content-Type: application/json" \
-  -H "X-AOS-Internal-Token: $TRANSLATION_INTERNAL_TOKEN" \
-  -d '{
-    "text": "Hello, how are you?",
-    "source_language": "en",
-    "target_language": "de"
-  }'
-```
+Supported registry keys: `ad.title`, `ad.description`, `ad_attribute_value.value_text` (free text only), `review.title`, `review.comment`, `short.caption`, `short_comment.comment`, `live_stream.title`, `live_message.content`, `chat_message.content`, `profile.bio`. Unsupported or invisible content returns a non-disclosing not-found/validation response; `source_language` ambiguity is surfaced rather than assuming English. Current M2M100 registry intentionally excludes Chinese-script variants because a separate quality-approved script routing policy is required.
 
-Expected response includes translated content, normalized languages, and passive metadata such as provider/model name. German aliases `de`, `de-DE`, `deu`, and `deu_Latn` normalize to canonical NLLB `deu_Latn`.
+### Operational checks
 
-## Frappe client test
+1. Run `pytest -q infra/translation/tests/` and Frappe bench domain permission tests on staging.
+2. Confirm `/health` 200 and `/ready` 200 with `model_loaded=true` **and** `lid_loaded=true` before accepting traffic.
+3. Exercise authorized and unauthorized translations in **each domain**, then modify/delete/moderate a source during inference and verify no stale/private result leaks.
+4. Verify account purge clears stored profile-biography translations; Frappe source deletes call cache-purge hooks. SQL bulk deletion does **not** trigger Frappe on_trash hooks and must invoke explicit purge/reconciliation.
+5. Benchmark inference memory, latency, Frappe queue throughput, cache hit ratio and mixed-language quality on real staging hardware. Test Long Text segmentation, URLs, mentions and RTL/mixed-script content before launch.
+6. Status PENDING jobs older than ten minutes are marked FAILED by the maintenance sweep; FAILED rows are retryable after a two-minute cooldown, and ephemeral Live caches expire after seven days.
 
-```bash
-cd /home/aos/frappe-bench
-bench --site <site> console
-```
+### Known unverified gates
 
-```python
-from aos.integrations.ai.translation_client import health_check, ready_check, list_languages, translate_text
-
-print(health_check())
-print(ready_check())
-print(list_languages())
-print(
-    translate_text(
-        text="Hello, how are you?",
-        source_language="eng_Latn",
-        target_language="de",
-    )
-)
-```
-
-## Frappe endpoint test
-
-Use a message that belongs to a conversation the logged-in user can access:
-
-```bash
-curl -X POST "https://<site>/api/method/aos.api.v1.chat.translate_message" \
-  -H "Cookie: sid=YOUR_SID" \
-  -F "message_id=MSG-0123456789abcdef0123456789abcdef" \
-  -F "target_language=de"
-```
-
-Expected success shape:
-
-```json
-{
-  "message": {
-    "ok": true,
-    "message": "Message translated.",
-    "data": {
-      "message_id": "MSG-0123456789abcdef0123456789abcdef",
-      "source_language": "eng_Latn",
-      "target_language": "deu_Latn",
-      "translated_content": "...",
-      "cached": false
-    }
-  }
-}
-```
-
-Call the same request twice. The second response should return the saved `AOS Message Translation` record with:
-
-```json
-{
-  "cached": true
-}
-```
-
-## Cache behavior
-
-`AOS Message Translation` caches translations by:
-
-```text
-message + source_language + target_language + original_content_hash
-```
-
-The content hash prevents stale translations when the original message changes. Provider/model metadata may be saved for audit/debugging, but should not control business logic.
-
-## Failure behavior
-
-If the translation service is unavailable, the Frappe endpoint should return a friendly temporary error instead of exposing infrastructure details.
-
-Recommended code:
-
-```text
-TRANSLATION_UNAVAILABLE
-```
-
-To test service-down behavior:
-
-```bash
-cd /home/aos/aos
-docker compose stop translation
-```
-
-Then call the Frappe translation endpoint. Restore the service afterward:
-
-```bash
-docker compose up -d translation
-```
-
-## Operational notes
-
-- Keep `translation` bound to `127.0.0.1`.
-- Do not expose port `8100` publicly.
-- Monitor memory during model loading.
-- Use `docker compose logs --tail=200 translation` for runtime failures.
-- Verify model files exist before blaming Frappe.
-- If direct service tests pass but Frappe fails, inspect AOS Settings, chat permissions, rate limits, and Frappe logs.
+Real model correctness/quality, tokenizer copy compatibility, complete hashed dependency lock, live Frappe migration, full cross-domain permission matrix, rate-limit saturation, and CPU/MariaDB/Redis queue-load integration were **not tested in the offline source-editing environment**. Do not equate source validation with staging acceptance.

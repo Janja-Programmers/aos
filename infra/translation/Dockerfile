@@ -13,6 +13,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         curl \
         libgomp1 \
+        g++ \
+        make \
         patchelf \
     && rm -rf /var/lib/apt/lists/*
 
@@ -36,6 +38,10 @@ for so_path in shared_objects:
         check=False,
     )
 PY
+
+# Language-ID runtime, pinned version. Re-lock this dependency with hashes before production.
+RUN python -m pip install --no-cache-dir 'fasttext==0.9.3' \
+    && python -m pip check
 
 COPY app /app/app
 

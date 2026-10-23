@@ -151,7 +151,10 @@ Owner documentation: [docs/features/chat/README.md](../features/chat/README.md)
 | `/api/method/aos.api.v1.chat.set_message_star` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |
 | `/api/method/aos.api.v1.chat.stop_live_location` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |
 | `/api/method/aos.api.v1.chat.transfer_group_ownership` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |
-| `/api/method/aos.api.v1.chat.translate_message` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |
+| `/api/method/aos.api.v1.translation.translate_content` | POST | Public content guest; private content authenticated and source-authorized | Client | `aos/api/v1/translation/__init__.py` |
+| `/api/method/aos.api.v1.translation.translate_batch` | POST | Public content guest; private content authenticated and source-authorized | Client | `aos/api/v1/translation/__init__.py` |
+| `/api/method/aos.api.v1.translation.get_translation_status` | GET | Public content guest; private content authenticated and source-authorized | Client | `aos/api/v1/translation/__init__.py` |
+| `/api/method/aos.api.v1.translation.get_translation_languages` | GET | Public content guest; private content authenticated and source-authorized | Client | `aos/api/v1/translation/__init__.py` |
 | `/api/method/aos.api.v1.chat.update_group` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |
 | `/api/method/aos.api.v1.chat.update_live_location` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |
 | `/api/method/aos.api.v1.chat.verify_chat_lock_secret` | POST | Session required | Client | `aos/api/v1/chat/__init__.py` |

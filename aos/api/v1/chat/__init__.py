@@ -26,7 +26,6 @@ from aos.services.chat.message_ops import list_messages_impl, send_message_impl
 from aos.services.chat.location_ops import get_shared_location_impl, update_live_location_impl, stop_live_location_impl
 from aos.services.chat.presence_ops import get_presence_impl, send_typing_event_impl
 from aos.services.chat.status_ops import mark_delivered_impl, mark_read_impl
-from aos.services.chat.translation_ops import translate_message_impl
 
 
 def _call(name, implementation, kwargs):
@@ -128,8 +127,6 @@ def set_message_reaction(**kwargs): return _call("set_message_reaction", set_mes
 @frappe.whitelist(methods=["GET"])
 def list_message_reactions(**kwargs): return _call("list_message_reactions", list_message_reactions_impl, kwargs)
 
-@frappe.whitelist(methods=["POST"])
-def translate_message(**kwargs): return _call("translate_message", translate_message_impl, kwargs)
 
 @frappe.whitelist(methods=["POST"])
 def mark_delivered(**kwargs): return _call("mark_delivered", mark_delivered_impl, kwargs)

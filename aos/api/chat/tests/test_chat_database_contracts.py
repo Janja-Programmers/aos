@@ -27,7 +27,7 @@ from aos.services.chat.lock_ops import (
 from aos.services.chat.message_ops import list_messages_impl, send_message_impl
 from aos.services.chat.presence_ops import get_presence_impl
 from aos.services.chat.status_ops import mark_read_impl
-from aos.services.chat.translation_ops import translate_message_impl
+from aos.services.translation.service import translate_content_impl
 from aos.services.live.api import run_live_api
 from aos.services.live.endpoints import ENDPOINT_SPECS as LIVE_ENDPOINT_SPECS
 from aos.tests.feature_test_helpers import AOSFeatureTestMixin
@@ -65,7 +65,7 @@ class TestChatDatabaseContracts(AOSFeatureTestMixin, FrappeTestCase):
             patch("aos.services.chat.presence_ops.rate_limit", return_value=None),
             patch("aos.services.chat.lock_ops.rate_limit", return_value=None),
             patch("aos.services.chat.message_mutations.rate_limit", return_value=None),
-            patch("aos.services.chat.translation_ops.rate_limit", return_value=None),
+            patch("aos.services.translation.service.rate_limit", return_value=None),
             patch("aos.services.chat.presence_ops.schedule_presence_update_to_peers", return_value=None),
             patch("aos.services.chat.message_ops.enqueue_conversation_response_metrics_refresh", return_value=None),
             patch("aos.services.chat.lock._cache", return_value=self.memory_cache),
@@ -341,47 +341,31 @@ class TestChatDatabaseContracts(AOSFeatureTestMixin, FrappeTestCase):
         self.assertEqual(kwargs["message_id"], sent["data"]["id"])
         self.assertTrue(kwargs["private_preview"])
 
-    def test_chat_translation_to_german_is_cached_by_requested_languages(self):
+    def test_shared_chat_translation_uses_single_content_cache(self):
         sender, receiver, conversation = self._users_and_conversation()
         frappe.set_user(sender)
         sent = self._chat("send_message", send_message_impl, conversation_id=conversation.name, content="Hello world")
         self.assertTrue(sent.get("ok"), sent)
-
-        provider = Mock(return_value={
-            "source_language": "eng_Latn",
-            "source_language_label": "English",
-            "target_language": "deu_Latn",
-            "target_language_label": "German",
-            "translated_content": "Hallo Welt",
-            "provider": "nllb",
-            "model_name": "test-nllb",
-        })
         frappe.set_user(receiver)
-        with patch("aos.services.chat.translation_ops.translate_text", provider):
-            first = self._chat(
-                "translate_message", translate_message_impl,
-                message_id=sent["data"]["id"], target_language="de",
-            )
-            cached = self._chat(
-                "translate_message", translate_message_impl,
-                message_id=sent["data"]["id"], target_language="de",
-            )
-        self.assertTrue(first.get("ok") and cached.get("ok"))
-        self.assertEqual(first["data"]["target_language"], "deu_Latn")
-        self.assertEqual(first["data"]["target_language_label"], "German")
-        self.assertEqual(first["data"]["translated_content"], "Hallo Welt")
-        self.assertFalse(first["data"]["cached"])
-        self.assertTrue(cached["data"]["cached"])
-        self.assertNotIn("translated_by", first["data"])
-        provider.assert_called_once()
-        stored = frappe.db.get_value(
-            "AOS Message Translation",
-            {"message": sent["data"]["id"]},
-            ["request_source_language", "request_target_language"],
-            as_dict=True,
-        )
-        self.assertEqual(stored.request_source_language, "__default__")
-        self.assertEqual(stored.request_target_language, "de")
+        mock_languages = {"items": [{"code": "en"}, {"code": "de"}], "model_build": "m2m100-test-v1"}
+        with (
+            patch("aos.services.translation.service.TranslationClient") as client,
+            patch("aos.services.translation.service.resolve_target", return_value="de"),
+            patch("aos.services.translation.service.frappe.enqueue") as queue,
+        ):
+            client.return_value.list_languages.return_value = mock_languages
+            first = translate_content_impl(content_type="chat_message", content_id=sent["data"]["id"],
+                                           field="content", source_language="en", target_language="de")
+            cached = translate_content_impl(content_type="chat_message", content_id=sent["data"]["id"],
+                                            field="content", source_language="en", target_language="de")
+        self.assertTrue(first.get("ok") and cached.get("ok"), (first, cached))
+        self.assertEqual(first["data"]["status"], "PENDING")
+        self.assertEqual(first["data"]["translation_id"], cached["data"]["translation_id"])
+        self.assertEqual(queue.call_count, 1)
+        stored = frappe.db.get_value("AOS Content Translation", first["data"]["translation_id"],
+                                     ["content_type", "source_language", "target_language"], as_dict=True)
+        self.assertEqual((stored.content_type, stored.source_language, stored.target_language),
+                         ("chat_message", "en", "de"))
 
     def test_live_share_stores_canonical_reference_and_ended_live_is_not_newly_shareable(self):
         sender, _receiver, conversation = self._users_and_conversation()

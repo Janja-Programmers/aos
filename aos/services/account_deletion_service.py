@@ -751,7 +751,6 @@ def _remove_push_tokens(*, user: str) -> int:
 _CHAT_PRIVATE_USER_FIELDS = {
     "AOS Message Star": "user",
     "AOS Message Reaction": "user",
-    "AOS Message Translation": "translated_by",
     "AOS Message User State": "user",
     "AOS Chat Lock Credential": "user",
 }
@@ -788,7 +787,6 @@ def _cleanup_chat_private_state(*, user: str) -> dict[str, int]:
     summary = {
         "chat_stars_removed": _delete_chat_user_rows_bounded(doctype="AOS Message Star", field="user", user=user),
         "chat_reactions_removed": _delete_chat_user_rows_bounded(doctype="AOS Message Reaction", field="user", user=user),
-        "chat_translation_cache_removed": _delete_chat_user_rows_bounded(doctype="AOS Message Translation", field="translated_by", user=user),
         "chat_message_state_removed": _delete_chat_user_rows_bounded(doctype="AOS Message User State", field="user", user=user),
         "chat_lock_credentials_removed": _delete_chat_user_rows_bounded(doctype="AOS Chat Lock Credential", field="user", user=user),
         "chat_conversations_deactivated": 0,

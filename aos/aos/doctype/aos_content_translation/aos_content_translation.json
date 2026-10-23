@@ -1,0 +1,113 @@
+{
+ "doctype": "DocType",
+ "name": "AOS Content Translation",
+ "module": "AOS",
+ "autoname": "format:TRN-{##########}",
+ "engine": "InnoDB",
+ "field_order": [
+  "cache_key",
+  "content_type",
+  "content_id",
+  "field_key",
+  "source_hash",
+  "source_language",
+  "target_language",
+  "model_build",
+  "status",
+  "retention_class",
+  "translated_text",
+  "error_class"
+ ],
+ "fields": [
+  {
+   "fieldname": "cache_key",
+   "fieldtype": "Data",
+   "label": "Cache Key",
+   "length": 64,
+   "reqd": 1
+  },
+  {
+   "fieldname": "content_type",
+   "fieldtype": "Data",
+   "label": "Content Type",
+   "length": 40,
+   "reqd": 1
+  },
+  {
+   "fieldname": "content_id",
+   "fieldtype": "Data",
+   "label": "Content ID",
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "field_key",
+   "fieldtype": "Data",
+   "label": "Field",
+   "length": 60,
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_hash",
+   "fieldtype": "Data",
+   "label": "Source Hash",
+   "length": 64,
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_language",
+   "fieldtype": "Data",
+   "label": "Source Language",
+   "length": 32,
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_language",
+   "fieldtype": "Data",
+   "label": "Target Language",
+   "length": 32,
+   "reqd": 1
+  },
+  {
+   "fieldname": "model_build",
+   "fieldtype": "Data",
+   "label": "Model Build",
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "reqd": 1,
+   "options": "PENDING\nREADY\nFAILED"
+  },
+  {
+   "fieldname": "retention_class",
+   "fieldtype": "Select",
+   "label": "Retention",
+   "reqd": 1,
+   "options": "PUBLIC_DURABLE\nPRIVATE_CHAT\nLIVE_EPHEMERAL"
+  },
+  {
+   "fieldname": "translated_text",
+   "fieldtype": "Long Text",
+   "label": "Translated Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_class",
+   "fieldtype": "Data",
+   "label": "Error Class",
+   "length": 80
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "track_changes": 0
+}

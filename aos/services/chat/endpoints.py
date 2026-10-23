@@ -54,7 +54,6 @@ ENDPOINT_SPECS: dict[str, EndpointSpec] = {
     "list_starred_messages": _spec({"limit", "conversation_id", "cursor", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
     "set_message_reaction": _spec({"message_id", "emoji", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "list_message_reactions": _spec({"message_id", "emoji", "limit", "cursor", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
-    "translate_message": _spec({"message_id", "target_language", "source_language", "force_refresh", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "mark_delivered": _spec({"conversation_id", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
     "mark_read": _spec({"conversation_id", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
     "send_typing_event": _spec({"conversation_id", "is_typing", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
@@ -66,5 +65,5 @@ TRANSACTIONAL_ENDPOINTS = frozenset({
     "set_group_member_role", "transfer_group_ownership", "leave_group", "delete_conversation",
     "set_conversation_lock", "configure_chat_lock_secret", "verify_chat_lock_secret", "remove_chat_lock_secret",
     "send_message", "update_live_location", "stop_live_location", "forward_message", "edit_message", "delete_messages", "clear_chat", "set_message_star",
-    "set_message_reaction", "translate_message", "mark_delivered", "mark_read", "send_typing_event",
+    "set_message_reaction", "mark_delivered", "mark_read", "send_typing_event",
 })

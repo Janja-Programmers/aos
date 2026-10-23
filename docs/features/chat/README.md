@@ -74,9 +74,9 @@ Linkage only: `message`, `media`, `sort_order`. Media metadata and URLs remain M
 
 Private per-user message state. Stars use `(message, user)` uniqueness. Reactions also use `(message, user)` uniqueness, so one user has at most one current reaction per message.
 
-### AOS Message Translation
+### App-wide Content Translation
 
-Authorized translation cache. The unique cache identity is `(message, request_source_language, request_target_language, original_content_hash)`. Canonical provider source/target codes are stored separately from normalized request keys so aliases such as `de` do not collide incorrectly with another requested source language.
+Chat messages are consumed through the independent `aos.api.v1.translation` domain. See `docs/production/translation.md`. No Chat-specific translation DocType exists; translated text is cached against content references and hashes, and Chat lock/membership/hidden checks still apply on all translation requests and polls.
 
 ### AOS Chat Lock Credential
 
@@ -141,7 +141,6 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `set_message_star` | POST | Session required | Client |
 | `stop_live_location` | POST | Session required | Client |
 | `transfer_group_ownership` | POST | Session required | Client |
-| `translate_message` | POST | Session required | Client |
 | `update_group` | POST | Session required | Client |
 | `update_live_location` | POST | Session required | Client |
 | `verify_chat_lock_secret` | POST | Session required | Client |
@@ -180,7 +179,6 @@ All routes are `/api/method/aos.api.v1.chat.<method>` and require an authenticat
 | `list_starred_messages` | `limit`, `conversation_id`, `cursor`, `lock_token` | Cursor-paginated visible starred messages; hidden locked chats are not discoverable globally. |
 | `set_message_reaction` | `message_id`, `emoji`, `lock_token` | Desired-state reaction; empty emoji removes current reaction. |
 | `list_message_reactions` | `message_id`, optional `emoji`, `limit`, `cursor`, `lock_token` | On-demand reaction participants with public account ID, display name, avatar, selected emoji, paginated rows and full emoji summary. Requires message visibility/lock authorization. |
-| `translate_message` | `message_id`, `target_language`, `source_language`, `force_refresh`, `lock_token` | Authorized on-demand translation. Original message is immutable and unread state is untouched. |
 | `mark_delivered` | `conversation_id`, `lock_token` | Bounded durable delivery reconciliation; returns `updated_count` and `has_more`. |
 | `mark_read` | `conversation_id`, `lock_token` | Bounded durable read reconciliation and unread decrement; returns `updated_count` and `has_more`. |
 | `send_typing_event` | `conversation_id`, `is_typing`, `lock_token` | Ephemeral authenticated per-recipient realtime signal. |
