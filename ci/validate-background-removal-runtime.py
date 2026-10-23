@@ -45,13 +45,13 @@ def main() -> int:
 		fail("background-removal model manifest does not match the reviewed artifact", failures)
 	if SHA256 not in json.dumps(manifest, sort_keys=True):
 		fail("background-removal model SHA-256 pin is missing", failures)
-	if "rembg[cpu]==2.0.84" not in requirements:
+	if "rembg[cpu]==2.0.86" not in requirements:
 		fail("background-removal does not pin the REMBG_HOME-capable rembg release", failures)
-	if "rembg==2.0.84" not in lock:
-		fail("background-removal production lock does not contain rembg 2.0.84", failures)
+	if "rembg==2.0.86" not in lock:
+		fail("background-removal production lock does not contain rembg 2.0.86", failures)
 	for package_hash in (
-		"3f27854a35b2e65aa74cc144040423f701a1a7bf8031359e2fb7a5e00ec355fe",
-		"f180a7443c8552d1d45b15464a8266f6b585ec39fbeb6883899da8037bbeef0b",
+		"1db1af3d65fdab16724dbd96b8b0a828dd02ac68efe95a3d8e1010a1517412a6",
+		"9c409038acbd52cc2f5e0183c9d0c155aa3798d0707e0f82f71dcdb6937e2dbf",
 	):
 		if package_hash not in lock:
 			fail("background-removal rembg lock hashes do not match the reviewed release", failures)

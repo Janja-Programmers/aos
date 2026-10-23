@@ -1,6 +1,5 @@
-# Security floors for the isolated Semgrep scanner only.
-# PyJWT is intentionally not overridden here: Semgrep 1.178.0 declares <2.14.
-# Its resolved PyJWT advisories remain blocking until specifically reviewed.
+# Security floors for the isolated Semgrep scanner.
+# Semgrep's upstream metadata constraints are isolated in semgrep-overrides.txt.
 mcp>=1.30.0,<2
 urllib3==2.8.0
 certifi>=2026.10.19

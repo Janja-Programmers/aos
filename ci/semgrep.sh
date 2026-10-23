@@ -15,10 +15,9 @@ community_rules="${rules_root}/community"
 report="${AOS_CI_ARTIFACTS}/semgrep.json"
 
 "${python_executable}" -m venv --clear "${venv}"
-# The upstream Semgrep wheel still declares PyJWT <2.14. Its CI-only
-# override is resolved in semgrep.lock; install EVERY package and transitive
-# dependency from the complete hashed inventory without re-resolving metadata.
-# Never use --no-deps for AOS production or other CI toolchains.
+# The upstream scanner still pins older OpenTelemetry/MCP package families.
+# Only this isolated CI scanner uses explicitly reviewed overrides and fully
+# hash-locked packages. Never use --no-deps for production.
 "${venv}/bin/python" -m pip install --disable-pip-version-check \
     --no-deps --require-hashes -r "${CI_ROOT}/ci/requirements/semgrep.lock"
 
@@ -26,27 +25,34 @@ report="${AOS_CI_ARTIFACTS}/semgrep.json"
 from importlib.metadata import version
 import jwt
 
-if version("semgrep") != "1.178.0" or version("PyJWT") != "2.15.1":
+if version("semgrep") != "1.181.0" or version("PyJWT") != "2.15.1":
     raise SystemExit("Semgrep/PyJWT version guard failed")
 token = jwt.encode({"iss": "aos-ci-smoke"}, "local-smoke-key", algorithm="HS256")
 if jwt.decode(token, "local-smoke-key", algorithms=["HS256"])["iss"] != "aos-ci-smoke":
     raise SystemExit("PyJWT encode/decode compatibility smoke failed")
 PYVERIFY
 
-# Report and tightly scope the sole expected upstream metadata mismatch.
-# Any other broken dependency remains a hard CI failure.
+# The isolated scanner deliberately overrides its stale upstream telemetry pins.
+# Each accepted pip-check conflict must be exactly one named override below.
 if ! check_report="$("${venv}/bin/python" -m pip check 2>&1)"; then
     CHECK_REPORT="${check_report}" "${venv}/bin/python" - <<'PYCHECK'
 import os
+import re
 
-problems = [line.strip() for line in os.environ["CHECK_REPORT"].splitlines() if line.strip()]
-if (
-    len(problems) != 1
-    or not problems[0].lower().startswith("semgrep 1.178.0 has requirement pyjwt")
-    or not problems[0].lower().endswith("but you have pyjwt 2.15.1.")
-):
-    raise SystemExit("Unexpected scanner dependency conflict: " + "; ".join(problems))
-print("Only the explicitly documented Semgrep/PyJWT metadata ceiling differs.")
+expected = {
+    "mcp": "1.30.0",
+    "opentelemetry-api": "1.45.1",
+    "opentelemetry-sdk": "1.45.1",
+    "opentelemetry-exporter-otlp-proto-http": "1.45.1",
+    "opentelemetry-instrumentation-requests": "0.66b1",
+    "opentelemetry-instrumentation-threading": "0.66b1",
+}
+problems = [line.strip().lower() for line in os.environ["CHECK_REPORT"].splitlines() if line.strip()]
+for problem in problems:
+    match = re.fullmatch(r"semgrep 1\.181\.0 has requirement ([a-z0-9_.-]+).*?, but you have ([a-z0-9_.-]+) ([a-z0-9_.-]+)\.", problem)
+    if not match or match.group(1) not in expected or match.group(2) != match.group(1) or match.group(3) != expected[match.group(1)]:
+        raise SystemExit("Unexpected scanner dependency conflict: " + problem)
+print("Isolated scanner's reviewed upstream metadata mismatches: OK")
 PYCHECK
 fi
 
