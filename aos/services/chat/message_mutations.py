@@ -9,14 +9,17 @@ from frappe.utils import now_datetime
 from aos.services.chat.constants import (
     CLEAR_CHAT_LIMIT_PER_MINUTE_PER_USER, DELETE_MESSAGES_LIMIT_PER_MINUTE_PER_USER,
     EDIT_MESSAGE_LIMIT_PER_MINUTE_PER_USER, FORWARD_MESSAGE_LIMIT_PER_MINUTE_PER_USER,
-    LIST_STARRED_MESSAGES_LIMIT_PER_MINUTE_PER_USER, SET_MESSAGE_REACTION_LIMIT_PER_MINUTE_PER_USER,
+    LIST_MESSAGE_REACTIONS_LIMIT_PER_MINUTE_PER_USER, LIST_STARRED_MESSAGES_LIMIT_PER_MINUTE_PER_USER,
+    SET_MESSAGE_REACTION_LIMIT_PER_MINUTE_PER_USER,
     SET_MESSAGE_STAR_LIMIT_PER_MINUTE_PER_USER,
 )
 from aos.api.shared.auth import require_login
 from aos.api.shared.rate_limit import rate_limit, rate_limit_key
+from aos.api.shared.user_display import get_user_display_map
 from aos.api.shared.responses import fail, ok
 from aos.services.chat.cursors import decode_cursor, encode_cursor
 from aos.services.chat.events import publish_after_commit
+from aos.services.chat.errors import ChatError
 from aos.services.chat.lock import authorize_locked_conversation, token_valid
 from aos.services.chat.membership import ACTIVE, active_member_users, active_members, require_active_membership
 from aos.services.chat.message_ops import (
@@ -230,6 +233,98 @@ def set_message_reaction_impl(**kwargs):
         doc=frappe.new_doc("AOS Message Reaction");doc.message=mid;doc.conversation=msg.conversation;doc.user=user;doc.emoji=emoji;doc.insert(ignore_permissions=True)
     _publish_members(msg.conversation,"aos_message_reaction",{"conversation_id":msg.conversation,"message_id":mid},exclude=user)
     return ok("Message reaction updated.",data={"message_id":mid,"emoji":emoji or None})
+
+
+def list_message_reactions_impl(**kwargs):
+    """Who reacted to one visible message, fetched only when the detail sheet opens.
+
+    Do not embed reactor profiles into list_messages; its grouped summaries are
+    intentionally inexpensive to fetch when scrolling through a conversation.
+    """
+    user, err = require_login()
+    if err:
+        return err
+    if limited := _rl("list_message_reactions", user, LIST_MESSAGE_REACTIONS_LIMIT_PER_MINUTE_PER_USER):
+        return limited
+
+    message_id = kwargs.get("message_id")
+    message, _conversation, _membership = _message_for_user(
+        message_id, user, lock_token=kwargs.get("lock_token")
+    )
+    if not message or int(message.deleted_for_everyone or 0):
+        return fail("Message not found.", error="CHAT_NOT_FOUND", http_status=404)
+
+    emoji = str(kwargs.get("emoji") or "").strip()
+    limit = int(kwargs.get("limit") or 50)
+    filter_kind = "emoji" if emoji else "all"
+    # Bind the cursor to the message and filter so it cannot be carried into
+    # another reaction sheet or silently skip entries when changing emoji tabs.
+    cursor = decode_cursor(
+        kwargs.get("cursor"), kind="message_reactions",
+        required_keys=("created_at", "id", "message_id", "filter_kind", "filter_emoji"),
+    )
+    if cursor and (
+        cursor["message_id"] != message_id
+        or cursor["filter_kind"] != filter_kind
+        or cursor["filter_emoji"] != (emoji or "-")
+    ):
+        raise ChatError("Invalid Chat cursor.", code="CHAT_INVALID_CURSOR", http_status=422)
+
+    params: dict[str, Any] = {"message_id": message_id, "limit": limit + 1}
+    emoji_sql = ""
+    if emoji:
+        emoji_sql = "AND r.emoji = %(emoji)s"
+        params["emoji"] = emoji
+    cursor_sql = ""
+    if cursor:
+        cursor_sql = "AND (r.creation < %(created_at)s OR (r.creation = %(created_at)s AND r.name < %(id)s))"
+        params.update({"created_at": cursor["created_at"], "id": cursor["id"]})
+
+    rows = frappe.db.sql(
+        f"""
+        SELECT r.name, r.user, r.emoji, r.creation, r.modified
+        FROM `tabAOS Message Reaction` r
+        WHERE r.message = %(message_id)s
+          {emoji_sql}
+          {cursor_sql}
+        ORDER BY r.creation DESC, r.name DESC
+        LIMIT %(limit)s
+        """,
+        params, as_dict=True,
+    )
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    displays = get_user_display_map([str(row.user) for row in page if row.user])
+    items = []
+    for row in page:
+        display = displays.get(str(row.user)) or {}
+        items.append({
+            "account_id": display.get("account_id"),
+            "display_name": display.get("display_name") or "AOS User",
+            "avatar": display.get("avatar"),
+            "is_deleted": bool(display.get("is_deleted")),
+            "is_me": str(row.user) == user,
+            "emoji": str(row.emoji),
+            "reacted_at": row.modified or row.creation,
+        })
+
+    summaries, _mine = _reaction_maps([message_id], viewer=user)
+    summary = summaries.get(str(message_id), [])
+    next_cursor = (
+        encode_cursor("message_reactions", {
+            "created_at": str(page[-1].creation), "id": str(page[-1].name),
+            "message_id": message_id, "filter_kind": filter_kind,
+            "filter_emoji": emoji or "-",
+        }) if has_more and page else None
+    )
+    return ok("Message reactions loaded.", data={
+        "message_id": message_id,
+        "items": items,
+        "summary": summary,
+        "total_count": sum(int(entry["count"]) for entry in summary),
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+    })
 
 
 def forward_message_impl(**kwargs):

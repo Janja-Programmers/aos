@@ -492,6 +492,12 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
+    "endpoint": "aos.api.v1.chat.__init__.list_message_reactions",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Bounded authenticated Chat reaction-details lookup with message visibility and Chat Lock authorization."
+  },
+  {
     "endpoint": "aos.api.v1.chat.__init__.list_messages",
     "access": "authenticated",
     "policy": "baseline_authenticated",

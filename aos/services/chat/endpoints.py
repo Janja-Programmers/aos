@@ -50,6 +50,7 @@ ENDPOINT_SPECS: dict[str, EndpointSpec] = {
     "set_message_star": _spec({"message_id", "starred", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "list_starred_messages": _spec({"limit", "conversation_id", "cursor", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
     "set_message_reaction": _spec({"message_id", "emoji", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
+    "list_message_reactions": _spec({"message_id", "emoji", "limit", "cursor", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "translate_message": _spec({"message_id", "target_language", "source_language", "force_refresh", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "mark_delivered": _spec({"conversation_id", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
     "mark_read": _spec({"conversation_id", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),

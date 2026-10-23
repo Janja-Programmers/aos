@@ -20,7 +20,7 @@ from aos.services.chat.lock_ops import (
 )
 from aos.services.chat.message_mutations import (
     clear_chat_impl, delete_messages_impl, edit_message_impl, forward_message_impl,
-    list_starred_messages_impl, set_message_reaction_impl, set_message_star_impl,
+    list_message_reactions_impl, list_starred_messages_impl, set_message_reaction_impl, set_message_star_impl,
 )
 from aos.services.chat.message_ops import list_messages_impl, send_message_impl
 from aos.services.chat.presence_ops import get_presence_impl, send_typing_event_impl
@@ -114,6 +114,9 @@ def list_starred_messages(**kwargs): return _call("list_starred_messages", list_
 
 @frappe.whitelist(methods=["POST"])
 def set_message_reaction(**kwargs): return _call("set_message_reaction", set_message_reaction_impl, kwargs)
+
+@frappe.whitelist(methods=["GET"])
+def list_message_reactions(**kwargs): return _call("list_message_reactions", list_message_reactions_impl, kwargs)
 
 @frappe.whitelist(methods=["POST"])
 def translate_message(**kwargs): return _call("translate_message", translate_message_impl, kwargs)

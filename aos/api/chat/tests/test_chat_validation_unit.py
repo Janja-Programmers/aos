@@ -145,6 +145,28 @@ class TestChatPublicValidation(unittest.TestCase):
             0,
         )
 
+    def test_reaction_participant_detail_endpoint_validation(self):
+        clean = validate_public_kwargs(
+            {"message_id": MSG, "emoji": "❤️", "limit": "50"},
+            ENDPOINT_SPECS["list_message_reactions"],
+        )
+        self.assertEqual(clean, {"message_id": MSG, "emoji": "❤️", "limit": 50})
+        with self.assertRaises(ChatError):
+            validate_public_kwargs(
+                {"message_id": "invalid", "limit": 50},
+                ENDPOINT_SPECS["list_message_reactions"],
+            )
+        with self.assertRaises(ChatError):
+            validate_public_kwargs(
+                {"message_id": MSG, "limit": 101},
+                ENDPOINT_SPECS["list_message_reactions"],
+            )
+        with self.assertRaises(ChatError):
+            validate_public_kwargs(
+                {"message_id": MSG, "include_internal_user": True},
+                ENDPOINT_SPECS["list_message_reactions"],
+            )
+
     def test_idempotency_key_is_bounded(self):
         clean = validate_public_kwargs(
             {"conversation_id": CONV, "content": "Hi", "idempotency_key": "client-send-1"},

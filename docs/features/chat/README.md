@@ -136,6 +136,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `set_conversation_lock` | POST | Session required | Client |
 | `set_group_member_role` | POST | Session required | Client |
 | `set_message_reaction` | POST | Session required | Client |
+| `list_message_reactions` | GET | Session required | Client |
 | `set_message_star` | POST | Session required | Client |
 | `transfer_group_ownership` | POST | Session required | Client |
 | `translate_message` | POST | Session required | Client |
@@ -175,6 +176,7 @@ All routes are `/api/method/aos.api.v1.chat.<method>` and require an authenticat
 | `set_message_star` | `message_id`, `starred`, `lock_token` | Desired-state private star/unstar; retry-safe. |
 | `list_starred_messages` | `limit`, `conversation_id`, `cursor`, `lock_token` | Cursor-paginated visible starred messages; hidden locked chats are not discoverable globally. |
 | `set_message_reaction` | `message_id`, `emoji`, `lock_token` | Desired-state reaction; empty emoji removes current reaction. |
+| `list_message_reactions` | `message_id`, optional `emoji`, `limit`, `cursor`, `lock_token` | On-demand reaction participants with public account ID, display name, avatar, selected emoji, paginated rows and full emoji summary. Requires message visibility/lock authorization. |
 | `translate_message` | `message_id`, `target_language`, `source_language`, `force_refresh`, `lock_token` | Authorized on-demand translation. Original message is immutable and unread state is untouched. |
 | `mark_delivered` | `conversation_id`, `lock_token` | Bounded durable delivery reconciliation; returns `updated_count` and `has_more`. |
 | `mark_read` | `conversation_id`, `lock_token` | Bounded durable read reconciliation and unread decrement; returns `updated_count` and `has_more`. |

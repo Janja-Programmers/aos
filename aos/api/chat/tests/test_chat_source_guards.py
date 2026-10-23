@@ -25,6 +25,7 @@ class TestChatSourceGuards(unittest.TestCase):
             "verify_chat_lock_secret", "remove_chat_lock_secret", "get_chat_lock_state",
             "send_message", "list_messages", "forward_message", "edit_message", "delete_messages",
             "clear_chat", "set_message_star", "list_starred_messages", "set_message_reaction",
+            "list_message_reactions",
             "translate_message", "mark_delivered", "mark_read", "send_typing_event", "get_presence",
         }
         self.assertEqual(endpoints, expected)
