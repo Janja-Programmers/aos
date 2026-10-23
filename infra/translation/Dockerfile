@@ -13,6 +13,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         curl \
         libgomp1 \
+        libstdc++6 \
         g++ \
         make \
         patchelf \
@@ -20,10 +21,33 @@ RUN apt-get update \
 
 COPY requirements.lock /app/requirements.lock
 
+# All Python packages remain pinned and hash-verified.
 RUN python -m pip install --no-cache-dir --require-hashes -r /app/requirements.lock \
-    && python -m pip check \
-    && python -c "import fasttext; print('fastText detector runtime import: OK')" \
-    && python - <<'PY'
+    && python -m pip check
+
+# fastText 0.9.3 is compiled from source for Python 3.14. Some builds omit
+# DT_NEEDED for libstdc++, leaving C++ ABI symbols unresolved at import time.
+# Declare the ELF dependency on the extension rather than globally preloading
+# libraries or bypassing package integrity checks.
+RUN python - <<'PY'
+import importlib.util
+import subprocess
+
+spec = importlib.util.find_spec("fasttext_pybind")
+if spec is None or not spec.origin:
+    raise RuntimeError("fasttext_pybind native extension was not installed")
+
+extension = spec.origin
+needed = subprocess.check_output(["patchelf", "--print-needed", extension], text=True).splitlines()
+if "libstdc++.so.6" not in needed:
+    subprocess.run(["patchelf", "--add-needed", "libstdc++.so.6", extension], check=True)
+
+import fasttext  # noqa: E402
+print(f"fastText detector runtime import: OK ({extension})")
+PY
+
+# Preserve the executable-stack remediation for CTranslate2 extensions.
+RUN python - <<'PY'
 import glob
 import os
 import subprocess
