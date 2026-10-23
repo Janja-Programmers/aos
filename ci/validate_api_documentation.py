@@ -81,6 +81,7 @@ SINGLE_FILE_FEATURE_DOCS = {
 }
 
 PLATFORM_DOCS = {
+	"translation": "docs/production/translation.md",
 	"livekit": "docs/features/livekit/README.md",
 	"moderation": "docs/features/moderation/README.md",
 	"video_processing": "docs/features/video-processing/README.md",
@@ -89,6 +90,7 @@ PLATFORM_DOCS = {
 }
 
 DOMAIN_LABELS = {
+	"translation": "Translation",
 	"accounts": "Accounts",
 	"activity": "Activity",
 	"ads": "Ads",

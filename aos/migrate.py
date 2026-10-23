@@ -30,6 +30,7 @@ from aos.patches.v1_0 import (
     install_report_indexes,
     install_social_indexes,
     install_shorts_indexes,
+    install_translation_indexes,
 )
 from aos.services.sellers import schema as seller_schema
 from aos.services.moderation import schema as moderation_schema
@@ -58,6 +59,7 @@ _SCHEMA_INVARIANT_INSTALLERS: tuple[Callable[[], None], ...] = (
     install_report_indexes.execute,
     install_activity_indexes.execute,
     install_notification_indexes.execute,
+    install_translation_indexes.execute,
     moderation_schema.execute,
 )
 
