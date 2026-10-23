@@ -26,6 +26,7 @@ MAX_DISPLAY_FILENAME_LENGTH = 140
 MAX_IMAGE_PIXELS = 80_000_000
 SNIFF_BYTES = 64 * 1024
 CHUNK_SIZE = 1024 * 1024
+MAX_PDF_OBJECTS_TO_INSPECT = 30_000
 
 _DANGEROUS_EXTENSIONS = {
     ".apk",
@@ -193,6 +194,7 @@ def validate_chat_document_bytes(*, data: bytes, filename: str, claimed_content_
     if expected == "application/pdf":
         if b"%PDF-" not in data[:1024]:
             raise MediaContentValidationError("Invalid PDF header.", code="INVALID_FILE")
+        validate_pdf_active_content(data)
         return expected
     if expected in {"application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"}:
         if not data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
@@ -504,34 +506,103 @@ def sanitize_public_image_bytes(
     return sanitized, clean_width, clean_height
 
 
+def _pdf_name(value: object) -> str:
+    """Decode PDF #hex name escapes before enforcing the action-key denylist."""
+    return re.sub(
+        r"#([0-9a-fA-F]{2})",
+        lambda match: chr(int(match.group(1), 16)),
+        str(value),
+    )
+
+
+def validate_pdf_active_content(payload: bytes) -> None:
+    """Inspect parsed PDF objects, never substring-match arbitrary document bytes.
+
+    PDF streams and literal strings may contain text like ``/AA`` or ``/JS``.
+    Those sequences are not executable actions. The trusted Frappe PDF parser
+    resolves indirect objects (including objects stored in compressed streams)
+    so this check looks at actual dictionary keys and action types instead.
+    Fail closed on unreadable, encrypted, or excessively complex documents.
+    """
+    from pypdf import PdfReader
+    from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject, NameObject
+
+    try:
+        reader = PdfReader(io.BytesIO(payload), strict=False)
+        if reader.is_encrypted:
+            raise ValueError("Encrypted PDFs cannot be inspected")
+        root = reader.trailer.raw_get("/Root")
+        if not root or len(reader.pages) == 0:
+            raise ValueError("PDF has no readable pages")
+
+        # Traverse only references reachable from the catalog: unreferenced
+        # objects cannot run when the PDF is opened. Track both indirect IDs
+        # and direct container identities to handle cyclic page trees safely.
+        stack = [root]
+        seen_indirect: set[tuple[int, int]] = set()
+        seen_direct: set[int] = set()
+        inspected = 0
+        while stack:
+            entry = stack.pop()
+            if isinstance(entry, IndirectObject):
+                reference = (entry.idnum, entry.generation)
+                if reference in seen_indirect:
+                    continue
+                seen_indirect.add(reference)
+                entry = entry.get_object()
+            if not isinstance(entry, (DictionaryObject, ArrayObject)):
+                continue
+            identity = id(entry)
+            if identity in seen_direct:
+                continue
+            seen_direct.add(identity)
+            inspected += 1
+            if inspected > MAX_PDF_OBJECTS_TO_INSPECT:
+                raise ValueError("PDF inspection limit exceeded")
+            if isinstance(entry, ArrayObject):
+                stack.extend(entry)
+                continue
+
+            for key, value in entry.items():
+                key_name = _pdf_name(key)
+                # These are PDF *dictionary entries*, not tokens inside
+                # streams, file content, metadata strings or page text.
+                if key_name in {"/AA", "/JS", "/JavaScript", "/EmbeddedFiles", "/EF", "/XFA"}:
+                    raise MediaContentValidationError("PDF contains unsupported active content.")
+                if key_name in {"/S", "/Type"} and isinstance(value, NameObject) and _pdf_name(value) in {
+                    "/JavaScript", "/Launch", "/EmbeddedFile", "/RichMedia", "/RichMediaExecute",
+                    "/SubmitForm", "/ImportData", "/GoToR", "/GoToE", "/Movie", "/Sound", "/Rendition",
+                }:
+                    raise MediaContentValidationError("PDF contains unsupported active content.")
+                if key_name == "/OpenAction":
+                    # Internal page navigation is benign, but automatically
+                    # executing any other action on open is not permitted.
+                    action = value.get_object() if isinstance(value, IndirectObject) else value
+                    if isinstance(action, DictionaryObject) and _pdf_name(action.get("/S")) != "/GoTo":
+                        raise MediaContentValidationError("PDF contains unsupported active content.")
+                stack.append(value)
+    except MediaContentValidationError:
+        raise
+    except Exception as exc:
+        raise MediaContentValidationError("PDF could not be safely inspected.") from exc
+
+
 def sha256_chunks(
     chunks: Iterable[bytes],
     *,
     content_type: str | None = None,
 ) -> tuple[str, int]:
-    """Hash a stream and reject active PDF constructs without buffering it."""
+    """Hash streamed objects and perform structural validation for PDFs."""
     digest = hashlib.sha256()
     total = 0
-    tail = b""
     is_pdf = normalize_content_type(content_type) == "application/pdf"
-    dangerous_pdf_tokens = (
-        b"/javascript",
-        b"/js",
-        b"/launch",
-        b"/embeddedfile",
-        b"/openaction",
-        b"/aa",
-    )
+    pdf_content = bytearray() if is_pdf else None
     for chunk in chunks:
         block = bytes(chunk or b"")
         total += len(block)
         digest.update(block)
-        if is_pdf:
-            window = (tail + block).lower()
-            if any(token in window for token in dangerous_pdf_tokens):
-                raise MediaContentValidationError(
-                    "PDF contains unsupported active content.",
-                    code="INVALID_FILE",
-                )
-            tail = window[-64:]
+        if pdf_content is not None:
+            pdf_content.extend(block)
+    if pdf_content is not None:
+        validate_pdf_active_content(pdf_content)
     return digest.hexdigest(), total

@@ -2337,6 +2337,7 @@ class MediaService:
                     code="CONTENT_TYPE_MISMATCH",
                 )
         payload: bytes | None = None
+        document_bytes: bytes | None = None
         finalized_bytes: bytes | None = None
         try:
             head = self.storage.get_range(bucket, object_key, length=64 * 1024)
@@ -2379,10 +2380,16 @@ class MediaService:
             else:
                 expected_checksum = str(getattr(doc, "expected_checksum", "") or "").strip().lower()
                 if expected_checksum or not purpose_rule.processing_required:
-                    checksum, actual_size = sha256_chunks(
-                        self.storage.iter_chunks(bucket, object_key, chunk_size=CHUNK_SIZE),
-                        content_type=detected,
-                    )
+                    if document_bytes is not None:
+                        # Chat documents were already downloaded and structurally
+                        # verified above. Avoid a second download and PDF parse.
+                        checksum = hashlib.sha256(document_bytes).hexdigest()
+                        actual_size = len(document_bytes)
+                    else:
+                        checksum, actual_size = sha256_chunks(
+                            self.storage.iter_chunks(bucket, object_key, chunk_size=CHUNK_SIZE),
+                            content_type=detected,
+                        )
                 else:
                     checksum = ""
                     actual_size = int(stat.size)

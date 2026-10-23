@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import io
 from pathlib import Path
 from unittest import TestCase
 
 from PIL import Image
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
 
 from aos.services.media.content_validation import (
 	MediaContentValidationError,
+	validate_chat_document_bytes,
+	validate_pdf_active_content,
+	_pdf_name,
 	extract_iso_bmff_duration_seconds,
 	normalize_checksum,
 	normalize_filename,
@@ -46,6 +52,38 @@ def _movie_bytes(*, duration_units: int = 12500, timescale: int = 1000, version:
 			+ b"\x00" * 12
 		)
 	return ftyp + _box(b"moov", _box(b"mvhd", mvhd_payload))
+
+
+def _pdf_bytes(*, page_content: bytes = b"BT (Normal /AA /JS /OpenAction text) Tj ET", action: str | None = None) -> bytes:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=600, height=800)
+    stream = DecodedStreamObject()
+    stream.set_data(page_content)
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    writer.add_metadata({"/Title": "Harmless literal /AA and /JS in metadata"})
+    if action == "js":
+        action_obj = DictionaryObject({
+            NameObject("/S"): NameObject("/JavaScript"),
+            NameObject("/JS"): TextStringObject("app.alert('unsafe')"),
+        })
+        writer._root_object[NameObject("/OpenAction")] = writer._add_object(action_obj)
+    elif action == "uri":
+        writer._root_object[NameObject("/OpenAction")] = DictionaryObject({
+            NameObject("/S"): NameObject("/URI"), NameObject("/URI"): TextStringObject("https://example.test")
+        })
+    elif action == "aa":
+        page[NameObject("/AA")] = DictionaryObject({})
+    elif action == "embedded":
+        writer._root_object[NameObject("/Names")] = DictionaryObject({
+            NameObject("/EmbeddedFiles"): DictionaryObject({})
+        })
+    elif action == "goto":
+        writer._root_object[NameObject("/OpenAction")] = ArrayObject([
+            page.indirect_reference, NameObject("/Fit"),
+        ])
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
 
 
 class TestMediaContentValidation(TestCase):
@@ -131,19 +169,57 @@ class TestMediaContentValidation(TestCase):
 				min_width=65,
 			)
 
-	def test_pdf_stream_rejects_active_content_across_chunk_boundaries(self):
-		chunks = [b"%PDF-1.7\n1 0 obj << /Open", b"Action 2 0 R >>\nendobj"]
+	def test_pdf_stream_rejects_actual_javascript_actions_across_chunk_boundaries(self):
+		pdf = _pdf_bytes(action="js")
+		index = pdf.index(b"/JavaScript")
+		chunks = [pdf[:index+5], pdf[index+5:index+30], pdf[index+30:]]
 		with self.assertRaises(MediaContentValidationError) as context:
 			sha256_chunks(chunks, content_type="application/pdf")
 		self.assertEqual(context.exception.code, "INVALID_FILE")
 
-	def test_pdf_stream_hashes_benign_content(self):
+	def test_pdf_stream_hashes_valid_safe_pdf_with_literal_action_strings(self):
+		pdf = _pdf_bytes(page_content=b"BT (Harmless text /AA /JS /Launch /OpenAction) Tj ET")
 		checksum, size = sha256_chunks(
-			[b"%PDF-1.4\n1 0 obj << /Type /Catalog >>\nendobj\n%%EOF"],
-			content_type="application/pdf",
+			[pdf[:11], pdf[11:291], pdf[291:]], content_type="application/pdf"
 		)
-		self.assertEqual(len(checksum), 64)
-		self.assertGreater(size, 0)
+		self.assertEqual(checksum, hashlib.sha256(pdf).hexdigest())
+		self.assertEqual(size, len(pdf))
+		self.assertEqual(len(PdfReader(io.BytesIO(pdf)).pages), 1)
+
+	def test_pdf_name_escape_cannot_hide_action_keys(self):
+		self.assertEqual(_pdf_name("/J#53"), "/JS")
+		self.assertEqual(_pdf_name("/Open#41ction"), "/OpenAction")
+		self.assertEqual(_pdf_name("/Java#53cript"), "/JavaScript")
+
+	def test_pdf_safe_page_navigation_action_is_allowed(self):
+		pdf = _pdf_bytes(action="goto")
+		validate_pdf_active_content(pdf)
+
+	def test_pdf_rejects_active_additional_actions_and_embedded_files(self):
+		for kind in ("aa", "embedded", "js"):
+			with self.subTest(kind=kind):
+				pdf = _pdf_bytes(action=kind)
+				with self.assertRaises(MediaContentValidationError) as context:
+					validate_pdf_active_content(pdf)
+				self.assertEqual(context.exception.code, "INVALID_FILE")
+
+	def test_chat_pdf_document_bytes_inspected_structurally(self):
+		pdf = _pdf_bytes()
+		self.assertEqual(
+			validate_chat_document_bytes(
+				data=pdf, filename="a.pdf", claimed_content_type="application/pdf"
+			),
+			"application/pdf",
+		)
+		with self.assertRaises(MediaContentValidationError):
+			validate_chat_document_bytes(
+				data=_pdf_bytes(action="js"), filename="a.pdf", claimed_content_type="application/pdf"
+			)
+
+	def test_unreadable_pdf_rejected_instead_of_bypassing_scan(self):
+		with self.assertRaises(MediaContentValidationError) as context:
+			sha256_chunks([b"%PDF-1.4\n1 0 obj << /Type /Catalog >>\nendobj\n%%EOF"], content_type="application/pdf")
+		self.assertEqual(context.exception.code, "INVALID_FILE")
 
 	def test_checksum_normalization_accepts_only_sha256(self):
 		digest = "a" * 64

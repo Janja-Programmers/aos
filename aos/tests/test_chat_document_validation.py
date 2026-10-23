@@ -4,6 +4,8 @@ import io
 import unittest
 import zipfile
 
+from pypdf import PdfWriter
+
 from aos.services.media.content_validation import (
     MediaContentValidationError,
     validate_chat_document_bytes,
@@ -28,8 +30,12 @@ class TestChatDocumentValidation(unittest.TestCase):
         with self.assertRaises(MediaContentValidationError):
             validate_chat_document_bytes(data=b"\xff\xfe", filename="a.txt", claimed_content_type="text/plain")
 
-    def test_pdf_accepts_prefix_and_rejects_wrong_content(self):
-        self.assertEqual(validate_chat_document_bytes(data=b"\n%PDF-1.7\nbody", filename="a.pdf", claimed_content_type="application/pdf"), "application/pdf")
+    def test_pdf_accepts_valid_document_and_rejects_wrong_content(self):
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        output = io.BytesIO()
+        writer.write(output)
+        self.assertEqual(validate_chat_document_bytes(data=output.getvalue(), filename="a.pdf", claimed_content_type="application/pdf"), "application/pdf")
         with self.assertRaises(MediaContentValidationError):
             validate_chat_document_bytes(data=b"not pdf", filename="a.pdf", claimed_content_type="application/pdf")
 
