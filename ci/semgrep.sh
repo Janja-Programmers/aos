@@ -49,7 +49,7 @@ expected = {
 }
 problems = [line.strip().lower() for line in os.environ["CHECK_REPORT"].splitlines() if line.strip()]
 for problem in problems:
-    match = re.fullmatch(r"semgrep 1\\.181\\.0 has requirement ([a-z0-9_.-]+).*?, but you have ([a-z0-9_.-]+) ([a-z0-9_.-]+)\\.", problem)
+    match = re.fullmatch(r"semgrep 1\.181\.0 has requirement ([a-z0-9_.-]+).*?, but you have ([a-z0-9_.-]+) ([a-z0-9_.-]+)\.", problem)
     if not match or match.group(1) not in expected or match.group(2) != match.group(1) or match.group(3) != expected[match.group(1)]:
         raise SystemExit("Unexpected scanner dependency conflict: " + problem)
 print("Isolated scanner's reviewed upstream metadata mismatches: OK")
