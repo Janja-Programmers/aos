@@ -78,7 +78,7 @@ class GroupSystemEventWordingTest(unittest.TestCase):
         self.assertEqual(shown(data, other_daniel), "Daniel added you.")
         self.assertEqual(shown(data, DANIEL), "You added Daniel.")
 
-    def test_legacy_and_call_text_and_invalid_events_are_unchanged(self):
+    def test_text_only_and_call_text_and_invalid_events_are_unchanged(self):
         fallback = "📞 Call ended (12s)"
         for data in (None, "", "{", "[]", "{}", '{"version": 2}', event("invalid"),
                      '{"version":1,"kind":"members_added","actor":[],"targets":[]}'):

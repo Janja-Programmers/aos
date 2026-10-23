@@ -1,7 +1,7 @@
 """Pure, viewer-aware group system-event wording.
 
 Never infer participants by replacing names inside arbitrary message text.
-Legacy and call-owned text remains unchanged when no structured event is present.
+Existing text-only group events and call-owned messages remain unchanged when no structured event is present.
 """
 from __future__ import annotations
 

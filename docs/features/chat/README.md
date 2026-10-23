@@ -312,7 +312,7 @@ The database-backed Chat suite is `aos.api.chat.tests.test_chat_database_contrac
 ## Viewer-aware group lifecycle system messages
 
 New group lifecycle system messages retain their original, immutable canonical
-text for backward compatibility and persist structured `system_event` metadata
+text for existing client contracts and persist structured `system_event` metadata
 (type, actor, affected accounts and event-time display names). On authenticated
 reads, the Chat backend renders each event for **that viewer**: for example,
 `You added Jane.`, `Daniel added you.`, or `Daniel added Jane.`
@@ -324,7 +324,7 @@ ownership transfers, and leaving. Group access rules and `visible_from` limits
 are unchanged: a removed member is no longer entitled to read the event about
 their removal, and a person who left cannot read the departure event afterward.
 
-Legacy text-only group events and Calls-owned neutral status messages retain
+Previously stored text-only group events and Calls-owned neutral status messages retain
 existing text; client code must **not** infer identities from display names or
 regex-rewrite them. The internal `system_event` field is not serialized to
 clients; the existing `content` and inbox `last_message` fields remain strings.
