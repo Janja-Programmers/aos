@@ -22,6 +22,7 @@ COPY requirements.lock /app/requirements.lock
 
 RUN python -m pip install --no-cache-dir --require-hashes -r /app/requirements.lock \
     && python -m pip check \
+    && python -c "import fasttext; print('fastText detector runtime import: OK')" \
     && python - <<'PY'
 import glob
 import os
@@ -38,10 +39,6 @@ for so_path in shared_objects:
         check=False,
     )
 PY
-
-# Language-ID runtime, pinned version. Re-lock this dependency with hashes before production.
-RUN python -m pip install --no-cache-dir 'fasttext==0.9.3' \
-    && python -m pip check
 
 COPY app /app/app
 
