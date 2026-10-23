@@ -215,28 +215,51 @@ def update_live_location_impl(**kwargs):
 
 
 def stop_live_location_impl(**kwargs):
+    """Always allow the original sender to revoke an active live share.
+
+    Revocation is a consent/safety operation, not a read operation. A sender may
+    have cleared/hidden the Chat message, lost conversation membership, or lost
+    a Chat Lock token; none of those circumstances may prevent stopping GPS
+    sharing. Never authorize by a client-provided conversation or owner ID.
+    """
     user, err = require_login()
-    if err: return err
+    if err:
+        return err
     message_id = kwargs.get("message_id")
-    conv_id = frappe.db.get_value("AOS Message", message_id, "conversation")
-    if not conv_id:
+    message = frappe.db.get_value(
+        "AOS Message", message_id,
+        ["conversation", "sender", "message_type", "creation"],
+        as_dict=True,
+    )
+    # Check ownership before reading or locking the private share. Return the
+    # same not-found response for nonowners and nonexistent message IDs.
+    if not message or message.sender != user or message.message_type != "location":
         raise ChatError("Location message not found.", code="CHAT_NOT_FOUND", http_status=404)
-    lock_conversations([conv_id])
-    msg = _visible_message(message_id=message_id, viewer=user, lock_token=kwargs.get("lock_token"))
-    if msg.sender != user:
-        raise ChatError("Only the location owner may stop it.", code="CHAT_ACCESS_DENIED", http_status=403)
+    conversation_id = str(message.conversation)
+    lock_conversations([conversation_id])
     row = _lock_location(message_id)
     if row.kind != "live":
         raise ChatError("This is not a live location.", code="CHAT_INVALID_STATE", http_status=409)
+
     now = now_datetime()
     status = _effective_status(row, now=now)
     if row.status == "active":
-        terminate_location(message_id, status="stopped" if status == "active" else "expired", ended_at=now)
-        _notify_location(conversation_id=conv_id, message_id=message_id, message_created_at=msg.creation, owner=user, change="ended")
-        status = "stopped" if status == "active" else "expired"
+        # A scheduled expiry and a manual stop race on the same locked row;
+        # exactly one transition wins. Coordinate purging is transactional.
+        final_status = "stopped" if status == "active" else "expired"
+        terminate_location(message_id, status=final_status, ended_at=now)
+        _notify_location(
+            conversation_id=conversation_id, message_id=message_id,
+            message_created_at=message.creation, owner=user, change="ended",
+        )
+        status = final_status
+    # Idempotent stop: never resurrect coordinates or emit duplicate events.
     row.status = status
     row.latitude = row.longitude = row.accuracy_m = row.last_position_at = None
-    return ok("Location sharing stopped.", data={"message_id":message_id,"location":_public_location(row,now=now)})
+    row.label = None
+    return ok("Location sharing stopped.", data={
+        "message_id": message_id, "location": _public_location(row, now=now),
+    })
 
 
 def terminate_location(message_id: str, *, status: str, ended_at=None) -> None:

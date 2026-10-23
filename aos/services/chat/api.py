@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import traceback
 import uuid
 from typing import Any, Callable, Mapping
 
@@ -151,7 +152,7 @@ def run_chat_api(
             latency_ms=_latency_ms(),
         )
         return fail(exc.public_message, error=exc.code, data=exc.data, http_status=exc.http_status)
-    except Exception:
+    except Exception as exc:
         if savepoint:
             _rollback(savepoint, callbacks, outbox_flag)
         chat_log(
@@ -160,5 +161,16 @@ def run_chat_api(
             reason="none",
             latency_ms=_latency_ms(),
         )
-        frappe.log_error("Chat API operation failed.", f"Chat {operation_name} failed")
+        # No exception text, locals, request bodies, or SQL parameters: these
+        # can contain private Chat content or precise GPS coordinates. Keep
+        # enough sanitized frame locations to diagnose server-side failures.
+        frames = traceback.extract_tb(exc.__traceback__)[-8:]
+        failure_at = " > ".join(
+            f"{frame.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{frame.lineno}:{frame.name}"
+            for frame in frames
+        )
+        frappe.log_error(
+            "Chat API operation failed.",
+            f"Chat {operation_name} failed ({type(exc).__name__}). Frames: {failure_at}",
+        )
         return fail("Chat request failed.", error="CHAT_INTERNAL_ERROR", http_status=500)
