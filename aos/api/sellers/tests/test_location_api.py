@@ -8,6 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 from aos.api.sellers.get_location import get_seller_location_impl
 from aos.api.sellers.remove_location import remove_my_seller_location_impl
 from aos.api.sellers.set_location import set_my_seller_location_impl
+from aos.services.sellers.repository import get_public_location
 from aos.services.maps.service import MapsService
 from aos.services.sellers.policy import set_seller_status
 from aos.tests.feature_test_helpers import AOSFeatureTestMixin
@@ -124,13 +125,17 @@ class TestSellerLocationAPI(AOSFeatureTestMixin, FrappeTestCase):
         self.assertNotIn("location_version", data)
         self.assertNotIn("version", data.get("location", {}))
 
-    def test_suspended_seller_location_is_hidden_and_route_lookup_fails_closed(self):
+    def test_suspended_seller_location_is_hidden_at_api_and_repository_boundaries(self):
         frappe.set_user(self.owner)
         with (
             patch("aos.api.sellers.set_location.rate_limit", return_value=None),
             patch("aos.services.maps.service.MapsService.resolve_location", return_value=self._resolved_location()),
         ):
             self.assertTrue(set_my_seller_location_impl(latitude=-33.8688, longitude=151.2093, expected_version=0).get("ok"))
+        # Establish that a valid, active seller location was readable before suspension.
+        active_location = get_public_location(self.seller.public_id, viewer=self.viewer)
+        self.assertIsNotNone(active_location)
+        self.assertAlmostEqual(float(active_location["latitude"]), -33.8688, places=6)
         frappe.set_user("Administrator")
         set_seller_status(self.seller.name, status="Suspended", reason_code="TEST_SUSPENSION", source="seller_test", actor="Administrator")
         frappe.set_user(self.viewer)
@@ -138,13 +143,8 @@ class TestSellerLocationAPI(AOSFeatureTestMixin, FrappeTestCase):
             response = get_seller_location_impl(seller_id=self.seller.public_id)
         self.assertFalse(response.get("ok"), response)
         self.assertEqual(response.get("error"), "SELLER_NOT_FOUND")
-        with self.assertRaises(Exception) as context:
-            MapsService().route(
-                {
-                    "locations": [{"latitude": -33.87, "longitude": 151.20}],
-                    "destination_seller": self.seller.public_id,
-                    "costing": "auto", "units": "kilometers", "language": "en",
-                },
-                viewer=self.viewer,
-            )
-        self.assertEqual(getattr(context.exception, "code", None), "MAP_LOCATION_NOT_FOUND")
+        self.assertEqual(response.get("data"), {})
+        # Seller owns business-location visibility. Generic Maps routing now takes
+        # coordinates only and must not be used to resolve private Seller locations.
+        self.assertIsNone(get_public_location(self.seller.public_id, viewer=self.viewer))
+        self.assertIsNone(get_public_location(self.seller.public_id, viewer=self.owner))
