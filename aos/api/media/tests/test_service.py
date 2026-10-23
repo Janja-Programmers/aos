@@ -4,6 +4,7 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ import frappe
 from frappe.query_builder.functions import Count
 from aos.services.accounts.identity import profile_name_for_user
 from frappe.tests.utils import FrappeTestCase
+from pypdf import PdfWriter
 
 from aos.services.media.content_validation import sanitize_public_image_bytes
 from aos.services.media.media_service import (
@@ -774,7 +776,11 @@ class TestMediaService(AOSFeatureTestMixin, FrappeTestCase):
             self.service.delete_media(media_id=doc.name, user=self.other_user)
 
     def test_private_media_requires_authorized_signed_access(self):
-        pdf = b"%PDF-1.4\n1 0 obj << /Type /Catalog >>\nendobj\n%%EOF"
+        document = PdfWriter()
+        document.add_blank_page(width=72, height=72)
+        pdf_buffer = BytesIO()
+        document.write(pdf_buffer)
+        pdf = pdf_buffer.getvalue()
         doc = self.service.init_upload(
             user=self.user,
             purpose="verification_document",
