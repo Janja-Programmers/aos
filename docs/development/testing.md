@@ -99,7 +99,7 @@ including on failures. Frappe logs are sanitized before upload.
 ## Updating dependencies and locks
 
 Edit the exact versions in `pyproject.toml`, `ci/requirements/*.in`, or a
-service `requirements.txt`, then install `uv 0.11.28` and run:
+service `requirements.txt`, then install `uv 0.13.4` and run:
 
 ```bash
 AOS_PYTHON=/path/to/python3.14 ci/update-locks.sh

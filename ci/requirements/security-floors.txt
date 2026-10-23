@@ -1,6 +1,9 @@
 # Central minimum safe transitive versions for all generated AOS Python locks.
 # Constraints do not add a dependency when a lock does not require it.
-mcp>=1.28.1,<2
+mcp>=1.30.0,<2
 PyJWT==2.15.1
 urllib3==2.8.0
-virtualenv==21.7.13
+virtualenv>=21.14.7,<22
+certifi>=2026.10.19
+aiohttp>=3.14.4,<4
+opentelemetry-api>=1.45.1,<2

@@ -1,5 +1,7 @@
 # Security floors for the isolated Semgrep scanner only.
 # PyJWT is intentionally not overridden here: Semgrep 1.178.0 declares <2.14.
 # Its resolved PyJWT advisories remain blocking until specifically reviewed.
-mcp>=1.28.1,<2
+mcp>=1.30.0,<2
 urllib3==2.8.0
+certifi>=2026.10.19
+opentelemetry-api>=1.45.1,<2

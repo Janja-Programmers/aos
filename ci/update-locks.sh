@@ -7,8 +7,8 @@ source "${SCRIPT_DIR}/lib.sh"
 
 assert_python_version
 require_command uv
-[[ "$(uv --version | awk '{print $2}')" == "0.11.28" ]] \
-    || die "Lock regeneration requires uv 0.11.28."
+[[ "$(uv --version | awk '{print $2}')" == "0.13.4" ]] \
+    || die "Lock regeneration requires uv 0.13.4."
 python_executable="$(python314)"
 security_floors="${CI_ROOT}/ci/requirements/security-floors.txt"
 semgrep_floors="${CI_ROOT}/ci/requirements/semgrep-floors.txt"
@@ -31,7 +31,7 @@ compile_lock() {
     shift 2
     mkdir -p "${stage}/$(dirname "${relative}")"
     uv pip compile "$@" --generate-hashes --constraint "${floors}" \
-        --custom-compile-command "ci/update-locks.sh (uv 0.11.28; ${relative})" \
+        --custom-compile-command "ci/update-locks.sh (uv 0.13.4; ${relative})" \
         -o "${stage}/${relative}"
     targets+=("${relative}")
 }
