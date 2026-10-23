@@ -52,7 +52,7 @@
    "fieldname": "message_type",
    "fieldtype": "Select",
    "label": "Message Type",
-   "options": "text\nmedia\nad\nshort\nlive\nmixed\nsystem",
+   "options": "text\nmedia\nad\nshort\nlive\nlocation\nsystem",
    "reqd": 1,
    "search_index": 1
   },

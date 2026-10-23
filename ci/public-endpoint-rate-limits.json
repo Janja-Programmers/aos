@@ -468,6 +468,12 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
+    "endpoint": "aos.api.v1.chat.__init__.get_shared_location",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated location access with Chat Lock and message visibility checks."
+  },
+  {
     "endpoint": "aos.api.v1.chat.__init__.leave_group",
     "access": "authenticated",
     "policy": "baseline_authenticated",
@@ -576,6 +582,12 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
+    "endpoint": "aos.api.v1.chat.__init__.stop_live_location",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated sender-controlled termination of Chat live-location sharing."
+  },
+  {
     "endpoint": "aos.api.v1.chat.__init__.transfer_group_ownership",
     "access": "authenticated",
     "policy": "baseline_authenticated",
@@ -592,6 +604,12 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
+  },
+  {
+    "endpoint": "aos.api.v1.chat.__init__.update_live_location",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated GPS owner writes with monotonic sequences, rate limiting and expiry."
   },
   {
     "endpoint": "aos.api.v1.chat.__init__.verify_chat_lock_secret",
@@ -774,16 +792,10 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
-    "endpoint": "aos.api.v1.maps.__init__.get_route",
+    "endpoint": "aos.api.v1.maps.__init__.calculate_route",
     "access": "authenticated",
     "policy": "baseline_authenticated",
-    "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
-  },
-  {
-    "endpoint": "aos.api.v1.maps.__init__.refresh_route",
-    "access": "authenticated",
-    "policy": "baseline_authenticated",
-    "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
+    "rationale": "Coordinate-only route calculation with per-user and per-IP rate limiting."
   },
   {
     "endpoint": "aos.api.v1.maps.__init__.reverse_geocode",

@@ -55,7 +55,7 @@ def _idempotency_digest(*, sender: str, conversation_id: str, key: str | None, o
 
 
 def _request_hash(*, content: str, attachments: list[dict[str, str]], ad: str | None, short: str | None,
-                  live: str | None, reply_to_message: str | None, forwarded_from_message: str | None = None) -> str:
+                  live: str | None, reply_to_message: str | None, location: dict[str, Any] | None = None, forwarded_from_message: str | None = None) -> str:
     payload = {
         "content": content,
         "attachments": [item["media_id"] for item in attachments],
@@ -63,6 +63,7 @@ def _request_hash(*, content: str, attachments: list[dict[str, str]], ad: str | 
         "short": short,
         "live": live,
         "reply_to_message": reply_to_message,
+        "location": location,
         "forwarded_from_message": forwarded_from_message,
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -138,18 +139,16 @@ def _validate_shared(*, sender: str, recipients: list[str], ad: str | None, shor
         raise ChatError("Live is not available.", code="CHAT_NOT_FOUND", http_status=404)
 
 
-def _determine_type(*, content: str, attachments: list[dict[str, str]], ad: str | None, short: str | None, live: str | None) -> str:
-    parts = sum(bool(value) for value in (content, attachments, ad, short, live))
-    if parts > 1:
-        return "mixed"
-    if ad:
-        return "ad"
-    if short:
-        return "short"
-    if live:
-        return "live"
-    if attachments:
-        return "media"
+def _determine_type(*, content: str, attachments: list[dict[str, str]], ad: str | None,
+                    short: str | None, live: str | None, location: dict[str, Any] | None = None) -> str:
+    primary = [name for name, present in (("ad", bool(ad)), ("short", bool(short)), ("live", bool(live)),
+                                           ("media", bool(attachments)), ("location", bool(location))) if present]
+    if len(primary) > 1:
+        raise ChatError("Only one primary message payload is allowed.", code="CHAT_INVALID_REQUEST", http_status=422)
+    if primary:
+        return primary[0]
+    if not content:
+        raise ChatError("Message content is required.", code="CHAT_INVALID_REQUEST", http_status=422)
     return "text"
 
 
@@ -329,8 +328,9 @@ def send_message_for_user(*, current_user: str, require_live_active: bool = Fals
     ad = str(kwargs.get("ad") or "").strip() or None
     short = str(kwargs.get("short") or "").strip() or None
     live = str(kwargs.get("live") or "").strip() or None
+    location = kwargs.get("location")
     reply = str(kwargs.get("reply_to_message") or "").strip() or None
-    if not any((content, attachments, ad, short, live)):
+    if not any((content, attachments, ad, short, live, location)):
         return fail("Message content is required.", error="CHAT_INVALID_REQUEST", http_status=422)
     _validate_reply(conversation_id=conv_id, user=current_user, reply_to_message=reply, membership=membership)
     _validate_shared(sender=current_user, recipients=recipients, ad=ad, short=short, live=live, require_live_active=require_live_active)
@@ -338,7 +338,7 @@ def send_message_for_user(*, current_user: str, require_live_active: bool = Fals
 
     digest = _idempotency_digest(sender=current_user, conversation_id=conv_id, key=kwargs.get("idempotency_key"))
     request_hash = _request_hash(
-        content=content, attachments=attachments, ad=ad, short=short, live=live, reply_to_message=reply
+        content=content, attachments=attachments, ad=ad, short=short, live=live, reply_to_message=reply, location=location
     )
     if digest:
         existing = frappe.db.get_value("AOS Message", {"idempotency_key": digest}, _message_fields(), as_dict=True)
@@ -353,7 +353,7 @@ def send_message_for_user(*, current_user: str, require_live_active: bool = Fals
     msg = frappe.new_doc("AOS Message")
     msg.conversation = conv_id
     msg.sender = current_user
-    msg.message_type = _determine_type(content=content, attachments=attachments, ad=ad, short=short, live=live)
+    msg.message_type = _determine_type(content=content, attachments=attachments, ad=ad, short=short, live=live, location=location)
     msg.content = content or None
     msg.ad = ad
     msg.short = short
@@ -375,6 +375,9 @@ def send_message_for_user(*, current_user: str, require_live_active: bool = Fals
             "Message already sent.",
             data=_serialize_one(existing.name, viewer=current_user, conversation_type=conversation.conversation_type, participant_users=participant_users),
         )
+    if location:
+        from aos.services.chat.location_ops import create_location_share
+        create_location_share(message_id=msg.name, conversation_id=conv_id, owner=current_user, share=location)
     if media_ids:
         _attach_media(message_id=msg.name, user=current_user, media_ids=media_ids)
 
@@ -382,7 +385,7 @@ def send_message_for_user(*, current_user: str, require_live_active: bool = Fals
     short_map = fetch_shorts([short] if short else [], viewer=current_user)
     live_map = fetch_lives([live] if live else [], viewer=current_user)
     preview = message_preview(
-        content=content, has_attachments=bool(media_ids), ad=ad, short=short, live=live,
+        content=content, has_attachments=bool(media_ids), ad=ad, short=short, live=live, location=location,
         ad_preview=ad_map.get(ad) if ad else None,
         short_preview=short_map.get(short) if short else None,
         live_preview=live_map.get(live) if live else None,

@@ -256,6 +256,8 @@ def deactivate_account_memberships(user: str, *, limit: int = 500) -> int:
             continue
         if conversation.conversation_type == GROUP:
             transfer_owner_if_needed(conversation_id, user)
+        from aos.services.chat.location_ops import revoke_owner_live_locations
+        revoke_owner_live_locations(conversation_id, user)
         mark_membership_inactive(membership_name=membership.name, status=LEFT)
         refresh_participant_count(conversation_id)
         increment_membership_version(conversation_id)

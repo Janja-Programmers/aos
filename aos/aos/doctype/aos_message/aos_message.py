@@ -11,7 +11,7 @@ from aos.services.live.validation import LIVE_ID_RE
 from aos.services.marketplace_discovery.ids import resolve_ad_name
 from aos.services.shorts.identity import SHORT_ID_RE
 
-VALID_MESSAGE_TYPES = {"text", "media", "ad", "short", "live", "mixed", "system"}
+VALID_MESSAGE_TYPES = {"text", "media", "ad", "short", "live", "location", "system"}
 IMMUTABLE_REFERENCE_FIELDS = [
     "conversation", "sender", "message_type", "system_event", "ad", "short", "live", "reply_to_message",
 ]
@@ -73,21 +73,18 @@ class AOSMessage(Document):
 
     def _validate_content(self):
         content = str(self.content or "").strip()
-        refs = bool(self.ad or self.short or self.live)
-        if self.message_type == "text" and not content:
-            frappe.throw("Content is required for text messages")
-        if self.message_type == "system" and not content:
-            frappe.throw("Content is required for system messages")
-        if self.message_type == "ad" and not self.ad:
-            frappe.throw("Ad is required for ad messages")
-        if self.message_type == "short" and not self.short:
-            frappe.throw("Short is required for short messages")
-        if self.message_type == "live" and not self.live:
-            frappe.throw("Live is required for live messages")
-        if self.message_type == "mixed" and not content and not refs and not int(self.has_attachments or 0):
-            # Attachments are normally linked immediately after insert; API sets
-            # has_attachments before insert for this validation path.
-            frappe.throw("Mixed messages require content, a shared object, or attachments")
+        has_media = bool(int(self.has_attachments or 0))
+        primary = [field for field, value in (("ad", self.ad), ("short", self.short), ("live", self.live), ("media", has_media)) if value]
+        if len(primary) > 1:
+            frappe.throw("One primary shared payload is allowed per message")
+        if self.message_type == "text" and (not content or primary):
+            frappe.throw("Text messages require text and no primary shared payload")
+        if self.message_type == "system" and (not content or primary):
+            frappe.throw("System messages require system text only")
+        if self.message_type in {"ad", "short", "live", "media"} and primary != [self.message_type]:
+            frappe.throw("Message payload does not match its type")
+        if self.message_type == "location" and primary:
+            frappe.throw("Location messages cannot include another primary payload")
         self.content = content or None
 
     def _validate_references(self):

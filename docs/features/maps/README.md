@@ -36,8 +36,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | Endpoint | HTTP | Decorator access | Audience |
 |---|---|---|---|
 | `autocomplete_places` | GET | Guest allowed | Client |
-| `get_route` | POST | Session required | Client |
-| `refresh_route` | POST | Session required | Client |
+| `calculate_route` | POST | Session required | Client |
 | `reverse_geocode` | GET | Guest allowed | Client |
 | `search_places` | GET | Guest allowed | Client |
 
@@ -63,7 +62,7 @@ Maps tests cover validation, provider normalization, timeout/error behavior, cac
 
 ### Feature overview
 
-Maps owns the provider-neutral global place-search/reverse-geocoding contract, WGS84 coordinate validation, routing boundary, seller-location geospatial primitives already used by the existing product, Maps caching/limits/failure semantics, and the operational basemap/geocoder infrastructure in this repository. It does not own account identity, localization reference data, social relationships/capabilities, seller lifecycle, catalog data, or device geolocation permission state.
+Maps owns the provider-neutral global place-search/reverse-geocoding contract, WGS84 coordinate validation, routing boundary, seller-location geospatial primitives shared with the Seller domain, Maps caching/limits/failure semantics, and the operational basemap/geocoder infrastructure in this repository. It does not own account identity, localization reference data, social relationships/capabilities, seller lifecycle, catalog data, or device geolocation permission state.
 
 The production design is global. No country, marketplace, Localization country, or seller market limits map coverage. Localization may bias language/country ranking only when the client deliberately supplies that context.
 
@@ -163,13 +162,11 @@ Guest allowed. Query: required `q` (2-160), optional `limit` (1-20), `country_co
 
 Guest allowed. Query: required `latitude`, `longitude`, optional `language`. Coordinates are globally validated. IP limit: 120/minute. Successful normalized result is cached for 3600 seconds using a hashed key. A provider timeout/unavailability produces the stable Maps dependency response; the already-rendered map remains independently usable.
 
-#### `POST /api/method/aos.api.v1.maps.get_route`
+#### `POST /api/method/aos.api.v1.maps.calculate_route`
 
-Session required. JSON/form arguments: `locations` (2-10 objects with canonical `latitude`/`longitude`) or one origin plus optional `destination_seller_id`, optional `costing` (`auto`, `pedestrian`, `bicycle`), `units`, `language`. User limit: 60/minute; IP limit: 240/minute. Route responses are cached for 120 seconds. Seller destination access uses the existing Seller authorization boundary.
+Session required. JSON/form arguments: `locations` (2-10 objects with canonical `latitude`/`longitude`) optional `costing` (`auto`, `pedestrian`, `bicycle`), `units`, `language`. User limit: 60/minute; IP limit: 240/minute. Route responses are cached for 120 seconds. Seller and Chat references must be resolved by their owning domains before routing.
 
-#### `POST /api/method/aos.api.v1.maps.refresh_route`
-
-Session required. Canonical fields: `current_latitude`, `current_longitude`, `destination_seller_id`, optional costing/units/language. User limit: 30/minute; IP limit: 120/minute. This endpoint is bounded and does not enable passive tracking; every call is an explicit client operation.
+Routing is coordinate-only. Consumers resolve private Seller/Chat references under their own authorization policy and send validated coordinates to `calculate_route`. Refreshing a route means another calculation with updated origin and/or destination points; no second routing endpoint exists.
 
 Seller-facing API wrappers remain Seller-owned and are not redefined in this Maps pass.
 
@@ -225,7 +222,7 @@ World builds require dedicated capacity. Planetiler upstream examples place worl
 4. `verify-valhalla.sh` validates `valhalla.json`, its `/custom_files` artifact paths, the non-empty tile extract/admin/timezone files, the planet checksum/image pin recorded in `aos-valhalla-manifest.json`, and every artifact SHA-256.
 5. A successful release is moved atomically to `maps/valhalla/releases/<MAP_DATA_VERSION>`. Existing releases are immutable and a build refuses to overwrite one.
 6. `activate-valhalla.sh <version>` verifies the target again and atomically switches `maps/valhalla/current`. Recreate serving replicas after the switch; they mount the active release read-only and never rebuild.
-7. Run `smoke-valhalla-global.py` against each candidate serving pool before it receives application traffic. `get_route` must then return real AOS `200` route results.
+7. Run `smoke-valhalla-global.py` against each candidate serving pool before it receives application traffic. `calculate_route` must then return real AOS `200` route results.
 8. Keep at least the previous verified release through the rollback window. Roll back by activating the previous version and recreating Valhalla serving replicas.
 
 Planet graph builds are intentionally not sized for the 15 GiB staging/API host. Staging may validate runtime behavior with a separately prepared representative graph, but production completion requires a true planet-derived release built on dedicated capacity and multiple private serving replicas behind health-checked load balancing.
@@ -262,7 +259,7 @@ Fresh `bench migrate` synchronizes current DocTypes and `aos.migrate.after_migra
 
 Backend deployment order is: provision/validate external OpenSearch; build/pull Photon; import/verify the Photon planet index; start Photon; configure AOS private Photon URL; build/publish a versioned PMTiles basemap; verify Maps origin/CDN; build and verify a versioned planet Valhalla release on dedicated capacity; activate the candidate graph; start/recreate private Valhalla serving replicas; run `smoke-valhalla-global.py`; set `maps_routing_enabled=1` and the private `valhalla_base_url`; run `bench migrate`; restart AOS workers/web; run production configuration/operational health validators and Maps/API tests.
 
-Do not delete the previous Photon/OpenSearch generation, PMTiles version or Valhalla graph release until the rollback window closes. Application rollback can point AOS back to the previous Photon private endpoint, clients/CDN back to the prior immutable basemap generation, and Valhalla serving replicas back to the previous `maps/valhalla/releases/<version>` without a schema migration. Seller-specific `refresh_route` validation remains deferred until Sellers supplies a real persisted destination, but coordinate-to-coordinate `get_route` is part of the Maps completion gate.
+Do not delete the previous Photon/OpenSearch generation, PMTiles version or Valhalla graph release until the rollback window closes. Application rollback can point AOS back to the previous Photon private endpoint, clients/CDN back to the prior immutable basemap generation, and Valhalla serving replicas back to the previous `maps/valhalla/releases/<version>` without a schema migration. Coordinate-to-coordinate `calculate_route` is part of the Maps completion gate.
 
 ### Open-source quality target and deliberate omissions
 

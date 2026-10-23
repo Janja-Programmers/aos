@@ -39,9 +39,12 @@ ENDPOINT_SPECS: dict[str, EndpointSpec] = {
     "remove_chat_lock_secret": _spec({"current_secret"}),
     "get_chat_lock_state": _spec({"lock_token"}),
     "send_message": _spec(
-        {"conversation_id", "content", "attachments", "ad", "short", "live", "reply_to_message", "idempotency_key", "lock_token"},
+        {"conversation_id", "content", "attachments", "ad", "short", "live", "location", "reply_to_message", "idempotency_key", "lock_token"},
         ids=(("conversation_id", CONVERSATION_ID_RE), ("reply_to_message", MESSAGE_ID_RE), ("ad", AD_ID_RE), ("short", SHORT_ID_RE), ("live", LIVE_ID_RE)),
     ),
+    "get_shared_location": _spec({"message_id", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
+    "update_live_location": _spec({"message_id", "latitude", "longitude", "accuracy_m", "sequence", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
+    "stop_live_location": _spec({"message_id", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "list_messages": _spec({"conversation_id", "limit", "cursor", "lock_token"}, ids=(("conversation_id", CONVERSATION_ID_RE),)),
     "forward_message": _spec({"message_id", "target_conversation_ids", "idempotency_key", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
     "edit_message": _spec({"message_id", "content", "lock_token"}, ids=(("message_id", MESSAGE_ID_RE),)),
@@ -62,6 +65,6 @@ TRANSACTIONAL_ENDPOINTS = frozenset({
     "open_conversation", "create_group", "update_group", "add_group_members", "remove_group_member",
     "set_group_member_role", "transfer_group_ownership", "leave_group", "delete_conversation",
     "set_conversation_lock", "configure_chat_lock_secret", "verify_chat_lock_secret", "remove_chat_lock_secret",
-    "send_message", "forward_message", "edit_message", "delete_messages", "clear_chat", "set_message_star",
+    "send_message", "update_live_location", "stop_live_location", "forward_message", "edit_message", "delete_messages", "clear_chat", "set_message_star",
     "set_message_reaction", "translate_message", "mark_delivered", "mark_read", "send_typing_event",
 })

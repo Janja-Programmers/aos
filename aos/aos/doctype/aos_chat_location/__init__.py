@@ -1,0 +1,1 @@
+"""Chat location DocType package."""

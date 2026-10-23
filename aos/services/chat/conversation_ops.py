@@ -329,6 +329,8 @@ def delete_conversation_impl(**kwargs):
     conv_id = kwargs.get("conversation_id")
     authorize_locked_conversation(user=current_user, conversation_id=conv_id, lock_token=kwargs.get("lock_token"))
     _conv, member = require_active_membership(conv_id, current_user, for_update=True)
+    from aos.services.chat.location_ops import revoke_owner_live_locations
+    revoke_owner_live_locations(conv_id, current_user)
     cleared_at = now_datetime()
     frappe.db.set_value(
         "AOS Conversation Participant",
@@ -537,6 +539,8 @@ def remove_group_member_impl(**kwargs):
     if target.role == ROLE_OWNER:
         return fail("Transfer ownership before removing the owner.", error="CHAT_INVALID_STATE", http_status=409)
     target_name = display_name(target_user)
+    from aos.services.chat.location_ops import revoke_owner_live_locations
+    revoke_owner_live_locations(conv_id, target_user)
     mark_membership_inactive(membership_name=target.name, status=REMOVED)
     refresh_participant_count(conv_id)
     increment_membership_version(conv_id)
@@ -637,6 +641,8 @@ def leave_group_impl(**kwargs):
     lock_memberships(conv_id)
     new_owner = transfer_owner_if_needed(conv_id, current_user)
     actor_name = display_name(current_user)
+    from aos.services.chat.location_ops import revoke_owner_live_locations
+    revoke_owner_live_locations(conv_id, current_user)
     mark_membership_inactive(membership_name=member.name, status=LEFT)
     refresh_participant_count(conv_id)
     increment_membership_version(conv_id)

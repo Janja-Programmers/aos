@@ -155,6 +155,10 @@ def validate_public_kwargs(kwargs: Mapping[str, Any], spec: EndpointSpec) -> dic
     if "cursor" in clean and clean.get("cursor") is not None:
         clean["cursor"] = normalize_text(clean["cursor"], field="cursor", max_length=MAX_CURSOR_LENGTH)
 
+    if "location" in clean:
+        from .location_validation import validate_location_share
+        clean["location"] = validate_location_share(clean["location"])
+
     if "attachments" in clean:
         attachments = clean.get("attachments") or []
         if not isinstance(attachments, list):

@@ -23,6 +23,7 @@ from aos.services.chat.message_mutations import (
     list_message_reactions_impl, list_starred_messages_impl, set_message_reaction_impl, set_message_star_impl,
 )
 from aos.services.chat.message_ops import list_messages_impl, send_message_impl
+from aos.services.chat.location_ops import get_shared_location_impl, update_live_location_impl, stop_live_location_impl
 from aos.services.chat.presence_ops import get_presence_impl, send_typing_event_impl
 from aos.services.chat.status_ops import mark_delivered_impl, mark_read_impl
 from aos.services.chat.translation_ops import translate_message_impl
@@ -93,6 +94,15 @@ def send_message(**kwargs): return _call("send_message", send_message_impl, kwar
 
 @frappe.whitelist(methods=["GET"])
 def list_messages(**kwargs): return _call("list_messages", list_messages_impl, kwargs)
+
+@frappe.whitelist(methods=["GET"])
+def get_shared_location(**kwargs): return _call("get_shared_location", get_shared_location_impl, kwargs)
+
+@frappe.whitelist(methods=["POST"])
+def update_live_location(**kwargs): return _call("update_live_location", update_live_location_impl, kwargs)
+
+@frappe.whitelist(methods=["POST"])
+def stop_live_location(**kwargs): return _call("stop_live_location", stop_live_location_impl, kwargs)
 
 @frappe.whitelist(methods=["POST"])
 def forward_message(**kwargs): return _call("forward_message", forward_message_impl, kwargs)

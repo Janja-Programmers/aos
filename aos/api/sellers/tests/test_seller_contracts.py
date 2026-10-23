@@ -41,14 +41,15 @@ class TestSellerContracts(unittest.TestCase):
         service = (ROOT / "aos/services/sellers/service.py").read_text()
         self.assertIn('request.get("shop_banner_media_id")', service)
 
-    def test_location_persistence_is_owned_by_sellers_and_maps_consumes_lookup(self):
+    def test_location_persistence_is_owned_by_sellers_and_maps_remains_generic(self):
         seller_location = (ROOT / "aos/services/sellers/location.py").read_text()
         seller_repository = (ROOT / "aos/services/sellers/repository.py").read_text()
         maps_service = (ROOT / "aos/services/maps/service.py").read_text()
         self.assertIn("FOR UPDATE", seller_repository)
         self.assertIn("expected_version", seller_location)
         self.assertIn("SELLER_LOCATION_VERSION_CONFLICT", seller_location)
-        self.assertIn("get_route_destination", maps_service)
+        self.assertNotIn("get_route_destination", maps_service)
+        self.assertIn("SellerMapPointsService", (ROOT / "aos/api/sellers/map_points.py").read_text())
         self.assertNotIn("def set_seller_location", maps_service)
         self.assertNotIn("def remove_seller_location", maps_service)
         self.assertFalse((ROOT / "aos/services/maps/repository.py").exists())

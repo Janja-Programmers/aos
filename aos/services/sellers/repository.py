@@ -106,24 +106,6 @@ def get_public_location(public_id: str, *, viewer: str | None) -> dict[str, Any]
     return seller
 
 
-def get_route_destination(public_id: str, *, viewer: str | None) -> dict[str, Any] | None:
-    seller = get_public_location(public_id, viewer=viewer)
-    if not seller or not bool(seller.get("has_location")):
-        return None
-    try:
-        latitude = float(seller.get("latitude"))
-        longitude = float(seller.get("longitude"))
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not (-90.0 <= latitude <= 90.0 and -180.0 <= longitude <= 180.0):
-        return None
-    return {
-        "seller_id": seller.get("public_id"),
-        "latitude": latitude,
-        "longitude": longitude,
-    }
-
-
 def list_map_rows(
     request: dict[str, Any],
     *,

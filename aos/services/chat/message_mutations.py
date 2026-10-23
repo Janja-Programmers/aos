@@ -74,6 +74,8 @@ def _recompute_member_preview(conversation_id: str, user: str) -> None:
         row = rows[0]
         if int(row.deleted_for_everyone or 0):
             preview = "This message was deleted"
+        elif row.message_type == "location":
+            preview = "[Location]"
         elif row.content:
             preview = str(row.content)
         elif row.short:
@@ -110,7 +112,7 @@ def edit_message_impl(**kwargs):
     msg, conversation, _ = _message_for_user(message_id, user, lock_token=kwargs.get("lock_token"), for_update=True)
     if not msg: return fail("Message not found.", error="CHAT_NOT_FOUND", http_status=404)
     if msg.sender != user: return fail("You can only edit your own messages.", error="CHAT_ACCESS_DENIED", http_status=403)
-    if int(msg.deleted_for_everyone or 0) or msg.message_type not in {"text", "mixed"}:
+    if int(msg.deleted_for_everyone or 0) or msg.message_type not in {"text", "media", "ad", "short", "live", "location"}:
         return fail("This message cannot be edited.", error="CHAT_INVALID_STATE", http_status=409)
     if str(msg.content or "").strip() == content:
         return ok("Message unchanged.", data=_serialize_one(message_id, viewer=user, conversation_type=conversation.conversation_type, participant_users=_participant_users(conv_id)))
@@ -150,10 +152,16 @@ def delete_messages_impl(**kwargs):
         if scope == "everyone":
             if msg.sender != user or msg.message_type == "system":
                 return fail("Message cannot be deleted for everyone.", error="CHAT_ACCESS_DENIED", http_status=403)
+            if msg.message_type == "location":
+                from aos.services.chat.location_ops import revoke_location
+                revoke_location(mid)
             frappe.db.set_value("AOS Message", mid, {"deleted_for_everyone":1,"deleted_for_everyone_at":now}, update_modified=True)
             _publish_members(msg.conversation, "aos_message_deleted", {"conversation_id":msg.conversation,"message_id":mid,"scope":"everyone"}, exclude=user)
         else:
             state = frappe.db.get_value("AOS Message User State", {"message": mid, "user": user}, ["read_at"], as_dict=True)
+            if msg.message_type == "location" and msg.sender == user:
+                from aos.services.chat.location_ops import terminate_location
+                terminate_location(mid, status="stopped")
             _upsert_hidden(mid, msg.conversation, user, now)
             if msg.sender != user and not (state and state.read_at) and int(member.unread_count or 0) > 0:
                 frappe.db.set_value(
@@ -171,6 +179,8 @@ def clear_chat_impl(**kwargs):
     if limited:=_rl("clear_chat",user,CLEAR_CHAT_LIMIT_PER_MINUTE_PER_USER):return limited
     conv=kwargs.get("conversation_id"); authorize_locked_conversation(user=user,conversation_id=conv,lock_token=kwargs.get("lock_token"))
     lock_conversations([conv]); _c,m=require_active_membership(conv,user,for_update=True); now=now_datetime()
+    from aos.services.chat.location_ops import revoke_owner_live_locations
+    revoke_owner_live_locations(conv, user)
     frappe.db.set_value("AOS Conversation Participant",m.name,{"cleared_before":now,"unread_count":0,"last_visible_message":None,"last_visible_message_at":None,"last_visible_sender":None},update_modified=True)
     return ok("Chat cleared.",data={"conversation_id":conv,"cleared_before":now})
 
@@ -332,7 +342,7 @@ def forward_message_impl(**kwargs):
     if err:return err
     if limited:=_rl("forward_message",user,FORWARD_MESSAGE_LIMIT_PER_MINUTE_PER_USER):return limited
     source_id=kwargs.get("message_id"); source,_,_= _message_for_user(source_id,user,lock_token=kwargs.get("lock_token"))
-    if not source or int(source.deleted_for_everyone or 0) or source.message_type=="system": return fail("Message not found.",error="CHAT_NOT_FOUND",http_status=404)
+    if not source or int(source.deleted_for_everyone or 0) or source.message_type in {"system", "location"}: return fail("Message not found.",error="CHAT_NOT_FOUND",http_status=404)
     targets=kwargs.get("target_conversation_ids") or []
     if not targets:return fail("target_conversation_ids is required.",error="CHAT_INVALID_REQUEST",http_status=422)
     attachment_rows=frappe.get_all("AOS Message Attachment",filters={"message":source_id},fields=["media","sort_order"],order_by="sort_order asc,name asc",limit=10)

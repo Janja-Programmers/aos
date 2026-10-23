@@ -19,7 +19,7 @@ from aos.services.chat.lock import authorize_locked_conversation
 from aos.services.chat.membership import require_active_membership
 from aos.services.chat.observability import chat_log, chat_timing
 
-TRANSLATABLE_MESSAGE_TYPES = frozenset({"text", "mixed"})
+TRANSLATABLE_MESSAGE_TYPES = frozenset({"text", "media", "ad", "short", "live", "location"})
 DEFAULT_SOURCE_REQUEST_KEY = "__default__"
 
 

@@ -20,8 +20,7 @@ from aos.api.maps.reverse import (
     reverse_geocode_impl as _reverse_geocode_impl,
 )
 from aos.api.maps.route import (
-    get_route_impl as _get_route_impl,
-    refresh_route_impl as _refresh_route_impl,
+    calculate_route_impl as _calculate_route_impl,
 )
 
 @frappe.whitelist(
@@ -52,12 +51,6 @@ def reverse_geocode(**kwargs):
 
 
 @frappe.whitelist(methods=["POST"])
-def get_route(**kwargs):
-    """Calculate a route between two or more WGS84 locations."""
-    return _execute_endpoint(_get_route_impl, kwargs)
-
-
-@frappe.whitelist(methods=["POST"])
-def refresh_route(**kwargs):
-    """Refresh a route from the buyer's current location to a seller."""
-    return _execute_endpoint(_refresh_route_impl, kwargs)
+def calculate_route(**kwargs):
+    """Calculate a route between two or more authorized coordinate points."""
+    return _execute_endpoint(_calculate_route_impl, kwargs)

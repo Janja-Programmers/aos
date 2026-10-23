@@ -116,7 +116,7 @@ Saving a location is an explicit authenticated owner action. The request contain
 
 Device GPS is never persisted automatically. APIs contain no country bounding restriction. Precise coordinates are not written to Seller operational logs. Seller-owned location indexes support country, region/locality, and bounded latitude/longitude viewport queries including antimeridian-aware filtering.
 
-Maps routing resolves `destination_seller_id` through `aos.services.sellers.repository.get_route_destination`. A valid active Seller with a persisted location therefore supports `refresh_route`; a missing/hidden/unlocated Seller continues to produce the existing Maps `MAP_LOCATION_NOT_FOUND` contract.
+Seller owns authorization and lookup of persisted Seller coordinates. Clients may request a generic Maps `calculate_route` only after resolving an authorized Seller location. Maps never accepts a Seller ID as a routing destination.
 
 ### Verification, Notifications, Catalog and Social
 
@@ -177,7 +177,7 @@ Deployment must provide the already-canonical Auth/Accounts/Media/Maps/Verificat
 
 Backend tests cover strict validation, opaque IDs, creation races/constraints, owner/non-owner boundaries, Media ownership, public/private serialization, global/antimeridian/high-latitude location behavior, location optimistic concurrency/idempotency, lifecycle transitions, verification projection, notification isolation, pagination/index/static invariants, malformed identifiers, mass assignment, dependency sanitization, and Seller-to-Maps routing lookup.
 
-Sellers is not marked production-ready until backend CI, client Postman validation, web CI, and a real `valid Seller location -> Maps refresh_route -> 200` staging test all pass. Postman and web changes are separate phases.
+Sellers is not marked production-ready until backend CI, client Postman validation, web CI, and a real `valid Seller location -> Maps calculate_route -> 200` staging test all pass. Postman and web changes are separate phases.
 
 ### Future-feature boundary
 

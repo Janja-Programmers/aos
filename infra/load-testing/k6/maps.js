@@ -32,12 +32,13 @@ export default function () {
     const sid = login();
     if (sid) {
       group('maps route endpoint', () => {
-        record(postMethod('aos.api.v1.maps.get_route', {
-          points: [
-            { lat: -1.286389, lon: 36.817223 },
-            { lat: -1.292066, lon: 36.821946 },
+        record(postMethod('aos.api.v1.maps.calculate_route', {
+          locations: [
+            { latitude: -1.286389, longitude: 36.817223 },
+            { latitude: -1.292066, longitude: 36.821946 },
           ],
-        }, sid), 'maps.get_route', {
+          costing: 'auto',
+        }, sid), 'maps.calculate_route', {
           allowStatuses: [403, 422, 429],
           allowCodes: ['FORBIDDEN', 'VALIDATION_ERROR', 'RATE_LIMITED'],
         });

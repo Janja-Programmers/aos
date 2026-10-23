@@ -49,10 +49,7 @@ _HIGH_ZOOM_MAX_SPAN_DEGREES = 2.0
 _SEARCH_KEYS = frozenset({"q", "limit", "country_code", "language"})
 _AUTOCOMPLETE_KEYS = _SEARCH_KEYS | frozenset({"latitude", "longitude"})
 _REVERSE_KEYS = frozenset({"latitude", "longitude", "language"})
-_ROUTE_KEYS = frozenset({"locations", "destination_seller_id", "costing", "units", "language"})
-_REFRESH_KEYS = frozenset(
-	{"current_latitude", "current_longitude", "destination_seller_id", "costing", "units", "language"}
-)
+_ROUTE_KEYS = frozenset({"locations", "costing", "units", "language"})
 _MAP_POINTS_KEYS = frozenset(
 	{"north", "south", "east", "west", "zoom", "seller_type", "business_category", "is_verified"}
 )
@@ -114,36 +111,9 @@ def validate_reverse_geocode_request(payload: dict[str, Any]) -> dict[str, Any]:
 def validate_route_request(payload: dict[str, Any]) -> dict[str, Any]:
 	request = _mapping(payload)
 	_reject_unknown(request, _ROUTE_KEYS)
-	seller_reference = normalize_optional_text(
-		request.get("destination_seller_id"), label="destination_seller_id", max_length=160
-	)
-	locations = validate_route_locations(request.get("locations"), allow_missing_destination=bool(seller_reference))
+	locations = validate_route_locations(request.get("locations"))
 	return {
 		"locations": locations,
-		"destination_seller": seller_reference,
-		"costing": validate_choice(
-			request.get("costing"), label="costing", default=ROUTE_DEFAULT_COSTING, allowed=ROUTE_ALLOWED_COSTINGS
-		),
-		"units": validate_choice(
-			request.get("units"), label="units", default=ROUTE_DEFAULT_UNITS, allowed=ROUTE_ALLOWED_UNITS
-		),
-		"language": validate_language(request.get("language")) or ROUTE_DEFAULT_LANGUAGE,
-	}
-
-
-def validate_refresh_route_request(payload: dict[str, Any]) -> dict[str, Any]:
-	request = _mapping(payload)
-	_reject_unknown(request, _REFRESH_KEYS)
-	return {
-		"locations": [
-			{
-				"latitude": validate_latitude(request.get("current_latitude")),
-				"longitude": validate_longitude(request.get("current_longitude")),
-			}
-		],
-		"destination_seller": normalize_required_text(
-			request.get("destination_seller_id"), label="destination_seller_id", max_length=160
-		),
 		"costing": validate_choice(
 			request.get("costing"), label="costing", default=ROUTE_DEFAULT_COSTING, allowed=ROUTE_ALLOWED_COSTINGS
 		),

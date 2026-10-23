@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[4]
 class TestMapsContracts(unittest.TestCase):
     def test_v1_search_surface_is_get_only_and_transport_clean(self):
         source = (ROOT / "aos/api/v1/maps/__init__.py").read_text()
-        self.assertEqual(source.count("_execute_endpoint("), 5)
+        self.assertEqual(source.count("_execute_endpoint("), 4)
         self.assertIn("aos.api.shared.transport", source)
         self.assertNotIn("aos.api.v1._transport", source)
         self.assertEqual(source.count('allow_guest=True,\n    methods=["GET"]'), 3)
@@ -100,13 +100,14 @@ class TestMapsContracts(unittest.TestCase):
         self.assertNotIn('"source": "photon"', source)
         self.assertNotIn('"source": "nominatim"', source)
 
-    def test_seller_location_mutation_is_outside_maps_and_route_uses_seller_contract(self):
+    def test_seller_location_mutation_is_outside_maps_and_route_is_coordinate_only(self):
         service = (ROOT / "aos/services/maps/service.py").read_text()
         seller_location = (ROOT / "aos/services/sellers/location.py").read_text()
         seller_repository = (ROOT / "aos/services/sellers/repository.py").read_text()
         self.assertNotIn("def set_seller_location", service)
         self.assertNotIn("def remove_seller_location", service)
-        self.assertIn("get_route_destination", service)
+        self.assertNotIn("get_route_destination", service)
+        self.assertIn("list_map_rows", (ROOT / "aos/services/sellers/map_points_service.py").read_text())
         self.assertIn("FOR UPDATE", seller_repository)
         self.assertIn("expected_version", seller_location)
         self.assertFalse((ROOT / "aos/services/maps/repository.py").exists())

@@ -12,6 +12,7 @@ from aos.api.shared.user_display import get_user_display_map
 from aos.services.accounts.constants import ACCOUNT_STATUS_ACTIVE
 from aos.services.chat.shared_objects import fetch_chat_ad_previews
 from aos.services.chat.system_event_text import render_system_event
+from aos.services.chat.location_ops import location_payloads
 from aos.services.live.policy import LiveError, LivePolicy
 from aos.services.media.media_service import MediaNotFoundError, MediaPermissionError, MediaService, MediaValidationError
 
@@ -266,8 +267,11 @@ def live_shareable(live_id: str, *, users: Iterable[str], require_active: bool =
 
 
 def message_preview(*, content: str | None, has_attachments: bool, ad: str | None, short: str | None, live: str | None,
+                    location: dict[str, Any] | None = None,
                     ad_preview: dict[str, Any] | None = None, short_preview: dict[str, Any] | None = None,
                     live_preview: dict[str, Any] | None = None) -> str:
+    if location:
+        return "[Live location]" if location.get("kind") == "live" else "[Location]"
     if content:
         return str(content)
     if ad:
@@ -313,6 +317,7 @@ def serialize_messages(
     ads = fetch_ads([str(row.ad) for row in all_rows if row.ad], viewer=viewer)
     shorts = fetch_shorts([str(row.short) for row in all_rows if row.short], viewer=viewer)
     lives = fetch_lives([str(row.live) for row in all_rows if row.live], viewer=viewer)
+    locations = location_payloads([str(row.name) for row in rows if row.message_type == "location"])
     reactions_map = reactions_map or {}
     my_reactions = my_reactions or {}
     starred = starred or set()
@@ -359,6 +364,7 @@ def serialize_messages(
             "content": render_system_event(getattr(replied, "system_event", None), viewer=viewer, fallback=replied.content)
                        if replied.message_type == "system" else replied.content,
             "message_type": replied.message_type,
+            "location": None,
             **ref_payload(replied),
             "call_id": replied.call_id,
             "has_attachments": int(replied.has_attachments or 0),
@@ -402,6 +408,7 @@ def serialize_messages(
                 "short": None, "short_preview": None, "short_unavailable": False,
                 "live": None, "live_preview": None, "live_unavailable": False,
                 "call_id": None,
+                "location": None,
                 "has_attachments": 0,
                 "attachments": [],
                 "reactions": [],
@@ -419,6 +426,7 @@ def serialize_messages(
             **base,
             "content": text,
             "message_type": row.message_type,
+            "location": locations.get(str(row.name)),
             **ref_payload(row),
             "call_id": row.call_id,
             "has_attachments": int(row.has_attachments or 0),

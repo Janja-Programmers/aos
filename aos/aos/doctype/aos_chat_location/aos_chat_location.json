@@ -1,0 +1,140 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "message",
+  "conversation",
+  "owner",
+  "kind",
+  "status",
+  "latitude",
+  "longitude",
+  "accuracy_m",
+  "label",
+  "started_at",
+  "expires_at",
+  "last_position_at",
+  "ended_at",
+  "duration_seconds",
+  "position_sequence"
+ ],
+ "fields": [
+  {
+   "fieldname": "message",
+   "fieldtype": "Link",
+   "label": "Chat Message",
+   "options": "AOS Message",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "conversation",
+   "fieldtype": "Link",
+   "label": "Conversation",
+   "options": "AOS Conversation",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "owner",
+   "fieldtype": "Link",
+   "label": "Sharing Account",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Share Kind",
+   "options": "static\nlive",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Share Status",
+   "options": "static\nactive\nstopped\nexpired\nrevoked",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accuracy_m",
+   "fieldtype": "Float",
+   "label": "Accuracy in Metres",
+   "read_only": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Small Text",
+   "label": "Location Label",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Expires At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_position_at",
+   "fieldtype": "Datetime",
+   "label": "Last Position At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ended_at",
+   "fieldtype": "Datetime",
+   "label": "Ended At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "duration_seconds",
+   "fieldtype": "Int",
+   "label": "Duration Seconds",
+   "read_only": 1
+  },
+  {
+   "fieldname": "position_sequence",
+   "fieldtype": "Int",
+   "label": "Last Position Sequence",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "module": "AOS",
+ "name": "AOS Chat Location",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "track_changes": 0
+}

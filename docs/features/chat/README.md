@@ -97,7 +97,7 @@ Group roles: `owner`, `admin`, `member`. Membership statuses: `active`, `left`, 
 
 Group lifecycle changes are durable history events, not socket-only decorations. Creation, rename/photo changes, add/remove, admin promotion/demotion, ownership transfer, and leave actions insert a `system` message such as “X created the group.” or “X added Y.” New members see the event that added them but cannot read messages from before their `visible_from` join boundary.
 
-Message types: `text`, `media`, `ad`, `short`, `live`, `mixed`, and backend-managed `system`.
+Message types: `text`, `media`, `ad`, `short`, `live`, `location`, and backend-managed `system`. Each non-text kind can carry an optional caption.
 
 Canonical references are Media IDs, Ads public IDs, Shorts `SHR-*`, Live `LIVE-*`, and Calls public `call_*`. Shared entities are projected at read time; unavailable entities remain durable message references but serialize as unavailable rather than stale duplicated snapshots.
 
@@ -120,6 +120,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `forward_message` | POST | Session required | Client |
 | `get_chat_lock_state` | GET | Session required | Client |
 | `get_presence` | GET | Session required | Client |
+| `get_shared_location` | GET | Session required | Client |
 | `leave_group` | POST | Session required | Client |
 | `list_conversations` | GET | Session required | Client |
 | `list_group_members` | GET | Session required | Client |
@@ -138,9 +139,11 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `set_group_member_role` | POST | Session required | Client |
 | `set_message_reaction` | POST | Session required | Client |
 | `set_message_star` | POST | Session required | Client |
+| `stop_live_location` | POST | Session required | Client |
 | `transfer_group_ownership` | POST | Session required | Client |
 | `translate_message` | POST | Session required | Client |
 | `update_group` | POST | Session required | Client |
+| `update_live_location` | POST | Session required | Client |
 | `verify_chat_lock_secret` | POST | Session required | Client |
 
 `Any*` means the whitelist decorator does not restrict HTTP methods; the implementation contract below remains authoritative for intended client use.
@@ -170,7 +173,7 @@ All routes are `/api/method/aos.api.v1.chat.<method>` and require an authenticat
 | `send_message` | `conversation_id`, `content`, `attachments`, `ad`, `short`, `live`, `reply_to_message`, `idempotency_key`, `lock_token` | Send a durable direct/group message. Attachments are only `{media_id}`. |
 | `list_messages` | `conversation_id`, `limit`, `cursor`, `lock_token` | Cursor-paginated durable history filtered by membership visibility, clear/delete state and lock authorization. |
 | `forward_message` | `message_id`, `target_conversation_ids`, `idempotency_key`, `lock_token` | Forward to up to 20 conversations. Public responses disclose only `is_forwarded`, not source IDs. |
-| `edit_message` | `message_id`, `content`, `lock_token` | Sender-only edit of eligible text/mixed messages. |
+| `edit_message` | `message_id`, `content`, `lock_token` | Sender-only edit of eligible text or caption-bearing messages. |
 | `delete_messages` | `message_ids`, `delete_scope`, `lock_token` | Up to 100 IDs. Scope is `me` or sender-authorized `everyone`. |
 | `clear_chat` | `conversation_id`, `lock_token` | Advance this member's `cleared_before` watermark and reset unread/preview state. |
 | `set_message_star` | `message_id`, `starred`, `lock_token` | Desired-state private star/unstar; retry-safe. |
@@ -330,3 +333,13 @@ regex-rewrite them. The internal `system_event` field is not serialized to
 clients; the existing `content` and inbox `last_message` fields remain strings.
 A new database field is involved, so deploy with `bench migrate` before serving
 requests from the updated code.
+
+## Location sharing and primary message payloads
+
+A Chat message has exactly one primary kind: `text`, `media`, `ad`, `short`, `live` (AOS livestream), `location`, or backend `system`. Optional `content` may accompany the primary kind without changing its primary type. Multiple simultaneous primary shared objects are rejected.
+
+`send_message` accepts an optional `location` object with `kind=static|live`, WGS84 latitude/longitude, optional accuracy and label, and for `live` only `duration_seconds` of 900, 3600 or 28800. Live shares require explicit sender-initiated creation and contain one Chat message and one private `AOS Chat Location` record. The receiver may obtain its latest state using `get_shared_location`; owner-only `update_live_location` requires a strictly increasing `sequence`, and `stop_live_location` terminates immediately. Private coordinates never appear in websocket event payloads or notification previews.
+
+The one-minute scheduler scrubs coordinates on live-location expiry. Read projections deny location coordinates immediately at expiry, including when the worker is delayed. Group members added after a share cannot retrieve earlier messages; owner departure/removal revokes live shares. Deletion for everyone revokes coordinates. Sharing cannot be forwarded as an active session.
+
+Maps remains provider-neutral: Chat resolves authorized live/static coordinates before calling `maps.calculate_route` with origin/destination coordinates. Route recalculation does not track or update Chat position. Web/mobile GPS permission, battery/background behavior, and position emission are client-runtime responsibilities.

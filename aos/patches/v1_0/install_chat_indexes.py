@@ -31,6 +31,8 @@ INDEXES: tuple[tuple[str,str,tuple[str,...],bool], ...] = (
     ("AOS Message Translation","uniq_chat_translation_request_cache",("message","request_source_language","request_target_language","original_content_hash"),True),
     ("AOS Message Translation","idx_chat_translation_conversation",("conversation","creation","name"),False),
     ("AOS Chat Lock Credential","uniq_chat_lock_user",("user",),True),
+    ("AOS Chat Location","idx_chat_location_expiry",("kind","status","expires_at"),False),
+    ("AOS Chat Location","idx_chat_location_owner",("owner","status","expires_at"),False),
 )
 
 
