@@ -1,81 +1,97 @@
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 from app import main
 from app.detector import LanguageDetector
 from app.languages import normalize_language_code, supported_languages
-from app.translator import TranslationConfig, TranslatorRuntime, TranslationError, ValidationError, get_config
+from app.translator import TranslationConfig, TranslationError, TranslatorRuntime, ValidationError, get_config
+from fastapi.testclient import TestClient
 
 AUTH = {"X-AOS-Internal-Token": "unit-test-translation-token"}
 
 
 def config():
-    return TranslationConfig(model_path="/missing", model_name="m2m100-test", device="cpu",
-                             compute_type="int8", max_chars=5000, model_build="test-revision-ct2-int8")
+	return TranslationConfig(
+		model_path="/missing",
+		model_name="m2m100-test",
+		device="cpu",
+		compute_type="int8",
+		max_chars=5000,
+		model_build="test-revision-ct2-int8",
+	)
 
 
 def test_private_endpoints_require_secret(monkeypatch):
-    client = TestClient(main.app)
-    assert client.get("/languages").status_code == 401
-    assert client.post("/detect", json={"text": "Hello world"}).status_code == 401
-    assert client.post("/translate", json={"text":"hello", "source_language":"en", "target_language":"sw"}).status_code == 401
-    monkeypatch.delenv("TRANSLATION_INTERNAL_TOKEN")
-    assert client.get("/languages", headers=AUTH).status_code == 503
+	client = TestClient(main.app)
+	assert client.get("/languages").status_code == 401
+	assert client.post("/detect", json={"text": "Hello world"}).status_code == 401
+	assert client.post(
+		"/translate", json={"text": "hello", "source_language": "en", "target_language": "sw"}
+	).status_code == 401
+	monkeypatch.delenv("TRANSLATION_INTERNAL_TOKEN")
+	assert client.get("/languages", headers=AUTH).status_code == 503
 
 
 def test_model_name_and_built_pinned(monkeypatch):
-    monkeypatch.setattr(main, "get_config", config)
-    assert TestClient(main.app).get("/health").json()["model_name"] == "m2m100-test"
-    data = TestClient(main.app).get("/languages", headers=AUTH).json()
-    assert data["model_build"] == config().model_build
-    assert "sw" in {item["code"] for item in data["items"]}
-    assert "zh" not in {item["code"] for item in data["items"]}
+	monkeypatch.setattr(main, "get_config", config)
+	assert TestClient(main.app).get("/health").json()["model_name"] == "m2m100-test"
+	data = TestClient(main.app).get("/languages", headers=AUTH).json()
+	assert data["model_build"] == config().model_build
+	assert "sw" in {item["code"] for item in data["items"]}
+	assert "zh" not in {item["code"] for item in data["items"]}
 
 
 def test_no_english_source_fallback():
-    runtime = TranslatorRuntime(config())
-    with pytest.raises(ValidationError):
-        runtime.translate(text="Hello", source_language=None, target_language="sw")
-    assert runtime.is_loaded is False
-    data = runtime.translate(text="  Hello  ", source_language="en", target_language="en")
-    assert data.translated_content == "Hello"
-    assert data.model_build == config().model_build
-    assert runtime.is_loaded is False
+	runtime = TranslatorRuntime(config())
+	with pytest.raises(ValidationError):
+		runtime.translate(text="Hello", source_language=None, target_language="sw")
+	assert runtime.is_loaded is False
+	data = runtime.translate(text="  Hello  ", source_language="en", target_language="en")
+	assert data.translated_content == "Hello"
+	assert data.model_build == config().model_build
+	assert runtime.is_loaded is False
 
 
 def test_short_lid_abstains_without_loading_weights():
-    assert LanguageDetector().detect("OK")["uncertain"] is True
+	assert LanguageDetector().detect("OK")["uncertain"] is True
 
 
 def test_provider_apis_fake_runtime(monkeypatch):
-    class FakeRuntime:
-        def translate(self, **kwargs):
-            return TranslatorRuntime(config()).translate(**kwargs)
-    monkeypatch.setattr(main, "get_runtime", FakeRuntime)
-    response = TestClient(main.app).post("/translate", headers=AUTH,
-        json={"text":"Hello", "source_language":"en", "target_language":"en"})
-    assert response.status_code == 200
-    assert response.json()["provider"] == "m2m100"
-    missing = TestClient(main.app).post("/translate", headers=AUTH,
-        json={"text":"Hello", "target_language":"sw"})
-    assert missing.status_code == 422
+	class FakeRuntime:
+		def translate(self, **kwargs):
+			return TranslatorRuntime(config()).translate(**kwargs)
+
+	monkeypatch.setattr(main, "get_runtime", FakeRuntime)
+	response = TestClient(main.app).post(
+		"/translate", headers=AUTH, json={"text": "Hello", "source_language": "en", "target_language": "en"}
+	)
+	assert response.status_code == 200
+	assert response.json()["provider"] == "m2m100"
+	missing = TestClient(main.app).post(
+		"/translate", headers=AUTH, json={"text": "Hello", "target_language": "sw"}
+	)
+	assert missing.status_code == 422
 
 
 def test_detection_response_and_busy_failure(monkeypatch):
-    class FakeDetector:
-        def detect(self, text):
-            return {"language":"sw", "confidence":0.9, "uncertain":False}
-    monkeypatch.setattr(main, "get_detector", FakeDetector)
-    assert TestClient(main.app).post("/detect", headers=AUTH,
-        json={"text":"Habari za asubuhi"}).json()["language"] == "sw"
+	class FakeDetector:
+		def detect(self, text):
+			return {"language": "sw", "confidence": 0.9, "uncertain": False}
+
+	monkeypatch.setattr(main, "get_detector", FakeDetector)
+	assert (
+		TestClient(main.app).post("/detect", headers=AUTH, json={"text": "Habari za asubuhi"}).json()["language"]
+		== "sw"
+	)
 
 
 def test_normalized_language_codes_are_provider_neutral():
-    assert normalize_language_code("swh_Latn").code == "sw"
-    assert normalize_language_code("de").code == "de"
-    assert normalize_language_code("zh-Hans") is None
-    assert [entry["label"] for entry in supported_languages()] == sorted(entry["label"] for entry in supported_languages())
+	assert normalize_language_code("swh_Latn").code == "sw"
+	assert normalize_language_code("de").code == "de"
+	assert normalize_language_code("zh-Hans") is None
+	assert [entry["label"] for entry in supported_languages()] == sorted(
+		entry["label"] for entry in supported_languages()
+	)
 
 
 def test_operational_metrics_are_private_and_redacted(monkeypatch):
