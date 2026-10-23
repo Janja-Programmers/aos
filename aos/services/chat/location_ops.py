@@ -50,7 +50,8 @@ def create_location_share(*, message_id: str, conversation_id: str, owner: str, 
     doc.status = "active" if duration else "static"
     doc.latitude = share["latitude"]
     doc.longitude = share["longitude"]
-    doc.accuracy_m = share.get("accuracy_m")
+    # Frappe Float columns are NOT NULL; 0.0 is the internal marker for unknown GPS accuracy.
+    doc.accuracy_m = share.get("accuracy_m") if share.get("accuracy_m") is not None else 0.0
     doc.label = share.get("label")
     doc.started_at = now
     doc.last_position_at = now
@@ -72,12 +73,14 @@ def _effective_status(row: Any, *, now, owner_authorized: bool = True) -> str:
 def _public_location(row: Any, *, now, owner_authorized: bool = True) -> dict[str, Any]:
     status = _effective_status(row, now=now, owner_authorized=owner_authorized)
     visible = status in {"active", "static"}
+    accuracy = float(row.accuracy_m or 0) if visible else 0.0
     return {
         "kind": str(row.kind),
         "status": status,
         "latitude": float(row.latitude) if visible and row.latitude is not None else None,
         "longitude": float(row.longitude) if visible and row.longitude is not None else None,
-        "accuracy_m": float(row.accuracy_m) if visible and row.accuracy_m is not None else None,
+        # A value of zero denotes missing accuracy in Frappe's non-null Float column.
+        "accuracy_m": accuracy if accuracy > 0 else None,
         "label": row.label if visible else None,
         "duration_seconds": int(row.duration_seconds) if row.duration_seconds else None,
         "started_at": row.started_at,
@@ -204,8 +207,10 @@ def update_live_location_impl(**kwargs):
         return ok("Duplicate location update ignored.", data={"message_id":message_id,"location":_public_location(row,now=now)})
     if row.last_position_at and (now - get_datetime(row.last_position_at)).total_seconds() < POSITION_INTERVAL_SECONDS:
         raise ChatError("Location update too frequent.", code="CHAT_RATE_LIMITED", http_status=429)
+    # Optional accuracy must not write NULL into a Frappe Float (NOT NULL) column.
+    db_point = {**point, "accuracy_m": point["accuracy_m"] if point["accuracy_m"] is not None else 0.0}
     frappe.db.set_value("AOS Chat Location", row.name, {
-        **point,"position_sequence":seq,"last_position_at":now,
+        **db_point,"position_sequence":seq,"last_position_at":now,
     }, update_modified=False)
     row.update(point)
     row.position_sequence = seq
@@ -263,10 +268,14 @@ def stop_live_location_impl(**kwargs):
 
 
 def terminate_location(message_id: str, *, status: str, ended_at=None) -> None:
-    """Purge coordinates on stop/expiry/delete. Never touch a static share unless revoked."""
+    """Erase coordinates on termination without violating Frappe Float NOT NULL.
+
+    Once status is terminal, 0.0 values are erasure markers rather than GPS
+    coordinates. Location responses expose no position for terminal states.
+    """
     frappe.db.sql(
         """UPDATE `tabAOS Chat Location`
-           SET status=%s, latitude=NULL, longitude=NULL, accuracy_m=NULL, label=NULL,
+           SET status=%s, latitude=0, longitude=0, accuracy_m=0, label=NULL,
                last_position_at=NULL, ended_at=%s
            WHERE message=%s AND kind='live' AND status='active'""",
         (status, ended_at or now_datetime(), message_id),
@@ -277,7 +286,7 @@ def revoke_location(message_id: str) -> None:
     """Called when a location message is deleted for everyone."""
     frappe.db.sql(
         """UPDATE `tabAOS Chat Location`
-           SET status='revoked', latitude=NULL, longitude=NULL, accuracy_m=NULL, label=NULL,
+           SET status='revoked', latitude=0, longitude=0, accuracy_m=0, label=NULL,
                last_position_at=NULL, ended_at=%s
            WHERE message=%s AND status IN ('static','active')""",
         (now_datetime(),message_id),
@@ -310,7 +319,7 @@ def revoke_owner_live_locations(conversation_id: str, owner: str) -> None:
     """
     frappe.db.sql(
         """UPDATE `tabAOS Chat Location`
-           SET status='revoked', latitude=NULL, longitude=NULL, accuracy_m=NULL, label=NULL,
+           SET status='revoked', latitude=0, longitude=0, accuracy_m=0, label=NULL,
                last_position_at=NULL, ended_at=%s
            WHERE conversation=%s AND owner=%s AND kind='live' AND status='active'""",
         (now_datetime(), conversation_id, owner),
