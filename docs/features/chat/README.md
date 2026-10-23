@@ -124,6 +124,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `list_conversations` | GET | Session required | Client |
 | `list_group_members` | GET | Session required | Client |
 | `list_locked_conversations` | GET | Session required | Client |
+| `list_message_reactions` | GET | Session required | Client |
 | `list_messages` | GET | Session required | Client |
 | `list_starred_messages` | GET | Session required | Client |
 | `mark_delivered` | POST | Session required | Client |
@@ -136,7 +137,6 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `set_conversation_lock` | POST | Session required | Client |
 | `set_group_member_role` | POST | Session required | Client |
 | `set_message_reaction` | POST | Session required | Client |
-| `list_message_reactions` | GET | Session required | Client |
 | `set_message_star` | POST | Session required | Client |
 | `transfer_group_ownership` | POST | Session required | Client |
 | `translate_message` | POST | Session required | Client |
