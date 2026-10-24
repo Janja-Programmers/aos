@@ -85,8 +85,8 @@ def _translate_one(payload: dict, *, actor: str, count_rate=True):
     capabilities = provider_capabilities()
     target = resolve_target(actor=actor, kind=ref.kind, override=payload.get("target_language"), capabilities=capabilities)
     explicit = payload.get("source_language")
-    if explicit is not None and (ref.kind != "chat_message" or not isinstance(explicit, str) or not explicit.strip()):
-        raise TranslationError("TRANSLATION_INVALID_REQUEST", "Source override is supported only in Chat.")
+    if explicit is not None and (ref.kind not in {"chat_message", "short_comment"} or not isinstance(explicit, str) or not explicit.strip()):
+        raise TranslationError("TRANSLATION_INVALID_REQUEST", "Source override is supported only in Chat and Short comments.")
     if explicit:
         src = canonical(explicit)
         if src not in {item.get("code") for item in capabilities.get("items", [])}:
