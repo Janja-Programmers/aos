@@ -1,4 +1,5 @@
 """Pure unit checks for Chinese script routing (no checkpoint or inference required)."""
+
 from __future__ import annotations
 
 import pytest
@@ -68,9 +69,7 @@ def test_unspecified_chinese_source_still_converts(monkeypatch):
 
 
 def test_commercial_guard_accepts_identifier_spacing_change():
-	translation._check_chinese_commercial_tokens(
-		"Item AOS-123 is KES 500.", "商品 AOS-123 为KES500。"
-	)
+	translation._check_chinese_commercial_tokens("Item AOS-123 is KES 500.", "商品 AOS-123 为KES500。")
 
 
 @pytest.mark.parametrize(
