@@ -13,7 +13,7 @@ from aos.api.shared.rate_limit import rate_limit, rate_limit_key, request_ip
 from aos.api.shared.responses import fail, ok
 from aos.integrations.ai.translation_client import TranslationClient, TranslationUnavailableError
 from .content_registry import resolve
-from .contracts import ContentRef, TranslationError, cache_identity
+from .contracts import ContentRef, TranslationError, cache_identity, short_text_needs_source_confirmation
 from . import repository
 from .languages import canonical, resolve_target, provider_capabilities
 
@@ -87,6 +87,13 @@ def _translate_one(payload: dict, *, actor: str, count_rate=True):
     explicit = payload.get("source_language")
     if explicit is not None and (ref.kind not in {"chat_message", "short_comment"} or not isinstance(explicit, str) or not explicit.strip()):
         raise TranslationError("TRANSLATION_INVALID_REQUEST", "Source override is supported only in Chat and Short comments.")
+    # Source detection may be confidently wrong for short greetings and
+    # two-word phrases. Only Chat and Short comments can recover through an
+    # explicit source-language choice. Never guess a language from the target.
+    if not explicit and short_text_needs_source_confirmation(source):
+        raise TranslationError(
+            "TRANSLATION_SOURCE_UNCERTAIN", "Select the source language for this short message."
+        )
     if explicit:
         src = canonical(explicit)
         if src not in {item.get("code") for item in capabilities.get("items", [])}:

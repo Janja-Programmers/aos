@@ -50,6 +50,19 @@ def canonical_text(value: str) -> str:
     return text
 
 
+def short_text_needs_source_confirmation(source: AuthorizedContent) -> bool:
+    """Require a human source choice for ambiguous Chat/Short-comment snippets.
+
+    A confident LID label is not reliable evidence for very short, low-context
+    user text. Other content kinds retain their established auto-detection
+    policy because clients cannot supply a source-language override there.
+    """
+    if source.ref.kind not in {"chat_message", "short_comment"}:
+        return False
+    text = source.text.strip()
+    return bool(text and len(text) <= 16 and len(text.split()) <= 2)
+
+
 def cache_identity(source: AuthorizedContent, *, src: str, target: str, build: str) -> str:
     identity = (PIPELINE_VERSION, source.ref.kind, source.ref.content_id, source.ref.field,
                 source.source_hash, src, target, build)
