@@ -35,10 +35,18 @@ class LanguageDetector:
             return {"language": None, "confidence": 0.0, "uncertain": True}
         self.load()
         try:
-            labels, scores = self._model.predict(text.replace("\n", " "), k=2)
+            batch_labels, batch_scores = self._model.predict([text.replace("\n", " ")], k=2)
+            labels, scores = batch_labels[0], batch_scores[0]
         except Exception as exc:
             raise DetectionError("Language identification failed.") from exc
-        best = normalize_language_code(str(labels[0]).replace("__label__", "")) if labels else None
+        raw_label = str(labels[0]).removeprefix("__label__") if labels else ""
+
+        # Route GlotLID Congo Swahili predictions to the supported
+        # Swahili translation code. Keep this mapping detector-specific.
+        if raw_label.lower().replace("-", "_") in {"swc", "swc_latn"}:
+            raw_label = "sw"
+
+        best = normalize_language_code(raw_label) if raw_label else None
         threshold = float(os.getenv("TRANSLATION_LID_MIN_CONFIDENCE", "0.80"))
         confidence = float(scores[0]) if len(scores) else 0.0
         return {"language": best.code if best else None, "confidence": round(confidence, 5),

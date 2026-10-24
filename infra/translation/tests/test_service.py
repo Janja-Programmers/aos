@@ -41,7 +41,7 @@ def test_model_name_and_built_pinned(monkeypatch):
 	data = TestClient(main.app).get("/languages", headers=AUTH).json()
 	assert data["model_build"] == config().model_build
 	assert "sw" in {item["code"] for item in data["items"]}
-	assert "zh" not in {item["code"] for item in data["items"]}
+	assert "zh" in {item["code"] for item in data["items"]}
 
 
 def test_no_english_source_fallback():
@@ -93,7 +93,10 @@ def test_detection_response_and_busy_failure(monkeypatch):
 def test_normalized_language_codes_are_provider_neutral():
 	assert normalize_language_code("swh_Latn").code == "sw"
 	assert normalize_language_code("de").code == "de"
-	assert normalize_language_code("zh-Hans") is None
+	assert normalize_language_code("zh-Hans").code == "zh-Hans"
+	assert normalize_language_code("zh-Hant").code == "zh-Hant"
+	assert normalize_language_code("zh-TW").code == "zh-Hant"
+	assert normalize_language_code("cmn_Hani").code == "zh"
 	assert [entry["label"] for entry in supported_languages()] == sorted(
 		entry["label"] for entry in supported_languages()
 	)

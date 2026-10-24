@@ -17,6 +17,7 @@ RUN apt-get update \
         g++ \
         make \
         patchelf \
+        opencc \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.lock /app/requirements.lock

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import threading
+from collections import Counter
 import unicodedata
 from dataclasses import dataclass
 from typing import Any
@@ -49,6 +51,52 @@ def _env_int(name, default, low, high):
     except (ValueError, TypeError): val = default
     return max(low, min(high, val))
 
+# The M2M100 checkpoint has one Chinese model code. Public requests keep the
+# script selection throughout the API and cache; only tokenizer routing uses zh.
+_CHINESE_CODES = frozenset({"zh", "zh-Hans", "zh-Hant"})
+_CURRENCY_CODES = frozenset({"KES", "USD", "EUR", "GBP", "CNY", "JPY", "UGX", "TZS", "NGN", "ZAR"})
+
+
+def _model_language(code: str) -> str:
+    return "zh" if code in _CHINESE_CODES else code
+
+
+def _chinese_script_convert(text: str, target: str) -> str:
+    """Convert to the requested script without inventing a translation."""
+    if target not in _CHINESE_CODES:
+        raise ValidationError("Unsupported Chinese target script.")
+    configuration = "s2tw.json" if target == "zh-Hant" else "t2s.json"
+    try:
+        process = subprocess.run(
+            ["opencc", "-c", configuration], input=text, text=True,
+            capture_output=True, timeout=10, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TranslationError("Chinese script conversion unavailable.") from exc
+    converted = process.stdout.strip()
+    if not converted:
+        raise TranslationError("Chinese script conversion returned no text.")
+    return converted
+
+
+def _check_chinese_commercial_tokens(original: str, output: str) -> None:
+    """Fail closed on changed Arabic-digit quantities, currency codes or AOS IDs.
+
+    This is a guard, NOT a general semantic-translation guarantee. Structured
+    price/currency fields must continue to come from canonical AOS records.
+    """
+    numeric_pattern = r"[0-9]+(?:[.,][0-9]+)*"
+    if Counter(re.findall(numeric_pattern, original)) != Counter(re.findall(numeric_pattern, output)):
+        raise TranslationError("Translation changed a numeric value.")
+    identifier_pattern = r"(?<![A-Za-z0-9])AOS-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])"
+    if Counter(re.findall(identifier_pattern, original)) != Counter(re.findall(identifier_pattern, output)):
+        raise TranslationError("Translation changed a commerce identifier.")
+    for currency in _CURRENCY_CODES:
+        expression = rf"(?<![A-Za-z]){currency}(?![A-Za-z])"
+        if len(re.findall(expression, original)) != len(re.findall(expression, output)):
+            raise TranslationError("Translation changed a currency code.")
+
+
 class TranslatorRuntime:
     def __init__(self, config: TranslationConfig):
         self.config = config
@@ -70,19 +118,19 @@ class TranslatorRuntime:
             if not os.path.isdir(self.config.model_path):
                 raise TranslationError("Converted M2M100 checkpoint missing.")
             import ctranslate2
-            from transformers import AutoTokenizer
+            from transformers import M2M100Tokenizer
             kwargs = {"device": self.config.device, "compute_type": self.config.compute_type,
                       "inter_threads": self.config.inter_threads}
             if self.config.intra_threads:
                 kwargs["intra_threads"] = self.config.intra_threads
-            AutoTokenizer.from_pretrained(self.config.model_path, local_files_only=True)
+            M2M100Tokenizer.from_pretrained(self.config.model_path, local_files_only=True)
             self._translator = ctranslate2.Translator(self.config.model_path, **kwargs)
 
     def _tokenizer(self):
         tokenizer = getattr(self._local, "tokenizer", None)
         if tokenizer is None:
-            from transformers import AutoTokenizer
-            tokenizer = AutoTokenizer.from_pretrained(self.config.model_path, local_files_only=True)
+            from transformers import M2M100Tokenizer
+            tokenizer = M2M100Tokenizer.from_pretrained(self.config.model_path, local_files_only=True)
             self._local.tokenizer = tokenizer
         return tokenizer
 
@@ -102,9 +150,18 @@ class TranslatorRuntime:
         if not self._slots.acquire(blocking=False):
             raise BusyError("Translator busy.")
         try:
+            # Script-to-script operations need no model inference. The generic
+            # 'zh' source means script unknown, so apply the target conversion
+            # rather than incorrectly returning ORIGINAL.
+            if src.code in _CHINESE_CODES and target.code in _CHINESE_CODES:
+                converted = _chinese_script_convert(clean, target.code)
+                _check_chinese_commercial_tokens(clean, converted)
+                return TranslationResult(src.code, target.code, src.label, target.label,
+                                         converted, "m2m100+opencc", self.config.model_name,
+                                         self.config.model_build)
             self.load()
             tokenizer = self._tokenizer()
-            tokenizer.src_lang = src.code  # thread-local tokenizer is mandatory
+            tokenizer.src_lang = _model_language(src.code)  # thread-local tokenizer
             # Bound every provider call by input token budget. Keep plain-text
             # separators between segments; no user-authored text is truncated.
             # Model tokenizers run on thread-local instances (mutable src_lang).
@@ -132,7 +189,7 @@ class TranslatorRuntime:
                 segments.append((current.strip(), pending_space))
             if not segments:
                 raise ValidationError("No translatable text.")
-            prefix = tokenizer.lang_code_to_token[target.code]
+            prefix = tokenizer.lang_code_to_token[_model_language(target.code)]
             output_parts: list[str] = []
             for segment, separator in segments:
                 source_tokens = tokenizer.convert_ids_to_tokens(tokenizer.encode(segment))
@@ -148,8 +205,13 @@ class TranslatorRuntime:
                 output_parts.append(fragment + separator)
             translated = "".join(output_parts).strip()
             if not translated: raise TranslationError("Model returned no translated text.")
+            if target.code in _CHINESE_CODES:
+                translated = _chinese_script_convert(translated, target.code)
+            if src.code in _CHINESE_CODES or target.code in _CHINESE_CODES:
+                _check_chinese_commercial_tokens(clean, translated)
             return TranslationResult(src.code, target.code, src.label, target.label,
-                                     translated, "m2m100", self.config.model_name, self.config.model_build)
+                                     translated, "m2m100+opencc" if target.code in _CHINESE_CODES else "m2m100",
+                                     self.config.model_name, self.config.model_build)
         finally:
             self._slots.release()
 
