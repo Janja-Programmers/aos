@@ -11,15 +11,26 @@ from .contracts import TranslationError
 from aos.integrations.ai.translation_client import TranslationClient, TranslationUnavailableError
 
 # Model codes are private to inference; canonical public identifiers use BCP47 tags.
-def canonical(code: str) -> str:
-    raw = str(code or "").strip().replace("_", "-")
+def canonical(code: str, *, for_target: bool = False) -> str:
+    """Map existing Frappe locale rows to script-safe public translation IDs.
+
+    Unsuffixed Chinese detection is intentionally script-unknown on the source
+    side. In contrast, an existing zh preference explicitly means Simplified.
+    """
+    raw = str(code or "").strip().replace("_", "-").lower()
     if not raw:
         raise TranslationError("TRANSLATION_UNSUPPORTED_LANGUAGE", "Language not configured.")
-    normalized = raw.split("-", 1)[0].lower()
-    if normalized == "zh":
-        # Never merge Simplified and Traditional without an explicit model guarantee.
-        raise TranslationError("TRANSLATION_UNSUPPORTED_LANGUAGE", "Chinese script selection is required.")
-    aliases = {"eng": "en", "swh": "sw", "fra": "fr", "arb": "ar", "som": "so", "amh": "am", "hau": "ha", "yor": "yo", "zul": "zu"}
+    if raw == "zh":
+        return "zh-Hans" if for_target else "zh"
+    if raw in {"zh-hans", "zh-cn", "zh-sg"}:
+        return "zh-Hans"
+    if raw in {"zh-hant", "zh-tw"}:
+        return "zh-Hant"
+    if raw.startswith("zh-"):
+        raise TranslationError("TRANSLATION_UNSUPPORTED_LANGUAGE", "Unsupported Chinese script preference.")
+    normalized = raw.split("-", 1)[0]
+    aliases = {"eng": "en", "swh": "sw", "fra": "fr", "arb": "ar", "som": "so",
+               "amh": "am", "hau": "ha", "yor": "yo", "zul": "zu"}
     return aliases.get(normalized, normalized)
 
 
@@ -37,10 +48,13 @@ def resolve_target(*, actor: str, kind: str, override: str | None, capabilities:
     if override and kind != "chat_message":
         raise TranslationError("TRANSLATION_INVALID_REQUEST", "Only Chat can override translation language.")
     raw = override or _preferred_language(actor)
-    row = language_by_value(raw)
+    # Resolve public Chinese script codes through existing Localization rows.
+    public_tag = str(raw or "").strip().replace("_", "-").lower()
+    locale = {"zh-hans": "zh", "zh-hant": "zh-TW"}.get(public_tag, raw)
+    row = language_by_value(locale)
     if not row or ("enabled" in row and not int(row.enabled or 0)):
         raise TranslationError("TRANSLATION_UNSUPPORTED_LANGUAGE", "Preferred language is not enabled.")
-    tag = canonical(row.language_code or row.name)
+    tag = canonical(row.language_code or row.name, for_target=True)
     permitted = {str(item.get("code")) for item in capabilities.get("items", [])}
     if tag not in permitted:
         raise TranslationError("TRANSLATION_UNSUPPORTED_LANGUAGE", "Preferred language is not supported by translation.")
@@ -74,7 +88,7 @@ def capabilities() -> dict:
     items = []
     for row in list_enabled_languages():
         try:
-            tag = canonical(row.language_code or row.name)
+            tag = canonical(row.language_code or row.name, for_target=True)
         except TranslationError:
             continue
         if tag in supported and tag not in {item["code"] for item in items}:
