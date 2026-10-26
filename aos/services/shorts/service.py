@@ -497,6 +497,130 @@ def profile_shorts(**kwargs):
     return ok("Profile Shorts loaded.", {"account_id": account_id, **page})
 
 
+def search_shorts(**kwargs):
+    """Discover published Shorts by caption or hashtag, ranked and keyset-paged.
+
+    Search operates on the same public/distributable projection as the For You
+    and hashtag feeds. Query scope is authenticated in the cursor so a caller
+    cannot reuse a page token with a different query, content type, or mode.
+    """
+    from .errors import ShortsCursorError
+
+    viewer = _user(required=False)
+    user = None if viewer == "Guest" else viewer
+    _rate("search", user=user, limit=60)
+
+    raw_query = kwargs.get("q")
+    if not isinstance(raw_query, str):
+        raise ShortsError("Invalid search query.", code="SHORTS_INVALID_REQUEST")
+    query = " ".join(raw_query.strip().split())
+    if len(query) < 2 or len(query) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in query):
+        raise ShortsError("Search query must contain 2–100 characters.", code="SHORTS_INVALID_REQUEST")
+
+    content_type = str(kwargs.get("content_type") or "").strip()
+    if content_type and content_type not in {"Video", "Photo"}:
+        raise ShortsError("Invalid Short content type.", code="SHORTS_INVALID_REQUEST")
+    mode = str(kwargs.get("mode") or "").strip().lower()
+    if mode and mode not in CONTENT_MODES:
+        raise ShortsError("Invalid Shorts mode.", code="SHORTS_INVALID_REQUEST")
+    if kwargs.get("limit") in (0, "0", 0.0, False):
+        raise ShortsError("Invalid limit.", code="SHORTS_INVALID_REQUEST")
+    limit = _limit(kwargs.get("limit"))
+
+    # Escape SQL LIKE wildcard characters *as literals*; user strings are
+    # always DB parameters and never interpolated into SQL identifiers/code.
+    escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    normalized_tag = (query[1:] if query.startswith("#") else query).casefold()
+    escaped_tag = normalized_tag.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    scope = hashlib.sha256(
+        json.dumps([query.casefold(), content_type, mode], ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()[:32]
+    cursor = decode_cursor(kwargs.get("cursor"))
+    if cursor:
+        if (
+            cursor.get("scope") != scope
+            or not isinstance(cursor.get("relevance"), int)
+            or cursor["relevance"] not in (1, 2, 3)
+            or not cursor.get("posted")
+            or not cursor.get("id")
+        ):
+            raise ShortsCursorError()
+
+    def fetch(position, size):
+        params = {
+            "caption_pattern": f"%{escaped}%",
+            "tag_pattern": f"%{escaped_tag}%",
+            "exact_tag": normalized_tag,
+            "limit": size,
+        }
+        type_filter = ""
+        if content_type:
+            type_filter = "AND s.content_type=%(content_type)s"
+            params["content_type"] = content_type
+        mode_filter = ""
+        if mode:
+            mode_filter = """AND EXISTS (
+                SELECT 1 FROM `tabAOS Short Mode` m
+                WHERE m.short=s.name AND m.mode=%(mode)s
+            )"""
+            params["mode"] = mode
+        after = ""
+        if position.get("relevance") is not None:
+            after = """AND (
+                ranked.relevance < %(relevance)s OR
+                (ranked.relevance = %(relevance)s AND (
+                    ranked.posted < %(posted)s OR
+                    (ranked.posted = %(posted)s AND ranked.id < %(id)s)
+                ))
+            )"""
+            params.update({
+                "relevance": int(position["relevance"]),
+                "posted": position["posted"],
+                "id": position["id"],
+            })
+        return frappe.db.sql(
+            f"""SELECT ranked.* FROM (
+                SELECT s.*,s.posted_on AS posted,s.name AS id,
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM `tabAOS Short Hashtag` h
+                            WHERE h.short=s.name AND h.hashtag=%(exact_tag)s
+                        ) THEN 3
+                        WHEN COALESCE(s.caption,'') LIKE %(caption_pattern)s ESCAPE '!' THEN 2
+                        ELSE 1
+                    END AS relevance
+                FROM `tabAOS Short` s
+                WHERE s.lifecycle_status='Published'
+                  AND s.moderation_status='Approved'
+                  AND s.processing_status IN ('Ready','Not Required')
+                  AND s.posted_on IS NOT NULL
+                  {type_filter} {mode_filter}
+                  AND (
+                    COALESCE(s.caption,'') LIKE %(caption_pattern)s ESCAPE '!'
+                    OR EXISTS (
+                        SELECT 1 FROM `tabAOS Short Hashtag` h
+                        WHERE h.short=s.name AND h.hashtag LIKE %(tag_pattern)s ESCAPE '!'
+                    )
+                  )
+            ) ranked
+            WHERE 1=1 {after}
+            ORDER BY ranked.relevance DESC,ranked.posted DESC,ranked.id DESC
+            LIMIT %(limit)s""",
+            params,
+            as_dict=True,
+        )
+
+    page = visible_page(
+        fetch=fetch, limit=limit, viewer=user,
+        order_fields=("relevance", "posted", "id"), cursor=cursor,
+        distributable=True, cursor_scope=scope,
+    )
+    return ok("Shorts search complete.", {
+        "query": query, "content_type": content_type or None,
+        "mode": mode or None, **page,
+    })
+
+
 def _candidate_rows(*,mode:str|None,viewer:str|None,pool=360):
     params={'limit':pool}; mode_clause=''
     if mode:

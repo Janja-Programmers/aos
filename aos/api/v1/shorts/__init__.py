@@ -208,6 +208,11 @@ def hashtag_shorts(**kwargs):
     """Execute the canonical Shorts `hashtag_shorts` client operation."""
     return _call("hashtag_shorts", kwargs)
 
+@frappe.whitelist(allow_guest=True, methods=['GET'])
+def search_shorts(**kwargs):
+    """Search approved, published Shorts by caption or hashtag."""
+    return _call("search_shorts", kwargs)
+
 @frappe.whitelist(methods=['POST'])
 def create_side_by_side_draft(**kwargs):
     """Execute the canonical Shorts `create_side_by_side_draft` client operation."""

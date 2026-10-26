@@ -24,8 +24,9 @@ ENDPOINT_SPECS={
 "list_sounds":S({"limit","cursor"}),"search_sounds":S({"q","limit","cursor"}),"get_sound":S({"sound_id"},("sound_id",SOUND_ID_RE)),"sound_shorts":S({"sound_id","limit","cursor"},("sound_id",SOUND_ID_RE)),
 "favorite_sound":S({"sound_id"},("sound_id",SOUND_ID_RE)),"unfavorite_sound":S({"sound_id"},("sound_id",SOUND_ID_RE)),"my_favorite_sounds":S({"limit","cursor"}),
 "hashtag_shorts":S({"hashtag","limit","cursor"}),
+"search_shorts":S({"q","content_type","mode","limit","cursor"}),
 "create_side_by_side_draft":S({"source_short_id","raw_video_media","caption"},("source_short_id",SHORT_ID_RE)),
 "create_segment_reuse_draft":S({"source_short_id","raw_video_media","source_start_ms","source_end_ms","caption"},("source_short_id",SHORT_ID_RE)),
 "get_short_metrics":S({"short_id"},("short_id",SHORT_ID_RE)),
 }
-MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","get_short_metrics"}}
+MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}

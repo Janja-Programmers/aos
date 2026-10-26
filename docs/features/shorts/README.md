@@ -74,6 +74,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `retry_processing` | POST | Session required | Client |
 | `save_short` | POST | Session required | Client |
 | `saved_shorts` | GET | Session required | Client |
+| `search_shorts` | GET | Guest allowed | Client |
 | `search_sounds` | GET | Guest allowed | Client |
 | `sound_shorts` | GET | Guest allowed | Client |
 | `submit_short` | POST | Session required | Client |
@@ -90,6 +91,45 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 The only client namespace is `/api/method/aos.api.v1.shorts.*`. Reads use GET where appropriate and mutations use POST. Large lists use signed keyset/cursor pagination. Explicit actions are used for like/unlike, save/unsave, repost/undo, comment like/unlike, Sound favorite/unfavorite, and Not Interested. Top-level comments and reply threads are independently cursor-paginated. The client never submits ranking weights or a trusted Content Mode.
 
 Video Processing has no client API. The signed processing callback is `/api/method/aos.api.internal.video_processing.handle_callback`. Desk review actions live under `aos.api.internal.shorts` and require authenticated Desk permission.
+
+### Shorts keyword discovery
+
+`GET /api/method/aos.api.v1.shorts.search_shorts` is guest-accessible and
+returns **the existing public Shorts card projection**, suitable for a Videos
+results grid and an immersive viewer. It searches captions (literal substring)
+and canonical hashtags, without exposing internal Media IDs or owner lifecycle
+states. This is a Shorts-only discovery endpoint, not the marketplace Search
+Ranking API or a combined creator/account search. Creator search is a separate
+future workflow.
+
+| Query | Type | Contract |
+|---|---|---|
+| `q` | string (required) | 2–100 characters after whitespace normalization; SQL LIKE wildcard characters are treated literally; `#hashtag` is supported |
+| `content_type` | optional string | `Video` or `Photo` (case-sensitive), omitted for both |
+| `mode` | optional string | `shop`, `geo`, `vibes`, `learn`; classification remains server-owned |
+| `limit` | optional integer | 1–50 (default 20) |
+| `cursor` | optional signed string | Next-page cursor from the **same** query, type, and mode |
+
+Example (URL-encode parameter values):
+
+```http
+GET /api/method/aos.api.v1.shorts.search_shorts?q=coast&content_type=Video&limit=20
+```
+
+Response `data` contains `query`, `content_type` (or null), `mode` (or null),
+`items` (same shape as feed cards), and `next_cursor` (or null). Relevance sorts
+exact hashtag matches before caption substring matches, then partial hashtag
+matches; ties use newest published date and stable Short ID. Cursor ordering
+captures all three keys and prevents cross-query reuse. Server-side filtering
+checks publication, processing readiness, approved moderation, creator
+availability, Social blocks, and `everyone`/`followers`/`friends`/`only_me`
+audiences **for every page**, including for the owner. Rate limiting is 60
+queries per minute per account or guest IP. Invalid queries, filters, and
+out-of-scope cursors are rejected rather than silently broadened.
+
+This initial version uses parameterized SQL and existing hashtag/mode indexes;
+caption-substring matching does not yet have a full-text index. Measure search
+latency and query plans under production-sized data before broad rollout.
 
 ### Profile collections
 
@@ -210,8 +250,8 @@ Example client event batch:
 ```
 
 This is a deliberate breaking contract; update **both** Next.js web and Flutter
-clients before validating telemetry. The new Shorts registry exposes **40**
-methods (previously 38) after the two collection additions.
+clients before validating telemetry. Those two additions increased the Shorts registry from **38 to 40** methods.
+The new `search_shorts` endpoint subsequently raises it to **41**.
 
 ## Other client contract changes
 
