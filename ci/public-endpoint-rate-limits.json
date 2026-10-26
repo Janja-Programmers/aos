@@ -1284,6 +1284,12 @@
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
   },
   {
+    "endpoint": "aos.api.v1.shorts.__init__.search_shorts",
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Public caption/hashtag Shorts discovery is covered by the Nginx guest API baseline and an application search-specific per-IP limit of 60 requests per 60 seconds. The query and page size are bounded, and published/moderated/visible Shorts are rechecked before serialization."
+  },
+  {
     "endpoint": "aos.api.v1.shorts.__init__.search_sounds",
     "access": "guest",
     "policy": "baseline_guest",
