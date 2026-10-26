@@ -32,12 +32,14 @@ class TestAnalyticsRollupSourceGuards(unittest.TestCase):
         self.assertIn("except frappe.DuplicateEntryError:", service)
         self.assertIn('frappe.db.get_value("AOS Short Metrics Daily", key, "name")', service)
 
-    def test_hot_state_flush_is_once_per_task_batch(self):
-        service = (ROOT / "aos/services/analytics_service.py").read_text()
+    def test_pending_event_replay_is_transactional_and_bounded(self):
+        analytics = (ROOT / "aos/services/analytics_service.py").read_text()
         tasks = (ROOT / "aos/tasks/shorts.py").read_text()
-        self.assertNotIn("flush_hot_metrics(", service)
-        self.assertIn("flush_hot_metrics(limit=2000)", tasks)
-        self.assertIn("flush_hot_metrics(limit=limit)", tasks)
+        self.assertIn("rollup_pending=1", analytics)
+        self.assertIn("rollup_pending=0", analytics)
+        self.assertIn("LIMIT %s FOR UPDATE", analytics)
+        self.assertIn("AnalyticsService.reconcile_pending_events", tasks)
+        self.assertNotIn("hot_metrics", analytics)
 
 
 if __name__ == "__main__":

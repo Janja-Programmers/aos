@@ -102,26 +102,6 @@ class AOSFeatureTestMixin:
             pass
 
 
-    @staticmethod
-    def _clear_short_ephemeral_state(short_id: str) -> None:
-        """Remove Redis hot state owned by one synthetic Short fixture.
-
-        Shorts metrics/session state lives outside MariaDB transactions.  Tests
-        that create Shorts must therefore clear it explicitly before an id can be
-        reused and again during teardown.  Keep this best-effort so Redis outages
-        do not hide database cleanup failures.
-        """
-        clean = str(short_id or "").strip()
-        if not clean:
-            return
-        try:
-            from aos.services.shorts.hot_metrics import clear_short_hot_state, daily_key
-
-            clear_short_hot_state(clean)
-            frappe.cache().delete_value(daily_key(clean))
-        except Exception:
-            pass
-
     def make_system_user(self, label: str, *, roles: tuple[str, ...] = ("System Manager",)) -> str:
         """Create a normal enabled System User with explicit role-derived permissions.
 
@@ -578,7 +558,6 @@ class AOSFeatureTestMixin:
         )
         short.insert(ignore_permissions=True)
         self._track_created("created_short_names", short.name)
-        self._clear_short_ephemeral_state(short.name)
         return short
 
     def make_report_reason(
@@ -675,6 +654,7 @@ class AOSFeatureTestMixin:
                 frappe.db.sql("DELETE FROM `tabAOS Short Save` WHERE user LIKE %s", (email_like,))
                 frappe.db.sql("DELETE FROM `tabAOS Short Repost` WHERE user LIKE %s", (email_like,))
                 frappe.db.sql("DELETE FROM `tabAOS Short Feedback` WHERE user LIKE %s", (email_like,))
+                frappe.db.sql("DELETE FROM `tabAOS Short Playback` WHERE user LIKE %s OR session_id LIKE %s", (email_like, like))
                 frappe.db.sql("DELETE FROM `tabAOS Short View` WHERE user LIKE %s OR session_id LIKE %s", (email_like, like))
                 frappe.db.sql("DELETE FROM `tabAOS Short Event` WHERE user LIKE %s OR session_id LIKE %s", (email_like, like))
                 frappe.db.sql("DELETE FROM `tabAOS Short Report` WHERE reported_by LIKE %s", (email_like,))
@@ -745,7 +725,7 @@ class AOSFeatureTestMixin:
 
                     for table in (
                         "AOS Short Moderation Decision", "AOS Short Metrics Daily",
-                        "AOS Short Event", "AOS Short View", "AOS Short Feedback",
+                        "AOS Short Event", "AOS Short View", "AOS Short Playback", "AOS Short Feedback",
                         "AOS Short Repost", "AOS Short Save", "AOS Short Like",
                         "AOS Short Mention", "AOS Short Comment", "AOS Short Sound",
                         "AOS Short Ad", "AOS Short Hashtag", "AOS Short Mode",
@@ -777,8 +757,6 @@ class AOSFeatureTestMixin:
         # in-memory fixture ids are still available, then roll back DB fixtures.
         for live_id in getattr(self, "created_live_names", []):
             self._clear_live_ephemeral_state(live_id)
-        for short_id in getattr(self, "created_short_names", []):
-            self._clear_short_ephemeral_state(short_id)
 
         # Primary isolation is transactional. Discard every uncommitted fixture
         # and mutation before doing any compensating cleanup. This is what makes

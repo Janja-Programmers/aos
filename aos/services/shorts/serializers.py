@@ -48,8 +48,6 @@ def serialize_short_rows(rows:list[dict[str,Any]],*,viewer:str|None)->list[dict[
 
     liked=saved=reposted=set()
     if viewer and viewer!='Guest':
-        def state(table): return {str(x.short) for x in frappe.db.sql(f'SELECT short FROM `tab{table}` WHERE user=%s AND short IN %(ids)s',{'ids':tuple(ids)},values=(viewer,),as_dict=True)}
-        # Frappe's mixed named/positional params are not portable; use get_all for viewer state.
         liked={str(x.short) for x in frappe.get_all('AOS Short Like',filters={'user':viewer,'short':['in',ids]},fields=['short'],limit=max(1,len(ids)))}
         saved={str(x.short) for x in frappe.get_all('AOS Short Save',filters={'user':viewer,'short':['in',ids]},fields=['short'],limit=max(1,len(ids)))}
         reposted={str(x.short) for x in frappe.get_all('AOS Short Repost',filters={'user':viewer,'short':['in',ids]},fields=['short'],limit=max(1,len(ids)))}
@@ -75,8 +73,25 @@ def serialize_short_rows(rows:list[dict[str,Any]],*,viewer:str|None)->list[dict[
         out.append(payload)
     return out
 
-def serialize_owner_short(doc,*,viewer:str)->dict[str,Any]:
-    row={field:getattr(doc,field,None) for field in PUBLIC_FIELDS}
-    public=serialize_short_rows([row],viewer=viewer)[0] if row.get('name') else {}
-    public.update({'lifecycle_status':doc.lifecycle_status,'processing_status':doc.processing_status,'moderation_status':doc.moderation_status,'processing_error':doc.processing_error or None,'moderation_reason':doc.moderation_reason or None,'version':str(doc.modified or ''),'revision':int(doc.revision or 0)})
+def serialize_owner_short(doc, *, viewer: str) -> dict[str, Any]:
+    if str(doc.owner) != str(viewer):
+        raise PermissionError("Owner Shorts projection requires ownership")
+    row = {field: getattr(doc, field, None) for field in PUBLIC_FIELDS}
+    public = serialize_short_rows([row], viewer=viewer)[0]
+    public.update({
+        "lifecycle_status": doc.lifecycle_status,
+        "processing_status": doc.processing_status,
+        "moderation_status": doc.moderation_status,
+        "processing_error": doc.processing_error or None,
+        "moderation_reason": doc.moderation_reason or None,
+        "version": str(doc.modified or ""),
+        "revision": int(doc.revision or 0),
+    })
+    if doc.content_type == "Video":
+        media_id = str(doc.raw_video_media or "")
+        public["raw_video_media"] = media_id or None
+        public["raw_video_preview_url"] = (
+            MediaService().get_url(media_id=media_id, user=viewer, expiry_minutes=10)
+            if media_id else None
+        )
     return public

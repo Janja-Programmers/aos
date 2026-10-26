@@ -52,6 +52,7 @@ INDEXES: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
     ("AOS Short View", "uq_short_view_identity_day", ("short", "view_date", "identity_key"), True),
     ("AOS Short View", "idx_short_view_user_recent", ("user", "last_seen_at", "short"), False),
     ("AOS Short View", "idx_short_view_session_recent", ("session_id", "last_seen_at", "short"), False),
+    ("AOS Short Event", "idx_short_event_pending", ("rollup_pending", "creation", "name"), False),
     ("AOS Short Event", "idx_short_event_rollup", ("short", "event_type", "creation"), False),
     ("AOS Short Event", "idx_short_event_user_recent", ("user", "creation", "event_type", "short"), False),
     ("AOS Short Event", "idx_short_event_session_recent", ("session_id", "creation", "event_type", "short"), False),

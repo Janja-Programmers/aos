@@ -8,12 +8,14 @@
   "short",
   "user",
   "session_id",
+  "playback_id",
   "event_type",
   "watch_ms",
   "progress_ms",
   "source",
   "metadata",
-  "event_key"
+  "event_key",
+  "rollup_pending"
  ],
  "fields": [
   {
@@ -35,6 +37,12 @@
    "fieldname": "session_id",
    "fieldtype": "Data",
    "label": "Session Id",
+   "search_index": 1
+  },
+  {
+   "fieldname": "playback_id",
+   "fieldtype": "Data",
+   "label": "Playback Id",
    "search_index": 1
   },
   {
@@ -73,6 +81,14 @@
    "fieldtype": "Data",
    "label": "Event Key",
    "unique": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "rollup_pending",
+   "fieldtype": "Check",
+   "label": "Rollup Pending",
+   "default": "1",
+   "read_only": 1,
    "search_index": 1
   }
  ],

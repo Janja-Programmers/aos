@@ -49,8 +49,8 @@ class TestShortsHardenedContract(TestCase):
         service = (ROOT / "aos/services/shorts/service.py").read_text()
         body = service.split("def profile_shorts(**kwargs):", 1)[1].split("def _candidate_rows", 1)[0]
         self.assertIn("resolve_account_reference(account_id)", body)
-        self.assertIn("filter_distributable_rows", body)
-        self.assertIn("serialize_short_rows", body)
+        self.assertIn("visible_page", body)
+        self.assertIn("distributable=True", body)
         self.assertNotIn("serialize_owner_short", body)
         self.assertIn("lifecycle_status='Published'", body)
         self.assertIn("moderation_status='Approved'", body)
@@ -117,12 +117,12 @@ class TestShortsHardenedContract(TestCase):
     def test_view_identity_is_scoped_to_short(self):
         identity = (ROOT / "aos/services/shorts/identity.py").read_text()
         view_doc = (ROOT / "aos/aos/doctype/aos_short_view/aos_short_view.py").read_text()
-        service = (ROOT / "aos/services/shorts/service.py").read_text()
+        playback = (ROOT / "aos/services/shorts/playback.py").read_text()
         self.assertIn('f"{sid}|{actor_key}"', identity)
         self.assertIn("user:", identity)
         self.assertIn("session:", identity)
         self.assertIn("short_view_identity_key(short_id=self.short", view_doc)
-        self.assertIn("short_view_identity_key(short_id=sid", service)
+        self.assertIn("short_view_identity_key(short_id=sid", playback)
         self.assertIn("sha256", identity)
 
 
@@ -130,17 +130,15 @@ class TestShortsHardenedContract(TestCase):
         self.assertIn("list_comment_replies", ENDPOINT_SPECS)
         self.assertEqual(ENDPOINT_SPECS["list_comment_replies"].fields, frozenset({"comment_id", "limit", "cursor"}))
 
-    def test_event_dedupe_and_hot_dirty_cleanup_are_atomic(self):
-        service = (ROOT / "aos/services/shorts/service.py").read_text()
-        hot = (ROOT / "aos/services/shorts/hot_metrics.py").read_text()
-        self.assertIn("_claim_event_dedupe(cache,dedupe_key)", service)
-        self.assertIn("__dirty_version", hot)
-        self.assertIn("frappe.db.after_commit.add", hot)
-        self.assertIn("cache.eval", hot)
-        self.assertIn("_redis_key(cache, _DIRTY_KEY)", hot)
-        self.assertIn("SREM", hot)
-        self.assertIn("qualifies_view(watch,duration_seconds=short.get('duration_seconds'))", service)
-        self.assertIn("_record_hot_signal_best_effort", service)
+    def test_durable_playback_events_do_not_depend_on_redis_hot_counters(self):
+        playback = (ROOT / "aos/services/shorts/playback.py").read_text()
+        analytics = (ROOT / "aos/services/analytics_service.py").read_text()
+        self.assertIn("watch_total_ms", playback)
+        self.assertIn("FOR UPDATE", playback)
+        self.assertIn("_insert_short_event_once", playback)
+        self.assertIn("rollup_pending=1", analytics)
+        self.assertIn("rollup_pending=0", analytics)
+        self.assertFalse((ROOT / "aos/services/shorts/hot_metrics.py").exists())
 
     def test_internal_api_logging_keeps_traceback(self):
         source = (ROOT / "aos/services/shorts/api.py").read_text()
@@ -171,8 +169,8 @@ class TestShortsHardenedContract(TestCase):
         fields = {f["fieldname"] for f in schema["fields"]}
         self.assertNotIn("place", fields)
         classifier = (ROOT / "aos/services/shorts/classification.py").read_text()
-        self.assertIn("scores.get('geo',0)>=0.50", classifier)
-        self.assertIn("scores.get('shop',0)>=0.50", classifier)
+        self.assertIn('"geo": 0.50', classifier)
+        self.assertIn('"shop": 0.50', classifier)
         self.assertNotIn("AOS Location", classifier)
         serializer = (ROOT / "aos/services/shorts/serializers.py").read_text()
         self.assertNotIn("location_id", serializer)

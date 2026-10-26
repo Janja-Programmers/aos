@@ -129,13 +129,13 @@ class RankingService:
     @staticmethod
     def _get_total_watch_time(short_id: str) -> int:
         """
-        Sum watch time from AOS Short View.
+        Sum accepted incremental watch events from the durable ledger.
         """
         result = frappe.db.sql(
             """
             SELECT SUM(watch_ms) as total
-            FROM `tabAOS Short View`
-            WHERE short = %s
+            FROM `tabAOS Short Event`
+            WHERE short = %s AND event_type = 'watch' 
             """,
             (short_id,),
             as_dict=True,

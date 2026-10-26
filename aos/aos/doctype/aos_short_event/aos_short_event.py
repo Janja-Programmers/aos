@@ -6,6 +6,9 @@ from aos.services.shorts.policy import can_view
 
 
 class AOSShortEvent(Document):
+    def before_insert(self):
+        self.rollup_pending = 1
+
     def validate(self):
         if not self.user:
             self.user = frappe.session.user
@@ -22,5 +25,7 @@ class AOSShortEvent(Document):
         )
         if not short or not can_view(short, viewer=self.user):
             frappe.throw("Short is not available")
-        self.watch_ms = max(0, min(int(self.watch_ms or 0), 600000))
+        self.watch_ms = max(0, min(int(self.watch_ms or 0), 600000)) if self.event_type == "watch" else 0
+        if self.event_type in {"impression", "playback_start", "qualified_view", "watch", "complete", "rewatch", "early_skip", "follow_from_content"} and not self.playback_id:
+            frappe.throw("Playback ID is required")
         self.progress_ms = max(0, min(int(self.progress_ms or 0), 600000))

@@ -202,6 +202,7 @@ scheduler_events = {
 			"aos.tasks.outbox.publish_transactional_outbox",
 		],
 		"*/5 * * * *": [
+			"aos.tasks.shorts.aggregate_short_metrics",
 			"aos.tasks.notifications.cleanup_notification_retention",
 			"aos.tasks.activity.cleanup_activity_retention",
 			"aos.tasks.media.recover_media_processing_jobs",
@@ -215,7 +216,6 @@ scheduler_events = {
 		"aos.tasks.accounts.purge_expired_deleted_accounts",
 		"aos.tasks.ads.expire_ads",
 		"aos.tasks.shorts.update_short_ranking",
-		"aos.tasks.shorts.aggregate_short_metrics",
 		"aos.tasks.sellers.refresh_recent_seller_response_metrics",
 		"aos.tasks.media.cleanup_media_objects",
 		"aos.tasks.search_ranking.refresh_search_indexes",

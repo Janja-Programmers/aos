@@ -221,10 +221,10 @@ class TestFixtureTransactionSafety(unittest.TestCase):
         self.assertIn('"AOS Short Moderation Decision"', source)
         self.assertIn('"AOS Video Processing Job"', source)
 
-    def test_short_hot_state_cleanup_covers_daily_redis_key(self):
-        hot_metrics = Path(__file__).parents[1] / "services" / "shorts" / "hot_metrics.py"
-        source = hot_metrics.read_text(encoding="utf-8")
-        self.assertIn("cache.delete_value(daily_key(short_id))", source)
+    def test_shorts_events_and_playback_state_use_transaction_local_db(self):
+        helper = HELPERS.read_text(encoding="utf-8")
+        self.assertNotIn("_clear_short_ephemeral_state", helper)
+        self.assertIn('"AOS Short Playback"', helper)
 
 
     def test_leaked_fixture_cleanup_is_explicit_and_not_scheduled(self):

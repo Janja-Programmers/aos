@@ -1,0 +1,82 @@
+{
+ "doctype": "DocType",
+ "name": "AOS Short Playback",
+ "module": "AOS",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "short",
+  "user",
+  "session_id",
+  "playback_id",
+  "playback_key",
+  "credited_watch_ms",
+  "qualified",
+  "last_seen_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "short",
+   "fieldtype": "Link",
+   "label": "Short",
+   "options": "AOS Short",
+   "search_index": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User"
+  },
+  {
+   "fieldname": "session_id",
+   "fieldtype": "Data",
+   "label": "Session Id",
+   "search_index": 1
+  },
+  {
+   "fieldname": "playback_id",
+   "fieldtype": "Data",
+   "label": "Playback Id",
+   "search_index": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "playback_key",
+   "fieldtype": "Data",
+   "label": "Playback Key",
+   "search_index": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "credited_watch_ms",
+   "fieldtype": "Int",
+   "label": "Credited Watch Ms",
+   "default": "0"
+  },
+  {
+   "fieldname": "qualified",
+   "fieldtype": "Check",
+   "label": "Qualified",
+   "default": "0"
+  },
+  {
+   "fieldname": "last_seen_at",
+   "fieldtype": "Datetime",
+   "label": "Last Seen At"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}

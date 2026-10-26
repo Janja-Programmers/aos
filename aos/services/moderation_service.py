@@ -713,6 +713,8 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 		short.moderation_reason = None
 		short.posted_on = short.posted_on or now_datetime()
 		short.save(ignore_permissions=True)
+		from aos.services.shorts.mentions import notify_published_mentions
+		notify_published_mentions(short)
 		_enqueue_short_search_index(short.name, source="short_moderation_allow")
 		if not was_visible:
 			try:

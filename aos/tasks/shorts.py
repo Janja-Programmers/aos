@@ -5,13 +5,19 @@ from frappe.utils import add_to_date, now_datetime
 
 from aos.services.analytics_service import AnalyticsService
 from aos.services.ranking_service import RankingService
-from aos.services.shorts.hot_metrics import clear_short_hot_state, flush_hot_metrics
 from aos.services.video_processing_service import recover_video_processing_jobs
 
 
 def aggregate_short_metrics():
-    flush_hot_metrics(limit=2000)
-    AnalyticsService.aggregate_all_shorts(limit=1000)
+    """Bounded ledger replay; SQL transaction controls checkpoint durability."""
+    totals = {"events_reconciled": 0, "days_rebuilt": 0}
+    for _ in range(4):
+        batch = AnalyticsService.reconcile_pending_events(limit=2000)
+        for key in totals:
+            totals[key] += batch[key]
+        if batch["events_reconciled"] < 2000:
+            break
+    return totals
 
 
 def update_single_short_ranking(short_id: str):
@@ -30,7 +36,7 @@ def recover_video_processing(*, limit: int = 100) -> dict[str, int]:
 def maintain_short_integrity(*, limit: int = 500) -> dict[str, int]:
     """Bounded reconciliation for current Shorts state; no request-flow commits."""
     limit = max(1, min(int(limit), 2000))
-    result = {"hot_flushed": flush_hot_metrics(limit=limit), "orphan_processing_failed": 0, "cancelled_deleted_jobs": 0, "reconciled": 0}
+    result = { "orphan_processing_failed": 0, "cancelled_deleted_jobs": 0, "reconciled": 0}
     cutoff = add_to_date(now_datetime(), hours=-2)
 
     stale = frappe.db.sql(
@@ -66,7 +72,6 @@ def maintain_short_integrity(*, limit: int = 500) -> dict[str, int]:
             {"status": "Cancelled", "active_key": None, "lease_owner": None, "lease_expires_at": None, "completed_at": now_datetime()},
             update_modified=False,
         )
-        clear_short_hot_state(row.short)
         result["cancelled_deleted_jobs"] += 1
 
     rows = frappe.get_all(

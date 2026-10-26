@@ -106,8 +106,8 @@ require("naming_series" not in fields, "AOS Short exposes naming series")
 require("place" not in fields, "AOS Short must not link Geo mode to Localization/Location")
 classifier = text("aos/services/shorts/classification.py")
 require("AOS Location" not in classifier, "Short classifier still depends on Location")
-require("scores.get('geo',0)>=0.50" in classifier, "Geo mode is not content-score driven")
-require("scores.get('shop',0)>=0.50" in classifier, "Shop mode is not content-score driven")
+require('"geo": 0.50' in classifier, "Geo mode is not content-score driven")
+require('"shop": 0.50' in classifier, "Shop mode is not content-score driven")
 serializer = text("aos/services/shorts/serializers.py")
 require("location_id" not in serializer, "Short projection still exposes location_id")
 
@@ -276,23 +276,12 @@ require(
 	"Side By Side reuse value is not canonical",
 )
 
-hot_metrics = text("aos/services/shorts/hot_metrics.py")
-for unsafe_call in ("cache.hsetnx(", "cache.hincrby(", "cache.hgetall("):
-	require(
-		unsafe_call not in hot_metrics,
-		f"Shorts hot metrics uses unprefixed/serialized Redis hash call: {unsafe_call}",
-	)
-for required_call in (
-	'cache.execute_command("HSETNX"',
-	'cache.execute_command("HINCRBY"',
-	'cache.execute_command("HGETALL"',
-	'"SSCAN",',
-	"_redis_key(cache, _DIRTY_KEY)",
-):
-	require(
-		required_call in hot_metrics,
-		f"Shorts hot metrics missing site-prefixed raw Redis invariant: {required_call}",
-	)
+playback = text("aos/services/shorts/playback.py")
+ledger = text("aos/services/analytics_service.py")
+require("watch_total_ms" in playback, "durable playback requires monotonic watch checkpoints")
+require("FOR UPDATE" in playback, "playback checkpoints require database row locks")
+require("rollup_pending=1" in ledger and "rollup_pending=0" in ledger, "durable event ledger replay incomplete")
+require(not (ROOT / "aos/services/shorts/hot_metrics.py").exists(), "remove obsolete Redis hot-state owner")
 
 worker = text("infra/video-processing/app/worker.py")
 for token in (

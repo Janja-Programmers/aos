@@ -24,7 +24,7 @@ Video Processing jobs use `Queued`, `Processing`, `Retry Waiting`, `Ready`, `Fai
 
 ## Data Model
 
-`AOS Short` is the canonical post record and uses opaque `SHR-*` IDs. Video Shorts reference raw and derived Media; Photo Shorts use ordered `AOS Short Photo` rows. `AOS Short Mode`, `AOS Short Hashtag`, `AOS Short Ad`, and `AOS Short Mention` normalize distribution metadata. Engagement uses unique relation rows for likes, saves, reposts and comment likes. `AOS Short Feedback` stores private recommendation feedback. `AOS Short View`/`AOS Short Event` store bounded durable signals while Redis holds hot counters. `AOS Short Moderation Decision` is immutable audit history.
+`AOS Short` is the canonical post record and uses opaque `SHR-*` IDs. Video Shorts reference raw and derived Media; Photo Shorts use ordered `AOS Short Photo` rows. `AOS Short Mode`, `AOS Short Hashtag`, `AOS Short Ad`, and `AOS Short Mention` normalize distribution metadata. Engagement uses unique relation rows for likes, saves, reposts and comment likes. `AOS Short Feedback` stores private recommendation feedback. `AOS Short View`, `AOS Short Playback`, and `AOS Short Event` store durable qualified-view identities, per-playback credit checkpoints, and event ledger records. `AOS Short Moderation Decision` is immutable audit history.
 
 Sounds use opaque `SND-*` IDs. `AOS Short Sound` links a post to one canonical Sound without duplicating audio binaries and owns usage-count accounting. One canonical Original Sound is associated with each source Short; reprocessing replaces its derived audio Media through Media while preserving the Sound identity, source-Short attribution, creator attribution, and reuse history.
 
@@ -57,16 +57,18 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `hashtag_shorts` | GET | Guest allowed | Client |
 | `like_comment` | POST | Session required | Client |
 | `like_short` | POST | Session required | Client |
+| `liked_shorts` | GET | Session required | Client |
 | `list_comment_replies` | GET | Guest allowed | Client |
 | `list_comments` | GET | Guest allowed | Client |
 | `list_sounds` | GET | Guest allowed | Client |
 | `my_favorite_sounds` | GET | Session required | Client |
 | `my_shorts` | GET | Session required | Client |
 | `not_interested` | POST | Session required | Client |
-| `profile_shorts` | GET | Session required | Client |
+| `profile_shorts` | GET | Guest allowed | Client |
 | `record_events` | POST | Guest allowed | Client |
 | `record_share` | POST | Guest allowed | Client |
 | `repost_short` | POST | Session required | Client |
+| `reposted_shorts` | GET | Session required | Client |
 | `retry_processing` | POST | Session required | Client |
 | `save_short` | POST | Session required | Client |
 | `saved_shorts` | GET | Session required | Client |
@@ -121,7 +123,7 @@ Request services do not commit caller transactions. Mutations execute behind ope
 
 ## Caching
 
-Redis stores bounded, Content-Mode-scoped For You feed sessions, atomic recommendation-event dedupe keys, shared rate-limit state, and hot watch/counter aggregates. Cached feed order is only a ranking snapshot: current SQL/Social/account distribution policy is rechecked during hydration, so privacy, moderation, blocking, or account changes take effect without waiting for cache expiry. Hot-counter dirty membership is versioned and removed after successful reconciliation only when no concurrent writer raced the flush. Keys are namespaced, expiring, and test code must clear any state it creates. Durable SQL state remains authoritative for lifecycle, permissions and unique actions.
+Redis stores bounded, Content-Mode-scoped For You feed sessions and shared rate-limit state. SQL owns playback event deduplication, per-playback watch checkpoints, and metrics. Cached feed order is only a ranking snapshot: current SQL/Social/account distribution policy is rechecked during hydration, so privacy, moderation, blocking, or account changes take effect without waiting for cache expiry. Playback ledger events are retained in SQL and reconciled transactionally into rebuildable daily aggregates. Redis cache expiry cannot erase accepted playback events. Durable SQL state remains authoritative for lifecycle, permissions, analytics and unique actions.
 
 ## Performance / Scalability
 
@@ -129,7 +131,7 @@ Feeds and lists are cursor-based and bounded. Feed serialization batches Account
 
 ## Testing
 
-Normal Shorts fixtures remain transaction-local; tests must not commit merely to preserve fixtures. Request rollback tests use savepoints. Tests that intentionally exercise cross-transaction outbox behavior use the repository's documented committed-fixture helper. Redis tests remove their own hot-state. CI validates current DocType JSON, explicit v1 endpoints, rate-limit review coverage, current documentation, absence of obsolete toggles/commercial-Sound fields/public processing callbacks, index installation and the no-manual-request-commit invariant.
+Normal Shorts fixtures remain transaction-local; tests must not commit merely to preserve fixtures. Request rollback tests use savepoints. Tests that intentionally exercise cross-transaction outbox behavior use the repository's documented committed-fixture helper. Playback tests verify transactional rollback, distinct playback IDs, monotonic watch credit and SQL event replay. CI validates current DocType JSON, explicit v1 endpoints, rate-limit review coverage, current documentation, absence of obsolete toggles/commercial-Sound fields/public processing callbacks, index installation and the no-manual-request-commit invariant.
 
 ### Configuration and operations
 

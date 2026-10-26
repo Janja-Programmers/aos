@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import uuid
 from unittest.mock import patch
 
@@ -9,35 +8,21 @@ from frappe.tests.utils import FrappeTestCase
 
 from aos.services.shorts import service
 from aos.services.shorts.identity import short_view_identity_key
-from aos.services.shorts.hot_metrics import (
-    _DIRTY_KEY,
-    _dirty_members,
-    flush_hot_metrics,
-    hot_key,
-    record_signal,
-)
+from aos.services.analytics_service import AnalyticsService
 from aos.services.accounts.identity import public_account_id_for_user
 from aos.tests.feature_test_helpers import AOSFeatureTestMixin
 
 
 class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
-    """Focused runtime regressions for Shorts state, idempotency, and hot state."""
+    """Focused runtime regressions for Shorts state and durable playback events."""
 
     def setUp(self):
         self.prefix = f"shorts-runtime-{uuid.uuid4().hex[:10]}"
         self.created_users: list[str] = []
         self.created_short_names: list[str] = []
-        self.created_redis_keys: list[str] = []
         frappe.set_user("Administrator")
 
     def tearDown(self):
-        for short_id in self.created_short_names:
-            self._clear_short_ephemeral_state(short_id)
-        for key in self.created_redis_keys:
-            try:
-                frappe.cache().delete_value(key)
-            except Exception:
-                pass
         frappe.set_user("Administrator")
         self.restore_localization_test_state()
         super().tearDown()
@@ -212,160 +197,95 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         short.reload()
         self.assertEqual(int(short.share_count or 0), 1)
 
-    def test_recommendation_event_retry_uses_atomic_dedupe(self):
+    def test_qualified_view_idempotency_uses_playback_identity_not_event_id(self):
         user, short = self._published_short()
         event = {
-            "short_id": short.name,
-            "type": "qualified_view",
-            "event_id": "qualified-view-retry",
-            "watch_ms": 2500,
+            "short_id": short.name, "type": "qualified_view", "event_id": "one",
+            "playback_id": "iteration-1", "watch_total_ms": 2500,
         }
-        dedupe = hashlib.sha256(
-            f"{short.name}|{user}|qualified_view|qualified-view-retry".encode()
-        ).hexdigest()
-        self.created_redis_keys.append(f"aos:shorts:event:{dedupe}")
         with patch("aos.services.shorts.service._rate"):
-            first = service.record_events(events=[event], session_id="")
-            second = service.record_events(events=[event], session_id="")
-
+            first = service.record_events(events=[event], session_id="device-session")
+            repeated = service.record_events(events=[{**event, "event_id": "two"}], session_id="device-session")
+            next_playback = service.record_events(events=[{**event, "event_id": "three", "playback_id": "iteration-2"}], session_id="device-session")
         self.assertEqual(first["data"]["accepted"], 1)
-        self.assertEqual(second["data"]["accepted"], 0)
+        self.assertEqual(repeated["data"]["accepted"], 0)
+        self.assertEqual(next_playback["data"]["accepted"], 1)
+        self.assertEqual(frappe.db.count("AOS Short Event", {"short": short.name, "event_type": "qualified_view"}), 2)
+        self.assertEqual(frappe.db.count("AOS Short View", {"short": short.name, "user": user}), 1)
         self.assertEqual(
-            frappe.db.count(
-                "AOS Short Event",
-                {"short": short.name, "user": user, "event_type": "qualified_view"},
-            ),
-            1,
-        )
-
-
-    def test_distinct_qualified_view_events_reuse_canonical_view_identity(self):
-        user, short = self._published_short()
-        first_event = {
-            "short_id": short.name,
-            "type": "qualified_view",
-            "event_id": "qualified-view-first",
-            "watch_ms": 2500,
-            "progress_ms": 2500,
-            "source": "web_feed",
-        }
-        second_event = {
-            **first_event,
-            "event_id": "qualified-view-second",
-            "watch_ms": 3200,
-            "progress_ms": 3200,
-        }
-        for event in (first_event, second_event):
-            dedupe = hashlib.sha256(
-                f"{short.name}|{user}|qualified_view|{event['event_id']}".encode()
-            ).hexdigest()
-            self.created_redis_keys.append(f"aos:shorts:event:{dedupe}")
-
-        with patch("aos.services.shorts.service._rate"):
-            first = service.record_events(events=[first_event], session_id="")
-            second = service.record_events(events=[second_event], session_id="")
-
-        self.assertEqual(first["data"]["accepted"], 1)
-        self.assertEqual(second["data"]["accepted"], 1)
-        views = frappe.get_all(
-            "AOS Short View",
-            filters={"short": short.name, "user": user},
-            fields=["name", "identity_key", "watch_ms"],
-        )
-        self.assertEqual(len(views), 1)
-        self.assertEqual(int(views[0].watch_ms or 0), 3200)
-        self.assertEqual(
-            views[0].identity_key,
+            frappe.db.get_value("AOS Short View", {"short": short.name, "user": user}, "identity_key"),
             short_view_identity_key(short_id=short.name, user=user),
         )
 
-    def test_under_threshold_qualified_view_is_not_promoted(self):
-        user, short = self._published_short()
-        event = {
-            "short_id": short.name,
-            "type": "qualified_view",
-            "event_id": "too-early-qualified-view",
-            "watch_ms": 324,
-            "progress_ms": 324,
-            "source": "web_feed",
-        }
-        with patch("aos.services.shorts.service._rate"):
-            response = service.record_events(events=[event], session_id="")
-
-        self.assertTrue(response.get("ok"), response)
-        self.assertEqual(response["data"]["accepted"], 0)
-        self.assertEqual(
-            frappe.db.count(
-                "AOS Short Event",
-                {"short": short.name, "user": user, "event_type": "qualified_view"},
-            ),
-            0,
-        )
-        self.assertEqual(
-            frappe.db.count("AOS Short View", {"short": short.name, "user": user}),
-            0,
-        )
-
-    def test_hot_metric_failure_does_not_fail_durable_event_ingestion(self):
-        user, short = self._published_short()
-        event = {
-            "short_id": short.name,
-            "type": "qualified_view",
-            "event_id": "durable-event-hot-cache-failure",
-            "watch_ms": 2500,
-            "progress_ms": 2500,
-        }
-        with patch("aos.services.shorts.service._rate"), patch(
-            "aos.services.shorts.hot_metrics.record_signal",
-            side_effect=RuntimeError("redis hot counter unavailable"),
-        ):
-            response = service.record_events(events=[event], session_id="")
-
-        self.assertTrue(response.get("ok"), response)
-        self.assertEqual(response["data"]["accepted"], 1)
-        self.assertEqual(
-            frappe.db.count(
-                "AOS Short Event",
-                {"short": short.name, "user": user, "event_type": "qualified_view"},
-            ),
-            1,
-        )
-
-    def test_hot_metric_flush_removes_clean_dirty_membership(self):
+    def test_watch_checkpoint_credits_only_monotonic_progress(self):
         _user, short = self._published_short()
-        self._clear_short_ephemeral_state(short.name)
-        record_signal(short.name, "impression")
-        cache = frappe.cache()
-        dirty_before = {str(x.decode() if isinstance(x, bytes) else x) for x in (cache.smembers(_DIRTY_KEY) or set())}
-        self.assertIn(short.name, dirty_before)
+        base = {"short_id": short.name, "type": "watch", "playback_id": "one-playback"}
+        events = [
+            {**base, "event_id": "e1", "watch_total_ms": 900},
+            {**base, "event_id": "e2", "watch_total_ms": 900},
+            {**base, "event_id": "e3", "watch_total_ms": 2000},
+            {**base, "event_id": "e3", "watch_total_ms": 2000},
+            {**base, "event_id": "e4", "watch_total_ms": 1700},
+        ]
+        with patch("aos.services.shorts.service._rate"):
+            result = service.record_events(events=events, session_id="device-session")
+        self.assertEqual(result["data"]["accepted"], 2)
+        rows = frappe.get_all("AOS Short Event", filters={"short": short.name, "event_type": "watch"}, fields=["watch_ms"])
+        self.assertEqual(sorted(int(row.watch_ms) for row in rows), [900, 1100])
+        self.assertEqual(AnalyticsService.fresh_playback_metrics(short.name)["watch_time_ms"], 2000)
+        self.assertEqual(frappe.db.count("AOS Short Playback", {"short": short.name}), 1)
 
-        # Hot hashes intentionally use raw numeric Redis values (not Frappe's
-        # pickled hash helper) so HINCRBY is atomic. Verify that the write and
-        # bounded scan paths see the same site-prefixed state before flushing.
-        raw_hot = cache.execute_command("HGETALL", cache.make_key(hot_key(short.name))) or {}
-        impression = raw_hot.get(b"impression_count", raw_hot.get("impression_count", 0))
-        self.assertGreaterEqual(int(impression or 0), 1)
-        selected = {str(x.decode() if isinstance(x, bytes) else x) for x in _dirty_members(cache, 5000)}
-        self.assertIn(short.name, selected)
+    def test_qualified_view_rejects_under_threshold(self):
+        _user, short = self._published_short()
+        event = {"short_id": short.name, "type": "qualified_view", "event_id": "early", "playback_id": "early-cycle", "watch_total_ms": 400}
+        with patch("aos.services.shorts.service._rate"):
+            response = service.record_events(events=[event], session_id="device-session")
+        self.assertEqual(response["data"]["accepted"], 0)
+        self.assertEqual(frappe.db.count("AOS Short View", {"short": short.name}), 0)
 
-        # Capture our module-local registration seam rather than patching
-        # Frappe's slotted CallbackManager. The flush still uses the real DB
-        # and Redis state; only callback registration is intercepted.
-        callbacks = []
-        with patch(
-            "aos.services.shorts.hot_metrics._register_after_commit",
-            side_effect=callbacks.append,
-        ) as register_callback:
-            flushed = flush_hot_metrics(limit=5000)
+    def test_event_rollback_does_not_poison_next_attempt(self):
+        _user, short = self._published_short()
+        event = {"short_id": short.name, "type": "watch", "event_id": "rollback", "playback_id": "cycle", "watch_total_ms": 1250}
+        frappe.db.savepoint("test_shorts_rollback")
+        with patch("aos.services.shorts.service._rate"):
+            response = service.record_events(events=[event], session_id="device-session")
+        self.assertEqual(response["data"]["accepted"], 1)
+        frappe.db.rollback(save_point="test_shorts_rollback")
+        with patch("aos.services.shorts.service._rate"):
+            retry = service.record_events(events=[event], session_id="device-session")
+        self.assertEqual(retry["data"]["accepted"], 1)
+        self.assertEqual(AnalyticsService.fresh_playback_metrics(short.name)["watch_time_ms"], 1250)
 
-        self.assertGreaterEqual(flushed, 1)
-        register_callback.assert_called_once()
-        dirty_before_commit = {str(x.decode() if isinstance(x, bytes) else x) for x in (frappe.cache().smembers(_DIRTY_KEY) or set())}
-        self.assertIn(short.name, dirty_before_commit)
-        self.assertEqual(len(callbacks), 1)
-        callbacks[0]()
+    def test_daily_rollup_is_replayable_and_marks_offsets_only_after_sql_upsert(self):
+        _user, short = self._published_short()
+        event = {"short_id": short.name, "type": "watch", "event_id": "watch-one", "playback_id": "cycle", "watch_total_ms": 1800}
+        with patch("aos.services.shorts.service._rate"):
+            service.record_events(events=[event], session_id="device-session")
+        pending = frappe.db.count("AOS Short Event", {"short": short.name, "rollup_pending": 1})
+        self.assertEqual(pending, 1)
+        result = AnalyticsService.reconcile_pending_events(limit=2000)
+        self.assertGreaterEqual(result["events_reconciled"], 1)
+        self.assertEqual(frappe.db.count("AOS Short Event", {"short": short.name, "rollup_pending": 1}), 0)
+        first = AnalyticsService.fresh_playback_metrics(short.name)
+        AnalyticsService.rebuild_short_history(short.name)
+        self.assertEqual(AnalyticsService.fresh_playback_metrics(short.name), first)
 
-        dirty_after = {str(x.decode() if isinstance(x, bytes) else x) for x in (frappe.cache().smembers(_DIRTY_KEY) or set())}
-        self.assertNotIn(short.name, dirty_after)
-        short.reload()
-        self.assertGreaterEqual(int(short.impression_count or 0), 1)
+    def test_guest_profile_only_shows_public_shorts(self):
+        owner, public_short = self._published_short()
+        private = self.make_short(owner=owner)
+        private.audience = "only_me"
+        private.save(ignore_permissions=True)
+        frappe.set_user("Guest")
+        with patch("aos.services.shorts.service._rate"):
+            response = service.profile_shorts(account_id=public_account_id_for_user(owner), limit=10)
+        self.assertEqual([item["id"] for item in response["data"]["items"]], [public_short.name])
+
+    def test_root_comment_deletion_cascades_soft_state_and_count(self):
+        user, short = self._published_short()
+        with patch("aos.services.shorts.service._rate"):
+            root = service.create_comment(short_id=short.name, comment="parent")["data"]["id"]
+            child = service.create_comment(short_id=short.name, comment="reply", parent_comment_id=root)["data"]["id"]
+            service.delete_comment(comment_id=root)
+        self.assertEqual(frappe.db.get_value("AOS Short Comment", root, "status"), "deleted")
+        self.assertEqual(frappe.db.get_value("AOS Short Comment", child, "status"), "deleted")
+        self.assertEqual(int(frappe.db.get_value("AOS Short", short.name, "comment_count") or 0), 0)

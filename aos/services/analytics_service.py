@@ -5,20 +5,18 @@ from datetime import timedelta
 import frappe
 from frappe.utils import getdate
 
-from aos.services.shorts.hot_metrics import daily_snapshot
 
 
 class AnalyticsService:
     """Durable daily Shorts aggregates built from bounded semantic events.
 
-    High-frequency watch/impression counters are held as cumulative Redis hot
-    state and reconciled separately; no playback heartbeat writes the Short row.
+    All playback signals are durable events. Daily aggregates can be rebuilt
+    for any date without Redis expiry or double-applying counter deltas.
     """
 
     @classmethod
     def aggregate_short_metrics(cls, short_id: str, date=None):
         day = getdate(date) if date else getdate()
-        hot = daily_snapshot(short_id, str(day))
         views = cls._event_count(short_id, day, "qualified_view")
         completions = cls._event_count(short_id, day, "complete")
         rewatches = cls._event_count(short_id, day, "rewatch")
@@ -30,8 +28,8 @@ class AnalyticsService:
         saves = cls._table_count("AOS Short Save", short_id, day)
         reposts = cls._table_count("AOS Short Repost", short_id, day)
         unique_viewers = cls._unique_viewers(short_id, day)
-        watch_time_ms = int(hot.get("watch_time_ms") or 0)
-        impressions = int(hot.get("impression_count") or 0)
+        watch_time_ms = cls._event_watch_ms(short_id, day)
+        impressions = cls._event_count(short_id, day, "impression")
         avg_watch = (watch_time_ms / views) if views else 0
         completion_rate = (completions / views) if views else 0
         cls._upsert_metrics(
@@ -52,26 +50,59 @@ class AnalyticsService:
             frappe.log_error(frappe.get_traceback(), "AnalyticsService ranking enqueue failed")
 
     @classmethod
-    def aggregate_all_shorts(cls, date=None, limit=1000):
-        day = getdate(date) if date else getdate()
-        rows = frappe.get_all(
-            "AOS Short", filters={"lifecycle_status": ["!=", "Deleted"]},
-            fields=["name"], limit=max(1, min(int(limit), 5000)), order_by="modified desc",
+    def reconcile_pending_events(cls, *, limit: int = 2000) -> dict[str, int]:
+        """Replay durable event offsets and checkpoint them atomically with rollups.
+
+        Pending markers, unlike timestamp watermarks, cannot skip a late-
+        committing transaction. A crash rolls back both the daily upsert and
+        the marker update. Reprocessing is safe because snapshots use SQL
+        event counts/sums instead of applying event deltas twice.
+        """
+        size = max(1, min(int(limit), 5000))
+        rows = frappe.db.sql(
+            """SELECT name,short,DATE(creation) AS event_day
+               FROM `tabAOS Short Event` WHERE rollup_pending=1
+               ORDER BY creation ASC,name ASC LIMIT %s FOR UPDATE""",
+            (size,), as_dict=True,
         )
-        for row in rows:
-            try:
-                cls.aggregate_short_metrics(row.name, day)
-            except Exception:
-                frappe.log_error(frappe.get_traceback(), f"Metrics aggregation failed for short {row.name}")
+        if not rows:
+            return {"events_reconciled": 0, "days_rebuilt": 0}
+        grouped = sorted({(str(row.short), str(row.event_day)) for row in rows})
+        for short_id, day in grouped:
+            if frappe.db.exists("AOS Short", short_id):
+                cls.aggregate_short_metrics(short_id, date=day)
+        frappe.db.sql(
+            "UPDATE `tabAOS Short Event` SET rollup_pending=0 WHERE name IN %(ids)s",
+            {"ids": tuple(str(row.name) for row in rows)},
+        )
+        return {"events_reconciled": len(rows), "days_rebuilt": len(grouped)}
+
+    @classmethod
+    def rebuild_short_history(cls, short_id: str) -> int:
+        """Explicit exact historical backfill from committed SQL events."""
+        days = frappe.db.sql(
+            "SELECT DISTINCT DATE(creation) AS day FROM `tabAOS Short Event` WHERE short=%s ORDER BY day",
+            (short_id,), as_dict=True,
+        )
+        for row in days:
+            cls.aggregate_short_metrics(short_id, date=row.day)
+        return len(days)
 
     @classmethod
     def refresh_short_totals(cls, short_id: str):
-        # The task flushes the bounded dirty set once per batch, not once per row.
+        # Derived Short counters are materialized from the durable event ledger.
         values = {
             "like_count": cls._total_table_count("AOS Short Like", short_id),
             "comment_count": cls._total_table_count("AOS Short Comment", short_id, extra="AND status='active'"),
             "save_count": cls._total_table_count("AOS Short Save", short_id),
             "repost_count": cls._total_table_count("AOS Short Repost", short_id),
+            "impression_count": cls._total_event_count(short_id, "impression"),
+            "view_count": cls._total_event_count(short_id, "qualified_view"),
+            "unique_viewer_count": frappe.db.count("AOS Short View", {"short": short_id, "qualified": 1}),
+            "watch_time_ms": cls._total_watch_ms(short_id),
+            "completion_count": cls._total_event_count(short_id, "complete"),
+            "rewatch_count": cls._total_event_count(short_id, "rewatch"),
+            "early_skip_count": cls._total_event_count(short_id, "early_skip"),
             "share_count": cls._total_event_count(short_id, "share"),
             "download_count": cls._total_event_count(short_id, "download"),
         }
@@ -91,6 +122,38 @@ class AnalyticsService:
             (short_id, event_type, start, end),
         )
         return int(row[0][0] or 0)
+
+    @classmethod
+    def _event_watch_ms(cls, short_id, day):
+        start, end = cls._day_bounds(day)
+        row = frappe.db.sql(
+            """SELECT COALESCE(SUM(watch_ms),0) FROM `tabAOS Short Event`
+               WHERE short=%s AND event_type='watch' AND creation >= %s AND creation < %s""",
+            (short_id, start, end),
+        )
+        return int(row[0][0] or 0)
+
+    @staticmethod
+    def fresh_playback_metrics(short_id: str) -> dict[str, int]:
+        """Real-time, durable creator projection; no Redis/cron freshness dependency."""
+        rows = frappe.db.sql(
+            """SELECT event_type, COUNT(*) AS total,
+                      COALESCE(SUM(CASE WHEN event_type='watch' THEN watch_ms ELSE 0 END),0) AS watch_ms
+               FROM `tabAOS Short Event` WHERE short=%s GROUP BY event_type""",
+            (short_id,), as_dict=True,
+        )
+        counts = {str(row.event_type): int(row.total or 0) for row in rows}
+        watched = sum(int(row.watch_ms or 0) for row in rows)
+        unique = frappe.db.count("AOS Short View", {"short": short_id, "qualified": 1})
+        return {
+            "impressions": counts.get("impression", 0),
+            "views": counts.get("qualified_view", 0),
+            "unique_viewers": int(unique),
+            "watch_time_ms": watched,
+            "completion_count": counts.get("complete", 0),
+            "rewatch_count": counts.get("rewatch", 0),
+            "early_skip_count": counts.get("early_skip", 0),
+        }
 
     @classmethod
     def _unique_viewers(cls, short_id, day):
@@ -129,6 +192,14 @@ class AnalyticsService:
     def _total_event_count(short_id, event_type):
         row = frappe.db.sql("SELECT COUNT(*) FROM `tabAOS Short Event` WHERE short=%s AND event_type=%s", (short_id, event_type))
         return int(row[0][0] or 0)
+
+    @staticmethod
+    def _total_watch_ms(short_id):
+        result = frappe.db.sql(
+            "SELECT COALESCE(SUM(watch_ms),0) FROM `tabAOS Short Event` WHERE short=%s AND event_type='watch'",
+            (short_id,),
+        )
+        return int(result[0][0] or 0)
 
     @classmethod
     def _upsert_metrics(

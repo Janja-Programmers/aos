@@ -77,6 +77,9 @@ def review_short(*, short_id: str, decision: str, reason: str | None, version: s
         doc.moderation_reason = clean_reason
         audit_decision = "Hidden"
     doc.save(ignore_permissions=True)
+    if clean_decision == "approve":
+        from .mentions import notify_published_mentions
+        notify_published_mentions(doc)
 
     frappe.get_doc({
         "doctype": "AOS Short Moderation Decision",

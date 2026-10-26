@@ -26,12 +26,9 @@ class TestUserActionUniqueness(AOSFeatureTestMixin, FrappeTestCase):
 
     def tearDown(self):
         # MariaDB fixtures are deliberately never committed. FrappeTestCase rolls
-        # them back. Redis hot state is external to that transaction and must be
-        # removed explicitly before a generated id can be reused by another test.
+        # them back. Only the separate Live hot state needs Redis cleanup.
         for live_id in self.created_live_names:
             self._clear_live_ephemeral_state(live_id)
-        for short_id in self.created_short_names:
-            self._clear_short_ephemeral_state(short_id)
         frappe.set_user("Administrator")
         self.restore_localization_test_state()
         super().tearDown()

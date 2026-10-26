@@ -46,7 +46,7 @@ def my_shorts(**kwargs):
     """Execute the canonical Shorts `my_shorts` client operation."""
     return _call("my_shorts", kwargs)
 
-@frappe.whitelist(methods=['GET'])
+@frappe.whitelist(allow_guest=True, methods=['GET'])
 def profile_shorts(**kwargs):
     """List published Shorts visible on another account's profile."""
     return _call("profile_shorts", kwargs)
@@ -105,6 +105,18 @@ def repost_short(**kwargs):
 def undo_repost_short(**kwargs):
     """Execute the canonical Shorts `undo_repost_short` client operation."""
     return _call("undo_repost_short", kwargs)
+
+@frappe.whitelist(methods=['GET'])
+def liked_shorts(**kwargs):
+    """Return the caller's paginated liked Shorts."""
+    return _call("liked_shorts", kwargs)
+
+
+@frappe.whitelist(methods=['GET'])
+def reposted_shorts(**kwargs):
+    """Return the caller's paginated reposted Shorts."""
+    return _call("reposted_shorts", kwargs)
+
 
 @frappe.whitelist(methods=['POST'])
 def not_interested(**kwargs):

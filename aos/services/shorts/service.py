@@ -26,12 +26,10 @@ from aos.services.notifications.service import NotificationService
 from aos.services.marketplace_discovery.ids import resolve_ad_name
 from aos.services.social.repository import SocialRepository
 
-from .analytics import qualifies_view
 from .classification import classify_short
 from .constants import (
     CAPTION_MAX_LENGTH,
     CONTENT_MODES,
-    MAX_EVENT_BATCH,
     MAX_HASHTAGS,
     MAX_PHOTOS,
     REUSE_SEGMENT,
@@ -39,7 +37,10 @@ from .constants import (
 )
 from .cursor import decode_cursor, encode_cursor
 from .errors import ShortsConflictError, ShortsError, ShortsNotFoundError, ShortsPermissionError
-from .identity import short_view_identity_key
+from .pagination import visible_page
+from .repository import delete_once as _delete_once
+from .repository import insert_once as _insert_once
+from .repository import insert_short_event_once as _insert_short_event_once
 from .policy import (
     can_download,
     can_reuse,
@@ -88,37 +89,6 @@ def _check_version(doc,version):
     if version not in (None,'') and str(doc.modified or '')!=str(version).strip():
         raise ShortsConflictError('Short changed since it was loaded.',code='SHORTS_VERSION_CONFLICT',data={'version':str(doc.modified or '')})
 
-
-def _insert_once(doctype:str,payload:dict[str,Any],unique_filters:dict[str,Any]):
-    """Insert a unique relation/event and treat a concurrent winner as success."""
-    try:
-        row=frappe.get_doc({'doctype':doctype,**payload})
-        row.insert(ignore_permissions=True)
-        return row,True
-    except Exception:
-        existing=frappe.db.get_value(doctype,unique_filters,'name')
-        if not existing:
-            raise
-        return frappe.get_doc(doctype,existing),False
-
-
-def _delete_once(doctype:str,unique_filters:dict[str,Any])->bool:
-    """Delete an idempotent unique relation without failing on a concurrent delete."""
-    existing=frappe.db.get_value(doctype,unique_filters,'name')
-    if not existing:
-        return False
-    try:
-        frappe.delete_doc(doctype,existing,ignore_permissions=True)
-        return True
-    except Exception:
-        if frappe.db.exists(doctype,unique_filters):
-            raise
-        return False
-
-
-def _insert_short_event_once(payload:dict[str,Any],event_key:str)->bool:
-    _,created=_insert_once('AOS Short Event',{**payload,'event_key':event_key},{'event_key':event_key})
-    return created
 
 
 def _normalize_caption(value)->str:
@@ -189,11 +159,6 @@ def _replace_mentions(short_id:str,accounts:list[str],actor:str,*,comment_id=Non
         if account in existing: continue
         row=frappe.get_doc({'doctype':'AOS Short Mention','short':short_id,'comment':comment_id,'mentioned_account':account,'mentioned_by':actor,'source_type':source_type,'token':account})
         row.insert(ignore_permissions=True)
-        target=resolve_account_reference(account)
-        if target and target!=actor:
-            try: NotificationService.notify_short_mention(user=target,actor=actor,short_id=short_id,comment_id=comment_id,source_type=source_type,event_identity=row.name)
-            except Exception: frappe.log_error(frappe.get_traceback(),'Short mention notification failed')
-
 
 def _replace_ads(short_id:str,ads:list[tuple[str,str]]):
     names=[name for name,_ in ads]
@@ -331,6 +296,49 @@ def update_short(**kwargs):
                 doc.processing_generation=int(doc.processing_generation or 0)+1
                 doc.processing_status='Queued'
             changed=True; moderation_sensitive=True
+    if "raw_video_media" in kwargs:
+        if doc.content_type != "Video" or doc.lifecycle_status not in {"Draft", "Failed"}:
+            raise ShortsConflictError("Raw video can only change in a draft or failed Short.", code="SHORTS_INVALID_STATE")
+        new_media = str(kwargs.get("raw_video_media") or "").strip()
+        if not new_media:
+            raise ShortsError("raw_video_media is required.", code="SHORTS_INVALID_REQUEST")
+        old_media = str(doc.raw_video_media or "")
+        if new_media != old_media:
+            media = MediaService()
+            media.validate_media_for_use(media_id=new_media, user=user, purpose="short_video_raw")
+            # The owner has already been authenticated and the Short locked.
+            # This bypass applies to the controlled internal replacement only.
+            attached = media.attach_media(
+                media_id=new_media, user=user, purpose="short_video_raw",
+                attached_doctype="AOS Short", attached_name=doc.name,
+                attached_field="raw_video_media", replacing_media_id=old_media or None,
+                system=True,
+            )
+            frappe.db.sql(
+                """UPDATE `tabAOS Video Processing Job`
+                   SET status='Cancelled', active_key=NULL, lease_owner=NULL,
+                       lease_expires_at=NULL, completed_at=NOW()
+                   WHERE short=%s AND status IN ('Queued','Processing','Retry Waiting')""",
+                (doc.name,),
+            )
+            _release_derived_video_media(doc, user)
+            if old_media:
+                media.release_media(
+                    media_id=old_media, user=user, attached_doctype="AOS Short",
+                    attached_name=doc.name, replacement_media_id=attached.name,
+                    system=True,
+                )
+            doc.raw_video_media = attached.name
+            doc.processing_generation = int(doc.processing_generation or 0) + 1
+            doc.processing_status = "Queued"
+            doc.processing_error = None
+            doc.duration_seconds = None
+            doc.lifecycle_status = "Draft"
+            doc.moderation_status = "Draft"
+            doc.moderation_reason = None
+            doc.moderation_generation = int(doc.moderation_generation or 0) + 1
+            changed = True
+            moderation_sensitive = True
     if 'photo_media_ids' in kwargs:
         if doc.content_type!='Photo' or doc.lifecycle_status not in {'Draft','Failed'}: raise ShortsConflictError('Photos cannot change now.',code='SHORTS_INVALID_STATE')
         _replace_photos(doc,user,[str(x) for x in parse_json_list(kwargs.get('photo_media_ids'),field='photo_media_ids',max_items=MAX_PHOTOS)]); changed=True; moderation_sensitive=True
@@ -371,8 +379,21 @@ def _begin_moderation(doc):
 
 def delete_short(**kwargs):
     user=_user(); _rate('delete',user=user,limit=20); doc=_owned_short(kwargs.get('short_id'),user,lock=True); _check_version(doc,kwargs.get('version'))
-    if doc.lifecycle_status!='Deleted':
-        doc.lifecycle_status='Deleted'; doc.processing_status='Cancelled' if doc.processing_status in {'Queued','Processing','Retry Waiting'} else doc.processing_status; doc.moderation_status='Hidden'; doc.moderation_generation=int(doc.moderation_generation or 0)+1; doc.deleted_at=now_datetime(); doc.save(ignore_permissions=True)
+    if doc.lifecycle_status != "Deleted":
+        frappe.db.sql(
+            """UPDATE `tabAOS Video Processing Job`
+               SET status='Cancelled', active_key=NULL, lease_owner=NULL,
+                   lease_expires_at=NULL, completed_at=NOW()
+               WHERE short=%s AND status IN ('Queued','Processing','Retry Waiting')""",
+            (doc.name,),
+        )
+        doc.lifecycle_status = "Deleted"
+        if doc.processing_status in {"Queued", "Processing", "Retry Waiting"}:
+            doc.processing_status = "Cancelled"
+        doc.moderation_status = "Hidden"
+        doc.moderation_generation = int(doc.moderation_generation or 0) + 1
+        doc.deleted_at = now_datetime()
+        doc.save(ignore_permissions=True)
     return ok('Short deleted.',{'id':doc.name,'lifecycle_status':'Deleted'})
 
 
@@ -407,64 +428,33 @@ def my_shorts(**kwargs):
 
 
 def profile_shorts(**kwargs):
-    """Return the recency-ordered Shorts visible on a public account profile.
-
-    This is deliberately separate from ``my_shorts``.  The owner library may
-    expose Draft/Processing/Pending Review/Rejected/Hidden state, while a
-    profile collection must never leak non-distributable content.  Pagination
-    scans past audience-ineligible rows before deciding that a page is empty so
-    a run of ``only_me``/followers/friends posts cannot hide older eligible
-    Shorts from a legitimate viewer.
-    """
-    viewer=_user()
-    _rate('profile',user=viewer,limit=120)
-    account_id=str(kwargs.get('account_id') or '').strip().upper()
-    owner=resolve_account_reference(account_id)
+    viewer = _user(required=False)
+    user = None if viewer == "Guest" else viewer
+    _rate("profile", user=user, limit=120)
+    account_id = str(kwargs.get("account_id") or "").strip().upper()
+    owner = resolve_account_reference(account_id)
     if not owner:
-        raise ShortsNotFoundError('Profile is unavailable.')
+        raise ShortsNotFoundError("Profile is unavailable.")
+    limit = _limit(kwargs.get("limit"))
 
-    limit=_limit(kwargs.get('limit'))
-    cursor=decode_cursor(kwargs.get('cursor'))
-    posted=cursor.get('posted')
-    short_id=cursor.get('id')
-    visible=[]
-    # One profile has a single owner/relationship projection.  A moderately
-    # larger scan window keeps the common case to one SQL round trip while the
-    # loop preserves complete pages when some posts are audience-ineligible.
-    scan_limit=min(max(limit*3,50),200)
-
-    while len(visible)<limit+1:
-        params={'owner':owner,'limit':scan_limit}
-        clause=''
-        if posted and short_id:
-            clause='AND (s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))'
-            params.update({'posted':posted,'id':short_id})
-        rows=frappe.db.sql(
-            f'''SELECT s.* FROM `tabAOS Short` s
-                WHERE s.owner=%(owner)s
-                  AND s.lifecycle_status='Published'
-                  AND s.moderation_status='Approved'
-                  AND s.processing_status IN ('Ready','Not Required')
-                  {clause}
-                ORDER BY s.posted_on DESC,s.name DESC
-                LIMIT %(limit)s''',
-            params,
-            as_dict=True,
+    def fetch(position, size):
+        clause = ""
+        params = {"owner": owner, "limit": size}
+        if position.get("posted") and position.get("id"):
+            clause = "AND (s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))"
+            params.update(position)
+        return frappe.db.sql(
+            f"""SELECT s.*, s.name AS id, s.posted_on AS posted FROM `tabAOS Short` s
+                 WHERE s.owner=%(owner)s AND s.lifecycle_status='Published'
+                 AND s.moderation_status='Approved'
+                 AND s.processing_status IN ('Ready','Not Required') {clause}
+                 ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
+            params, as_dict=True,
         )
-        if not rows:
-            break
-        visible.extend(filter_distributable_rows(rows,viewer=viewer))
-        if len(visible)>=limit+1 or len(rows)<scan_limit:
-            break
-        last=rows[-1]
-        posted=str(last.posted_on)
-        short_id=str(last.name)
 
-    more=len(visible)>limit
-    page=visible[:limit]
-    items=serialize_short_rows(page,viewer=viewer)
-    nxt=encode_cursor({'posted':str(page[-1].posted_on),'id':page[-1].name}) if more and page else None
-    return ok('Profile Shorts loaded.',{'account_id':account_id,'items':items,'next_cursor':nxt})
+    page = visible_page(fetch=fetch, limit=limit, viewer=user, order_fields=("posted", "id"),
+                        cursor=decode_cursor(kwargs.get("cursor")), distributable=True)
+    return ok("Profile Shorts loaded.", {"account_id": account_id, **page})
 
 
 def _candidate_rows(*,mode:str|None,viewer:str|None,pool=360):
@@ -855,17 +845,35 @@ def feed_for_you(**kwargs):
     )
 
 def feed_following(**kwargs):
-    user=_user(); _rate('feed_following',user=user,limit=180); limit=_limit(kwargs.get('limit'),10,30); mode=str(kwargs.get('mode') or '').strip().lower() or None
-    if mode and mode not in CONTENT_MODES: raise ShortsError('Invalid Content Mode.',code='SHORTS_INVALID_REQUEST')
-    cur=decode_cursor(kwargs.get('cursor')); params={'user':user,'limit':limit*4+1}; clauses=[]
-    if mode:
-        mode_clause='EXISTS (SELECT 1 FROM `tabAOS Short Mode` sm WHERE sm.short=s.name AND sm.mode=%(mode)s)'
-        clauses.append(mode_clause); params['mode']=mode
-    if cur.get('posted') and cur.get('id'): clauses.append('(s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))'); params.update({'posted':cur['posted'],'id':cur['id']})
-    extra=' AND '.join(clauses); extra=(' AND '+extra) if extra else ''
-    rows=frappe.db.sql(f'''SELECT s.* FROM `tabAOS Short` s INNER JOIN `tabAOS Follow` f ON f.following_user=s.owner AND f.follower_user=%(user)s WHERE s.lifecycle_status='Published' AND s.moderation_status='Approved' AND s.processing_status IN ('Ready','Not Required'){extra} ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s''',params,as_dict=True)
-    visible=filter_distributable_rows(rows,viewer=user,limit=limit+1); more=len(visible)>limit; page=visible[:limit]; nxt=encode_cursor({'posted':str(page[-1].posted_on),'id':page[-1].name}) if more and page else None
-    return ok('Following feed loaded.',{'items':serialize_short_rows(page,viewer=user),'next_cursor':nxt})
+    user = _user()
+    _rate("feed_following", user=user, limit=180)
+    limit = _limit(kwargs.get("limit"), 10, 30)
+    mode = str(kwargs.get("mode") or "").strip().lower()
+    if mode and mode not in CONTENT_MODES:
+        raise ShortsError("Invalid Content Mode.", code="SHORTS_INVALID_REQUEST")
+
+    def fetch(position, size):
+        params = {"user": user, "limit": size}
+        clauses = []
+        if mode:
+            clauses.append("EXISTS (SELECT 1 FROM `tabAOS Short Mode` sm WHERE sm.short=s.name AND sm.mode=%(mode)s)")
+            params["mode"] = mode
+        if position.get("posted") and position.get("id"):
+            clauses.append("(s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))")
+            params.update(position)
+        extra = " AND " + " AND ".join(clauses) if clauses else ""
+        return frappe.db.sql(
+            f"""SELECT s.*,s.posted_on AS posted,s.name AS id FROM `tabAOS Short` s
+                INNER JOIN `tabAOS Follow` f ON f.following_user=s.owner AND f.follower_user=%(user)s
+                WHERE s.lifecycle_status='Published' AND s.moderation_status='Approved'
+                AND s.processing_status IN ('Ready','Not Required') {extra}
+                ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
+            params, as_dict=True,
+        )
+
+    page = visible_page(fetch=fetch, limit=limit, viewer=user, order_fields=("posted", "id"),
+                        cursor=decode_cursor(kwargs.get("cursor")), distributable=True)
+    return ok("Following feed loaded.", page)
 
 
 def _reaction(doctype,counter,short_id,*,add:bool):
@@ -896,12 +904,43 @@ def repost_short(**kw):
 def undo_repost_short(**kw): return _reaction('AOS Short Repost','repost_count',kw.get('short_id'),add=False)
 
 
+def _user_collection(doctype: str, kwargs: dict, *, label: str):
+    """Paginate one user's saved/liked/reposted relations with audience checks."""
+    if doctype not in {"AOS Short Save", "AOS Short Like", "AOS Short Repost"}:
+        raise ValueError("Unsupported collection")
+    user = _user()
+    _rate("collection", user=user, limit=120)
+    limit = _limit(kwargs.get("limit"))
+
+    def fetch(position, size):
+        params = {"user": user, "limit": size}
+        clause = ""
+        if position.get("created") and position.get("id"):
+            clause = "AND (r.creation < %(created)s OR (r.creation=%(created)s AND r.name < %(id)s))"
+            params.update(position)
+        return frappe.db.sql(
+            f"""SELECT s.*,r.creation AS created,r.name AS id FROM `tab{doctype}` r
+                INNER JOIN `tabAOS Short` s ON s.name=r.short WHERE r.user=%(user)s {clause}
+                ORDER BY r.creation DESC,r.name DESC LIMIT %(limit)s""",
+            params, as_dict=True,
+        )
+
+    return ok(f"{label} Shorts loaded.", visible_page(
+        fetch=fetch, limit=limit, viewer=user, order_fields=("created", "id"),
+        cursor=decode_cursor(kwargs.get("cursor")), distributable=False,
+    ))
+
+
 def saved_shorts(**kwargs):
-    user=_user(); limit=_limit(kwargs.get('limit')); cur=decode_cursor(kwargs.get('cursor')); params={'user':user,'limit':limit*3+1}; clause=''
-    if cur.get('created') and cur.get('id'): clause='AND (sv.creation < %(created)s OR (sv.creation=%(created)s AND sv.name < %(id)s))'; params.update({'created':cur['created'],'id':cur['id']})
-    rows=frappe.db.sql(f'''SELECT s.*,sv.creation AS saved_at,sv.name AS saved_row FROM `tabAOS Short Save` sv INNER JOIN `tabAOS Short` s ON s.name=sv.short WHERE sv.user=%(user)s {clause} ORDER BY sv.creation DESC,sv.name DESC LIMIT %(limit)s''',params,as_dict=True)
-    visible=filter_viewable_rows(rows,viewer=user,limit=limit+1); more=len(visible)>limit; page=visible[:limit]; nxt=encode_cursor({'created':str(page[-1].saved_at),'id':page[-1].saved_row}) if more and page else None
-    return ok('Saved Shorts loaded.',{'items':serialize_short_rows(page,viewer=user),'next_cursor':nxt})
+    return _user_collection("AOS Short Save", kwargs, label="Saved")
+
+
+def liked_shorts(**kwargs):
+    return _user_collection("AOS Short Like", kwargs, label="Liked")
+
+
+def reposted_shorts(**kwargs):
+    return _user_collection("AOS Short Repost", kwargs, label="Reposted")
 
 
 def not_interested(**kwargs):
@@ -974,88 +1013,11 @@ def like_comment(**kw): return _comment_like(str(kw.get('comment_id') or ''),Tru
 def unlike_comment(**kw): return _comment_like(str(kw.get('comment_id') or ''),False)
 
 
-def _claim_event_dedupe(cache, dedupe_key: str) -> bool:
-    """Atomically claim an event id when Redis is healthy.
-
-    Redis is an acceleration/dedupe layer for playback telemetry, not the
-    durable source of truth.  Durable event rows still carry their own unique
-    event_key, so a transient Redis failure must not turn playback into a 500.
-    """
-    try:
-        return bool(cache.set(dedupe_key, '1', ex=7 * 86400, nx=True))
-    except Exception:
-        frappe.logger('aos.shorts').warning('Shorts event dedupe cache unavailable', exc_info=True)
-        return True
-
-
-def _release_event_dedupe(cache, dedupe_key: str) -> None:
-    try:
-        cache.delete_value(dedupe_key)
-    except Exception:
-        frappe.logger('aos.shorts').warning('Shorts event dedupe cleanup failed', exc_info=True)
-
-
-def _record_hot_signal_best_effort(short_id: str, event_type: str, *, watch_ms: int, unique_new: bool) -> None:
-    """Update derived Redis counters without failing durable event ingestion."""
-    try:
-        from .hot_metrics import record_signal
-        record_signal(short_id, event_type, watch_ms=watch_ms, unique_new=unique_new)
-    except Exception:
-        # Durable semantic events remain available for reconciliation.  For
-        # high-frequency ephemeral signals it is preferable to lose a cache
-        # sample than to surface a Shorts API 500 to the viewer.
-        frappe.logger('aos.shorts').warning('Shorts hot metric update failed', exc_info=True)
-
-
 def record_events(**kwargs):
-    viewer=_user(required=False); user=None if viewer=='Guest' else viewer; _rate('events',user=user,limit=240)
-    events=parse_json_list(kwargs.get('events'),field='events',max_items=MAX_EVENT_BATCH); session=str(kwargs.get('session_id') or '').strip()[:128]
-    if not user and not session: raise ShortsError('session_id is required for guest events.',code='SHORTS_INVALID_REQUEST')
-    prepared=[]; ids=set()
-    allowed_types={'impression','playback_start','qualified_view','watch','complete','rewatch','early_skip','follow_from_content'}
-    for event in events:
-        if not isinstance(event,dict): continue
-        sid=str(event.get('short_id') or '').strip(); typ=str(event.get('type') or '').strip().lower(); event_id=str(event.get('event_id') or '').strip()[:128]
-        if not sid or typ not in allowed_types or not event_id: continue
-        ids.add(sid); prepared.append((sid,typ,event_id,event))
-    if not prepared: return ok('Events accepted.',{'accepted':0})
-    rows=frappe.get_all('AOS Short',filters={'name':['in',sorted(ids)]},fields=['name','owner','lifecycle_status','processing_status','moderation_status','audience','duration_seconds'],limit=max(1,len(ids)))
-    visible_rows={str(row['name']):dict(row) for row in filter_viewable_rows([dict(r) for r in rows],viewer=user)}
-    cache=frappe.cache(); accepted=0; actor_key=user or f'guest:{session}'
-    durable={'qualified_view','complete','rewatch','early_skip','follow_from_content'}
-    for sid,typ,event_id,event in prepared:
-        short=visible_rows.get(sid)
-        if not short: continue
-        try:
-            watch=max(0,min(int(event.get('watch_ms') or 0),600000))
-            progress=max(0,min(int(event.get('progress_ms') or 0),600000))
-        except (TypeError,ValueError):
-            continue
-        # Never trust the browser to promote an under-threshold playback into
-        # a qualified view.  The threshold is derived from canonical duration.
-        if typ=='qualified_view' and not qualifies_view(watch,duration_seconds=short.get('duration_seconds')):
-            continue
-        dedupe=hashlib.sha256(f'{sid}|{actor_key}|{typ}|{event_id}'.encode()).hexdigest(); dedupe_key=f'aos:shorts:event:{dedupe}'
-        if not _claim_event_dedupe(cache,dedupe_key): continue
-        try:
-            unique_new=False
-            if typ in durable:
-                created=_insert_short_event_once({'short':sid,'user':user,'session_id':session,'event_type':typ,'watch_ms':watch,'progress_ms':progress,'source':str(event.get('source') or '')[:120],'metadata':event.get('metadata') if isinstance(event.get('metadata'),dict) else None},dedupe)
-                if not created: continue
-            if typ=='qualified_view':
-                identity=short_view_identity_key(short_id=sid,user=user,session_id=session if not user else None)
-                view_filters={'short':sid,'identity_key':identity}
-                existing=frappe.db.get_value('AOS Short View',view_filters,'name')
-                if not existing:
-                    view,unique_new=_insert_once('AOS Short View',{'short':sid,'user':user,'session_id':session if not user else None,'view_date':now_datetime().date(),'qualified':1,'watch_ms':watch,'last_seen_at':now_datetime(),'identity_key':identity},view_filters)
-                    existing=view.name
-                if not unique_new and existing:
-                    frappe.db.set_value('AOS Short View',existing,{'last_seen_at':now_datetime(),'watch_ms':max(int(frappe.db.get_value('AOS Short View',existing,'watch_ms') or 0),watch)},update_modified=False)
-            _record_hot_signal_best_effort(sid,typ,watch_ms=watch,unique_new=unique_new); accepted+=1
-        except Exception:
-            _release_event_dedupe(cache,dedupe_key)
-            raise
-    return ok('Events accepted.',{'accepted':accepted})
+    user = _user(required=False)
+    _rate("events", user=None if user == "Guest" else user, limit=240)
+    from .playback import ingest_events
+    return ingest_events(events=kwargs.get("events"), session_id=kwargs.get("session_id"), viewer=user)
 
 
 def record_share(**kwargs):
@@ -1123,29 +1085,106 @@ def hashtag_shorts(**kwargs):
     if not _HASHTAG_RE.fullmatch(tag): raise ShortsError('Invalid hashtag.')
     return _relation_feed('hashtag',tag,kwargs)
 
-def _relation_feed(kind,value,kwargs):
-    viewer=_user(required=False); user=None if viewer=='Guest' else viewer; limit=_limit(kwargs.get('limit')); cur=decode_cursor(kwargs.get('cursor')); params={'value':value,'limit':limit*4+1}; clause=''
-    if cur.get('posted') and cur.get('id'): clause='AND (s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))'; params.update({'posted':cur['posted'],'id':cur['id']})
-    join='INNER JOIN `tabAOS Short Sound` x ON x.short=s.name' if kind=='sound' else 'INNER JOIN `tabAOS Short Hashtag` x ON x.short=s.name'; field='x.sound' if kind=='sound' else 'x.hashtag'
-    rows=frappe.db.sql(f'''SELECT s.* FROM `tabAOS Short` s {join} WHERE {field}=%(value)s AND s.lifecycle_status='Published' AND s.moderation_status='Approved' AND s.processing_status IN ('Ready','Not Required') {clause} ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s''',params,as_dict=True); visible=filter_distributable_rows(rows,viewer=user,limit=limit+1); more=len(visible)>limit; page=visible[:limit]; nxt=encode_cursor({'posted':str(page[-1].posted_on),'id':page[-1].name}) if more and page else None
-    return ok('Shorts loaded.',{'items':serialize_short_rows(page,viewer=user),'next_cursor':nxt})
+def _relation_feed(kind, value, kwargs):
+    viewer = _user(required=False)
+    user = None if viewer == "Guest" else viewer
+    _rate("relation_feed", user=user, limit=120)
+    limit = _limit(kwargs.get("limit"))
+    if kind not in {"sound", "hashtag"}:
+        raise ValueError("Unknown Shorts relation")
+    join = ("AOS Short Sound", "sound") if kind == "sound" else ("AOS Short Hashtag", "hashtag")
+
+    def fetch(position, size):
+        params = {"value": value, "limit": size}
+        clause = ""
+        if position.get("posted") and position.get("id"):
+            clause = "AND (s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))"
+            params.update(position)
+        return frappe.db.sql(
+            f"""SELECT s.*,s.posted_on AS posted,s.name AS id FROM `tabAOS Short` s
+                INNER JOIN `tab{join[0]}` x ON x.short=s.name
+                WHERE x.{join[1]}=%(value)s AND s.lifecycle_status='Published'
+                  AND s.moderation_status='Approved' AND s.processing_status IN ('Ready','Not Required')
+                  {clause} ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
+            params, as_dict=True,
+        )
+
+    page = visible_page(fetch=fetch, limit=limit, viewer=user, order_fields=("posted", "id"),
+                        cursor=decode_cursor(kwargs.get("cursor")), distributable=True)
+    return ok("Shorts loaded.", page)
+
+
+def _record_download_grant(*, short_id: str, user: str, idempotency_key: str) -> None:
+    """Count an idempotent authorized URL grant, not a queued rendition job.
+
+    A signed URL grant does not prove the recipient finished transferring the
+    bytes; that distinction is intentional and documented in the API contract.
+    """
+    event_key = hashlib.sha256(
+        f"download|{short_id}|{user}|{idempotency_key}".encode()
+    ).hexdigest()
+    created = _insert_short_event_once(
+        {
+            "short": short_id,
+            "user": user,
+            "session_id": "",
+            "event_type": "download",
+            "source": "download_grant",
+        },
+        event_key,
+    )
+    if created:
+        frappe.db.sql(
+            """UPDATE `tabAOS Short`
+               SET download_count=COALESCE(download_count,0)+1,
+                   last_engagement_at=NOW() WHERE name=%s""",
+            (short_id,),
+        )
 
 
 def download_short(**kwargs):
-    user=_user(); _rate('download',user=user,limit=30); sid=kwargs.get('short_id'); event_id=str(kwargs.get('idempotency_key') or '').strip()[:128]
-    if not event_id: raise ShortsError('idempotency_key is required.',code='SHORTS_INVALID_REQUEST')
-    doc=frappe.get_doc('AOS Short',sid) if frappe.db.exists('AOS Short',sid) else None
-    if not doc or not can_download(doc,viewer=user): raise ShortsPermissionError('Download is not allowed.')
-    key=hashlib.sha256(f'download|{sid}|{user}|{event_id}'.encode()).hexdigest()
-    created=_insert_short_event_once({'short':sid,'user':user,'session_id':'','event_type':'download','source':'download'},key)
-    if created: frappe.db.sql('UPDATE `tabAOS Short` SET download_count=COALESCE(download_count,0)+1,last_engagement_at=NOW() WHERE name=%s',(sid,))
-    if doc.content_type=='Photo':
-        photos=frappe.get_all('AOS Short Photo',filters={'short':sid},fields=['media'],order_by='position asc'); service=MediaService(); urls=[service.get_url(media_id=r.media,user=user,expiry_minutes=10) for r in photos]; return ok('Photo download ready.',{'type':'photo','urls':urls})
-    if doc.download_media:
-        url=MediaService().get_url(media_id=doc.download_media,user=user,expiry_minutes=10); return ok('Download ready.',{'type':'video','status':'Ready','url':url})
+    user = _user()
+    _rate("download", user=user, limit=30)
+    short_id = kwargs.get("short_id")
+    key = str(kwargs.get("idempotency_key") or "").strip()
+    if not key or len(key) > 128:
+        raise ShortsError("A valid idempotency_key is required.", code="SHORTS_INVALID_REQUEST")
+
+    if not frappe.db.exists("AOS Short", short_id):
+        raise ShortsPermissionError("Download is not allowed.")
+    short = frappe.get_doc("AOS Short", short_id)
+    if not can_download(short, viewer=user):
+        raise ShortsPermissionError("Download is not allowed.")
+
+    media_service = MediaService()
+    if short.content_type == "Photo":
+        photos = frappe.get_all(
+            "AOS Short Photo", filters={"short": short_id},
+            fields=["media"], order_by="position asc",
+        )
+        urls = [
+            media_service.get_url(media_id=photo.media, user=user, expiry_minutes=10)
+            for photo in photos
+        ]
+        _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
+        return ok("Photo download ready.", {"type": "photo", "status": "Ready", "urls": urls})
+
+    if short.download_media:
+        url = media_service.get_url(
+            media_id=short.download_media, user=user, expiry_minutes=10,
+        )
+        _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
+        return ok("Download ready.", {"type": "video", "status": "Ready", "url": url})
+
+    # A queued rendition is not a download grant; do not record one yet.
     from .processing import enqueue_processing_job
-    job=enqueue_processing_job(short=doc,operation='Download',idempotency_key=event_id)
-    return ok('Download rendition queued.',{'type':'video','status':'Processing','processing_job_id':job.name})
+    job = enqueue_processing_job(
+        short=short, operation="Download", idempotency_key=key,
+    )
+    return ok(
+        "Download rendition queued.",
+        {"type": "video", "status": "Processing", "processing_job_id": job.name},
+    )
 
 
 def _reuse_draft(source_id,raw_media,caption,reuse_type,start=0,end=0):
@@ -1162,4 +1201,17 @@ def create_segment_reuse_draft(**kw): return _reuse_draft(kw.get('source_short_i
 
 
 def get_short_metrics(**kwargs):
-    user=_user(); doc=_owned_short(kwargs.get('short_id'),user); return ok('Short metrics loaded.',{'short_id':doc.name,'impressions':int(doc.impression_count or 0),'views':int(doc.view_count or 0),'unique_viewers':int(doc.unique_viewer_count or 0),'watch_time_ms':int(doc.watch_time_ms or 0),'completion_count':int(doc.completion_count or 0),'rewatch_count':int(doc.rewatch_count or 0),'early_skip_count':int(doc.early_skip_count or 0),'likes':int(doc.like_count or 0),'comments':int(doc.comment_count or 0),'saves':int(doc.save_count or 0),'reposts':int(doc.repost_count or 0),'shares':int(doc.share_count or 0),'downloads':int(doc.download_count or 0)})
+    user = _user()
+    doc = _owned_short(kwargs.get("short_id"), user)
+    from aos.services.analytics_service import AnalyticsService
+    return ok("Short metrics loaded.", {
+        "short_id": doc.name,
+        **AnalyticsService.fresh_playback_metrics(doc.name),
+        "likes": frappe.db.count("AOS Short Like", {"short": doc.name}),
+        "comments": frappe.db.count("AOS Short Comment", {"short": doc.name, "status": "active"}),
+        "saves": frappe.db.count("AOS Short Save", {"short": doc.name}),
+        "reposts": frappe.db.count("AOS Short Repost", {"short": doc.name}),
+        "shares": AnalyticsService._total_event_count(doc.name, "share"),
+        "downloads": AnalyticsService._total_event_count(doc.name, "download"),
+        "consistency": "durable",
+    })
