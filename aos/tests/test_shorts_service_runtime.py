@@ -119,7 +119,11 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         prior_generation = int(short.moderation_generation or 0)
         prior_revision = int(short.revision or 0)
 
-        with patch("aos.services.shorts.service._rate"), patch("aos.services.shorts.service.classify_short"):
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch("aos.services.shorts.service.classify_short"),
+            patch("aos.services.shorts.serializers.MediaService.get_url", return_value="https://media.example.test/draft.mp4"),
+        ):
             response = service.update_short(
                 short_id=short.name,
                 version=str(short.modified),
@@ -139,7 +143,11 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         user, short = self._published_short()
         prior_generation = int(short.moderation_generation or 0)
 
-        with patch("aos.services.shorts.service._rate"), patch("aos.services.shorts.service.classify_short"):
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch("aos.services.shorts.service.classify_short"),
+            patch("aos.services.shorts.serializers.MediaService.get_url", return_value="https://media.example.test/draft.mp4"),
+        ):
             response = service.update_short(
                 short_id=short.name,
                 version=str(short.modified),
@@ -152,6 +160,30 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         self.assertEqual(short.moderation_status, "Approved")
         self.assertEqual(int(short.moderation_generation or 0), prior_generation)
         self.assertEqual(int(short.allow_downloads or 0), 1)
+
+    def test_owner_video_preview_failure_does_not_discard_draft_update(self):
+        _user, short = self._published_short()
+        from aos.services.media.media_service import MediaStorageError
+
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch("aos.services.shorts.service.classify_short"),
+            patch(
+                "aos.services.shorts.serializers.MediaService.get_url",
+                side_effect=MediaStorageError("Storage is temporarily unavailable"),
+            ),
+        ):
+            response = service.update_short(
+                short_id=short.name,
+                version=str(short.modified),
+                caption="Draft edit even when object storage is unavailable",
+            )
+        self.assertTrue(response.get("ok"), response)
+        self.assertIsNone(response["data"]["raw_video_preview_url"])
+        self.assertEqual(response["data"]["raw_video_media"], short.raw_video_media)
+        short.reload()
+        self.assertEqual(short.lifecycle_status, "Draft")
+        self.assertEqual(short.caption, "Draft edit even when object storage is unavailable")
 
     def test_comment_replies_have_a_cursor_read_path(self):
         _user, short = self._published_short()

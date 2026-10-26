@@ -280,7 +280,9 @@ playback = text("aos/services/shorts/playback.py")
 ledger = text("aos/services/analytics_service.py")
 require("watch_total_ms" in playback, "durable playback requires monotonic watch checkpoints")
 require("FOR UPDATE" in playback, "playback checkpoints require database row locks")
-require("rollup_pending=1" in ledger and "rollup_pending=0" in ledger, "durable event ledger replay incomplete")
+require(
+	"rollup_pending=1" in ledger and "rollup_pending=0" in ledger, "durable event ledger replay incomplete"
+)
 require(not (ROOT / "aos/services/shorts/hot_metrics.py").exists(), "remove obsolete Redis hot-state owner")
 
 worker = text("infra/video-processing/app/worker.py")

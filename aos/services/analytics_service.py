@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import timedelta
 
 import frappe
+
+from aos.api.shared.db import is_duplicate_entry_error
 from frappe.utils import getdate
 
 
@@ -221,7 +223,9 @@ class AnalyticsService:
             return
         try:
             frappe.get_doc({"doctype": "AOS Short Metrics Daily", **key, **values}).insert(ignore_permissions=True)
-        except frappe.DuplicateEntryError:
+        except Exception as exc:
+            if not is_duplicate_entry_error(exc):
+                raise
             # Another worker inserted the same (short, date) after our lookup.
             # The unique index owns correctness; retry only the exact day row.
             existing = frappe.db.get_value("AOS Short Metrics Daily", key, "name")

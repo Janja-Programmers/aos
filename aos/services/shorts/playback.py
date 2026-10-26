@@ -21,15 +21,21 @@ from .validation import parse_json_list
 def _playback_checkpoint(short_id: str, actor: str, session: str, playback_id: str, user: str | None):
     """Create/lock exactly one playback row using its UNIQUE key."""
     key = hashlib.sha256(f"{short_id}|{actor}|{session}|{playback_id}".encode()).hexdigest()
-    row, _ = _insert_once(
-        "AOS Short Playback",
-        {"short": short_id, "user": user, "session_id": session,
-         "playback_id": playback_id, "playback_key": key,
-         "credited_watch_ms": 0, "qualified": 0},
-        {"playback_key": key},
-    )
-    frappe.db.sql("SELECT name FROM `tabAOS Short Playback` WHERE name=%s FOR UPDATE", (row.name,))
-    return frappe.get_doc("AOS Short Playback", row.name)
+    # Most events continue an existing playback. Avoid triggering an expected
+    # unique-constraint exception on every watch heartbeat; the unique key
+    # still resolves concurrent first-event races in insert_once.
+    name = frappe.db.get_value("AOS Short Playback", {"playback_key": key}, "name")
+    if not name:
+        row, _ = _insert_once(
+            "AOS Short Playback",
+            {"short": short_id, "user": user, "session_id": session,
+             "playback_id": playback_id, "playback_key": key,
+             "credited_watch_ms": 0, "qualified": 0},
+            {"playback_key": key},
+        )
+        name = row.name
+    frappe.db.sql("SELECT name FROM `tabAOS Short Playback` WHERE name=%s FOR UPDATE", (name,))
+    return frappe.get_doc("AOS Short Playback", name)
 
 
 def ingest_events(*, events, session_id, viewer):

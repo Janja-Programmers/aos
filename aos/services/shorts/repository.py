@@ -5,13 +5,17 @@ from typing import Any
 
 import frappe
 
+from aos.api.shared.db import is_duplicate_entry_error
+
 
 def insert_once(doctype: str, payload: dict[str, Any], unique_filters: dict[str, Any]):
     try:
         doc = frappe.get_doc({"doctype": doctype, **payload})
         doc.insert(ignore_permissions=True)
         return doc, True
-    except frappe.DuplicateEntryError:
+    except Exception as exc:
+        if not is_duplicate_entry_error(exc):
+            raise
         existing = frappe.db.get_value(doctype, unique_filters, "name")
         if not existing:
             raise

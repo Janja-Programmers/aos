@@ -317,12 +317,15 @@ class TestNotificationProductionSourceGuards(unittest.TestCase):
     def test_category_registry_matches_real_producers_including_short_mentions(self):
         contracts = _source("aos/services/notifications/contracts.py")
         notification_api = _source("aos/api/notifications/notification.py")
-        mention_producer = _source("aos/services/shorts/service.py")
+        mention_producer = _source("aos/services/shorts/mentions.py")
         self.assertIn('"short_mention": NotificationTypeContract', contracts)
         self.assertIn('event="aos_short_mention"', contracts)
         self.assertIn("from aos.services.notifications.contracts import", notification_api)
         self.assertIn("CATEGORY_TYPES", notification_api)
         self.assertIn("NotificationService.notify_short_mention", mention_producer)
+        self.assertIn("can_view(short, viewer=target)", mention_producer)
+        self.assertIn("Published", mention_producer)
+        self.assertIn("Approved", mention_producer)
 
     def test_account_deletion_cancels_delivery_revokes_access_and_defers_private_purge(self):
         tombstone = _source("aos/services/account_deletion_service.py")

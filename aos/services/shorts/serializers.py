@@ -6,7 +6,7 @@ import frappe
 from aos.services.accounts.serializers import serialize_internal_identity_map
 from aos.services.social.repository import SocialRepository
 from aos.services.social.serializers import relationship_map
-from aos.services.media.media_service import MediaService
+from aos.services.media.media_service import MediaService, MediaStorageError
 
 PUBLIC_FIELDS=("name","owner","content_type","lifecycle_status","processing_status","moderation_status","caption","audience","allow_comments","allow_downloads","allow_reuse","allow_side_by_side","allow_segment_reuse","source_short","reuse_type","source_start_ms","source_end_ms","posted_on","duration_seconds","playback_media","playback_manifest_media","poster_media","cover_media","storyboard_media","storyboard_manifest_media","view_count","like_count","comment_count","share_count","save_count","download_count","repost_count")
 
@@ -90,8 +90,14 @@ def serialize_owner_short(doc, *, viewer: str) -> dict[str, Any]:
     if doc.content_type == "Video":
         media_id = str(doc.raw_video_media or "")
         public["raw_video_media"] = media_id or None
-        public["raw_video_preview_url"] = (
-            MediaService().get_url(media_id=media_id, user=viewer, expiry_minutes=10)
-            if media_id else None
-        )
+        public["raw_video_preview_url"] = None
+        if media_id:
+            try:
+                public["raw_video_preview_url"] = MediaService().get_url(
+                    media_id=media_id, user=viewer, expiry_minutes=10
+                )
+            except MediaStorageError:
+                # Preview generation is best effort. Never make an otherwise
+                # successful draft mutation depend on storage availability.
+                frappe.logger("aos.shorts").warning("Raw Short preview URL temporarily unavailable")
     return public

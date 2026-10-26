@@ -1194,6 +1194,12 @@
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
   },
   {
+    "endpoint": "aos.api.v1.shorts.__init__.liked_shorts",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated owner-only collection listing, protected by Shorts service rate limits and visibility policy."
+  },
+  {
     "endpoint": "aos.api.v1.shorts.__init__.list_comment_replies",
     "access": "guest",
     "policy": "baseline_guest",
@@ -1231,9 +1237,9 @@
   },
   {
     "endpoint": "aos.api.v1.shorts.__init__.profile_shorts",
-    "access": "authenticated",
-    "policy": "baseline_authenticated",
-    "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Public Shorts profile discovery is guest-readable; audience filtering, blocking and domain request throttling remain server enforced."
   },
   {
     "endpoint": "aos.api.v1.shorts.__init__.record_events",
@@ -1252,6 +1258,12 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
+  },
+  {
+    "endpoint": "aos.api.v1.shorts.__init__.reposted_shorts",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated owner-only collection listing, protected by Shorts service rate limits and visibility policy."
   },
   {
     "endpoint": "aos.api.v1.shorts.__init__.retry_processing",
