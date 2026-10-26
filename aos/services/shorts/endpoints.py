@@ -9,7 +9,7 @@ ENDPOINT_SPECS={
 "submit_short":S({"short_id","version","idempotency_key"},("short_id",SHORT_ID_RE)),
 "get_short":S({"short_id"},("short_id",SHORT_ID_RE)),
 "my_shorts":S({"status","limit","cursor"}),
-"profile_shorts":S({"account_id","limit","cursor"}),
+"profile_shorts":S({"account_id","collection","limit","cursor"}),
 "delete_short":S({"short_id","version"},("short_id",SHORT_ID_RE)),
 "retry_processing":S({"short_id","idempotency_key"},("short_id",SHORT_ID_RE)),
 "feed_for_you":S({"limit","cursor","mode","session_id"}),

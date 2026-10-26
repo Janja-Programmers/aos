@@ -1170,6 +1170,48 @@ class MediaService:
         except StorageUnavailableError as exc:
             raise MediaStorageError("Storage is temporarily unavailable") from exc
 
+    def get_authorized_short_download_url(
+        self, *, short_id: str, user: str, expiry_minutes: int = 10
+    ) -> str:
+        """Issue a bounded private rendition URL only for a downloadable Short.
+
+        This intentionally does *not* relax general Media read permissions:
+        ``get_url`` and the public Media URL API remain owner/attachment
+        permission protected. The Shorts endpoint calls this only when granting
+        a download, and records its idempotent grant separately.
+        """
+        from aos.services.shorts.policy import can_download
+
+        if not user or user == "Guest" or not frappe.db.exists("AOS Short", short_id):
+            raise MediaPermissionError("You cannot access this media", code="MEDIA_ACCESS_DENIED")
+        short = frappe.get_doc("AOS Short", short_id)
+        if not can_download(short, viewer=user):
+            raise MediaPermissionError("You cannot access this media", code="MEDIA_ACCESS_DENIED")
+
+        media_id = str(short.download_media or "").strip()
+        if not media_id:
+            raise MediaConflictError("Download is not ready", code="MEDIA_NOT_READY")
+        doc = self.get_media_doc(media_id)
+        if (
+            doc.purpose != "short_download"
+            or doc.visibility != "Private"
+            or doc.attached_doctype != "AOS Short"
+            or doc.attached_name != short.name
+        ):
+            raise MediaPermissionError("You cannot access this media", code="MEDIA_ACCESS_DENIED")
+        if doc.status not in ACTIVE_READABLE_STATUSES:
+            if doc.status == "Deleted":
+                raise MediaNotFoundError("Media not found")
+            raise MediaConflictError("Media is not ready", code="MEDIA_NOT_READY")
+
+        minutes = min(self._normalize_download_expiry(expiry_minutes), 10)
+        try:
+            return self.storage.presigned_get_url(
+                doc.bucket, doc.object_key, expiry_minutes=minutes
+            )
+        except StorageUnavailableError as exc:
+            raise MediaStorageError("Storage is temporarily unavailable") from exc
+
     def get_public_url(self, media_id: str) -> str:
         doc = self.get_media_doc(media_id)
         if doc.visibility != "Public" or doc.status not in ACTIVE_READABLE_STATUSES:

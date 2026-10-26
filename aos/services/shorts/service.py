@@ -435,24 +435,64 @@ def profile_shorts(**kwargs):
     owner = resolve_account_reference(account_id)
     if not owner:
         raise ShortsNotFoundError("Profile is unavailable.")
+    collection = str(kwargs.get("collection") or "posts").strip().lower()
+    if collection not in {"posts", "reposted"}:
+        raise ShortsError("Invalid profile collection.", code="SHORTS_INVALID_REQUEST")
     limit = _limit(kwargs.get("limit"))
 
-    def fetch(position, size):
-        clause = ""
-        params = {"owner": owner, "limit": size}
-        if position.get("posted") and position.get("id"):
-            clause = "AND (s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))"
-            params.update(position)
-        return frappe.db.sql(
-            f"""SELECT s.*, s.name AS id, s.posted_on AS posted FROM `tabAOS Short` s
-                 WHERE s.owner=%(owner)s AND s.lifecycle_status='Published'
-                 AND s.moderation_status='Approved'
-                 AND s.processing_status IN ('Ready','Not Required') {clause}
-                 ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
-            params, as_dict=True,
-        )
+    if collection == "reposted":
+        # Public reposts are a projection of the requested profile owner's
+        # relations, *not* the requesting viewer's own repost collection.
+        # Blocked/unavailable profiles cannot expose other creators' Shorts.
+        from aos.services.shorts.policy import creator_is_available
+        from aos.services.social.serializers import relationship_map
 
-    page = visible_page(fetch=fetch, limit=limit, viewer=user, order_fields=("posted", "id"),
+        if not creator_is_available(owner):
+            raise ShortsNotFoundError("Profile is unavailable.")
+        if user and user != owner:
+            relation = relationship_map(
+                repository=SocialRepository(), viewer=user, targets=[owner]
+            ).get(owner) or {}
+            if relation.get("is_blocked"):
+                raise ShortsNotFoundError("Profile is unavailable.")
+
+        def fetch(position, size):
+            clause = ""
+            params = {"owner": owner, "limit": size}
+            if position.get("created") and position.get("id"):
+                clause = "AND (r.creation < %(created)s OR (r.creation=%(created)s AND r.name < %(id)s))"
+                params.update(position)
+            return frappe.db.sql(
+                f"""SELECT s.*, r.creation AS created, r.name AS id
+                    FROM `tabAOS Short Repost` r
+                    INNER JOIN `tabAOS Short` s ON s.name=r.short
+                    WHERE r.user=%(owner)s AND s.lifecycle_status='Published'
+                    AND s.moderation_status='Approved'
+                    AND s.processing_status IN ('Ready','Not Required') {clause}
+                    ORDER BY r.creation DESC,r.name DESC LIMIT %(limit)s""",
+                params, as_dict=True,
+            )
+
+        order_fields = ("created", "id")
+    else:
+        def fetch(position, size):
+            clause = ""
+            params = {"owner": owner, "limit": size}
+            if position.get("posted") and position.get("id"):
+                clause = "AND (s.posted_on < %(posted)s OR (s.posted_on=%(posted)s AND s.name < %(id)s))"
+                params.update(position)
+            return frappe.db.sql(
+                f"""SELECT s.*, s.name AS id, s.posted_on AS posted FROM `tabAOS Short` s
+                     WHERE s.owner=%(owner)s AND s.lifecycle_status='Published'
+                     AND s.moderation_status='Approved'
+                     AND s.processing_status IN ('Ready','Not Required') {clause}
+                     ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
+                params, as_dict=True,
+            )
+
+        order_fields = ("posted", "id")
+
+    page = visible_page(fetch=fetch, limit=limit, viewer=user, order_fields=order_fields,
                         cursor=decode_cursor(kwargs.get("cursor")), distributable=True)
     return ok("Profile Shorts loaded.", {"account_id": account_id, **page})
 
@@ -1170,8 +1210,8 @@ def download_short(**kwargs):
         return ok("Photo download ready.", {"type": "photo", "status": "Ready", "urls": urls})
 
     if short.download_media:
-        url = media_service.get_url(
-            media_id=short.download_media, user=user, expiry_minutes=10,
+        url = media_service.get_authorized_short_download_url(
+            short_id=short_id, user=user, expiry_minutes=10,
         )
         _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
         return ok("Download ready.", {"type": "video", "status": "Ready", "url": url})

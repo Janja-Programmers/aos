@@ -1,3 +1,5 @@
+> **Current backend contract (2026-10-26):** See the remediation and client migration section at the end of this README. This is the single canonical Shorts document.
+
 # Shorts
 
 ## Overview
@@ -91,7 +93,7 @@ Video Processing has no client API. The signed processing callback is `/api/meth
 
 ### Profile collections
 
-`my_shorts` is the authenticated creator library and may expose the owner's non-public lifecycle states when requested. `profile_shorts(account_id, limit, cursor)` is a separate TikTok-style profile projection for viewing another account: it accepts only the opaque public `ACC-*` identity, returns recency-ordered public Short cards, and never exposes owner-only lifecycle/moderation/processing metadata. The server re-applies current publication readiness, creator-account availability, Social block state, and `everyone`/`followers`/`friends`/`only_me` audience policy before serialization. Its cursor scan advances across audience-ineligible rows so private posts cannot cause prematurely empty pages or hide older visible Shorts.
+`my_shorts` is the authenticated creator library and may expose the owner's non-public lifecycle states when requested. `profile_shorts(account_id, collection=posts|reposted, limit, cursor)` is a separate TikTok-style profile projection for viewing another account: it accepts the opaque public `ACC-*` identity, defaults to authored posts, and can return public reposts made by the requested profile owner when `collection=reposted`; both lists return recency-ordered public Short cards, and never exposes owner-only lifecycle/moderation/processing metadata. The server re-applies current publication readiness, creator-account availability, Social block state, and `everyone`/`followers`/`friends`/`only_me` audience policy before serialization. Its cursor scan advances across audience-ineligible rows so private posts cannot cause prematurely empty pages or hide older visible Shorts.
 
 ### Feeds and Content Modes
 
@@ -136,3 +138,147 @@ Normal Shorts fixtures remain transaction-local; tests must not commit merely to
 ### Configuration and operations
 
 Video Processing is configured with its private service URL, dispatch secret, callback secret, queue settings, resource limits and Media storage configuration. The processing service is not exposed as a public client service. Scheduled maintenance activates due retries and stale recovery through durable job/outbox state. Operational metrics cover queue depth, retry/stale counts, processing latency/failure, output sizes, feed latency/candidate counts, Redis failures, moderation backlog and publish failures.
+
+
+---
+
+# AOS Shorts: backend refactor and client migration — 26 October 2026
+
+## Scope and intent
+
+This is the pre-production backend-only replacement built from `current_backend.zip`. The
+existing Frappe DocTypes, API namespace, Media service, Social service, Moderation
+service, processing companions, and durable transactional outbox remain the
+single source of truth. Obsolete Redis hot-counters and their test fixtures are
+removed; no compatibility alias is maintained for former telemetry semantics.
+
+## Completed changes by request ID
+
+| ID | Backend implementation |
+|---|---|
+| BE-01 | Only an accepted **watch** checkpoint contributes `watch_ms`. Other milestones are semantic events with zero watch duration. |
+| BE-02 | Each playback iteration uses a required `playback_id`; qualified-view uniqueness is enforced by a locked database playback row, independently of client event UUIDs. New playback IDs permit genuine rewatches. |
+| BE-03 | The playback checkpoint, event, and qualified-view identity live in one SQL transaction. No Redis write can outlive an aborted SQL transaction. The public API uses the existing transactional request boundary/savepoint. |
+| BE-04 | Accepted events set `rollup_pending=1`; the reconciliation task locks pending rows, rebuilds aggregate snapshots from SQL events, and clears pending markers within the same transaction. Replays are safe. |
+| BE-05 | Owner-only Short projections include `raw_video_media` and a short-lived authenticated `raw_video_preview_url`; these are absent from public projections. |
+| BE-06 | `update_short` accepts `raw_video_media` for Video Draft/Failed states, validates and reattaches it, cancels stale jobs, releases old and derived assets, and advances processing/moderation generations. |
+| BE-07 | Reusable keyset scanner paginates across ineligible rows for saved, following, sound, hashtag, profile, liked and reposted Shorts; cursors follow backend ordering. |
+| BE-08 | Caption mentions are stored in drafts but recipient visibility is checked and notification is delivered on approved publication, with stable mention-row deduplication. |
+| BE-09 | Root deletion soft-deletes the entire comment thread. Descendant deletion soft-deletes that subtree; comment and reply counts reconcile in the same transaction. |
+| BE-10 | Daily playback aggregates are recomputable from persistent events for any date; expiring Redis metrics no longer overwrite historical watch totals. |
+| BE-11 | Owner `get_short_metrics` provides a current SQL-based projection, with `consistency: durable`. Background daily summaries remain asynchronously materialized. |
+| BE-12 | Added owner-only `liked_shorts` and `reposted_shorts` GET endpoints with cursor pagination. |
+| BE-13 | Rule classification now recognizes complete words/phrases, adds Swahili terms, rejects arbitrary substring matches, uses calibrated visual-result scores, and leaves truly unknown content unclassified instead of silently labeling it Vibes. Visual classification of photos without descriptive text still requires a separate image model/provider; this backend does not invent one. |
+| BE-14 | Download counters represent **authorized URL grants**, never requests for a queued rendition. A grant is not evidence of completed file transfer; the download is deduplicated by caller-provided idempotency key. |
+| BE-15 | `profile_shorts` is guest-accessible and still applies the same visibility, moderation, account and audience policies. |
+| BE-16 | Removed obsolete Redis Shorts hot-metric module and tests, redundant helpers, duplicated query/pagination paths, and duplicate index-installer patch; extracted playback/repository/pagination/mention responsibilities. This does not claim a whole-repository style rewrite. |
+
+## Breaking client telemetry contract
+
+`POST /api/method/aos.api.v1.shorts.record_events`
+
+The outer payload is `{ "session_id": "stable-session-id", "events": [...] }`.
+Each event **must** contain `short_id`, `type`, `playback_id`, and `event_id`.
+
+- `playback_id`: a fresh opaque ID for each contiguous playback iteration of a
+  Short (including each rewatch); not a Short ID and not the session ID.
+- `event_id`: unique client delivery/event UUID, stable across retries.
+- `watch_total_ms`: cumulative **actively watched** milliseconds in *this*
+  playback iteration; it is **not** media progress, wall-clock time, or an
+  incremental duration. Required for `watch` and `qualified_view`.
+- `progress_ms`: optional media-position progress; seeking does not increase
+  `watch_total_ms`.
+- `qualified_view`: request qualification only after the server's threshold:
+  2 seconds, or half the duration if the Short is shorter. Exactly one per
+  `(Short, viewer, session, playback_id)`, even with different event UUIDs.
+- `watch`: checkpoint that credits `max(0, new_watch_total_ms - previous_credit)`
+  under a database row lock. Replayed/out-of-order checkpoints never add time.
+- `complete`, `rewatch`, `early_skip`, `impression`, `playback_start` and
+  `follow_from_content`: milestone events; **no watch duration** is credited.
+
+Example client event batch:
+
+```json
+{
+  "session_id": "device-session",
+  "events": [
+    {"short_id":"SHR-...", "playback_id":"iteration-01", "event_id":"uuid-01", "type":"playback_start"},
+    {"short_id":"SHR-...", "playback_id":"iteration-01", "event_id":"uuid-02", "type":"watch", "watch_total_ms":2100, "progress_ms":2100},
+    {"short_id":"SHR-...", "playback_id":"iteration-01", "event_id":"uuid-03", "type":"qualified_view", "watch_total_ms":2100}
+  ]
+}
+```
+
+This is a deliberate breaking contract; update **both** Next.js web and Flutter
+clients before validating telemetry. The new Shorts registry exposes **40**
+methods (previously 38) after the two collection additions.
+
+## Other client contract changes
+
+1. `get_short` / `my_shorts`: Video owner projections expose
+   `raw_video_media`, `raw_video_preview_url` (signed, expiring), and existing
+   revision/version/state. Never cache or share the raw preview URL publicly.
+2. `update_short`: can include a new `raw_video_media` ID only for permitted
+   Video Draft/Failed states. Pass `version`; after mutation, use the returned
+   updated revision/generations.
+3. `liked_shorts`, `reposted_shorts`: new authenticated cursor-paginated GET
+   endpoints. Existing explicit like/repost mutation contracts are unchanged.
+4. `profile_shorts`: public published Shorts can now be retrieved as Guest;
+   private audiences, blocked relationships, disabled owners and unapproved
+   content remain filtered.
+5. `download_short`: `Processing` indicates rendition work and does **not**
+   count as a download. A subsequent permitted `Ready` URL grant counts at most
+   once per idempotency key. There is no proof-of-transfer metric.
+6. `get_short_metrics`: SQL-derived current playback totals and current
+   relationship counts. Daily scheduled metrics remain eventual snapshots.
+7. Caption mentions notify only after publication and only when audience
+   policy permits the recipient to see the Short.
+8. Comment deletion is cascading soft deletion; the client should remove or
+   refresh the full descendant thread after deletion.
+
+## Migration and staging validation
+
+In your staging Frappe Bench, using your actual site name and environment:
+
+```bash
+bench --site <your-site> migrate
+bench --site <your-site> run-tests --app aos --module aos.tests.test_shorts_service_runtime
+python ci/validate_shorts_hardening.py
+```
+
+The current-schema `install_shorts_indexes` patch creates the event rollup
+indexes after model sync. Frappe schema migration creates the new `AOS Short
+Playback` table and new `AOS Short Event` columns. Because this is a
+pre-production contract break, retired Redis counters are not
+backfilled or translated. Recreate disposable staging analytics fixtures if
+old counters are present. The `rebuild_short_history(short_id)` operation can
+recompute daily aggregates for events already present in the SQL ledger.
+
+Then exercise Photo/Video upload, asynchronous processing callbacks, asset
+readiness, allowed/rejected/pending moderation, publish-time mentions, drafts
+and media replacement, reply deletion, analytics retry/rollback, and download
+Ready/Processing outcomes. Check queue and transactional-outbox diagnostics.
+
+### Validation boundary
+
+Local Python syntax compilation and `ci/validate_shorts_hardening.py` were
+executed successfully. Runtime Frappe integration tests, database migrations,
+Docker workers, Redis, object storage, callbacks, and the deployed moderation
+service **were not executed** here. Those require the staging environment.
+
+### Future scope intentionally not invented
+
+- Automatic **photo visual recognition** without text/hashtags: needs a
+  selected image-analysis provider and explicit consent/retention/security
+  contract; server classification currently uses text/hashtags and available
+  video visual-scoring results.
+- Download **transfer completion**: would need controlled file-serving or
+  storage delivery receipts; signed URL grants are the implemented metric.
+- Broader module-by-module cleanup outside Shorts was deliberately not done.
+
+
+### Public reposts and private download authorization (2026-10-26 follow-up)
+
+The optional `collection=reposted` profile parameter loads relations owned by the **requested account**, not the caller. Guest and authenticated results are filtered to current Published/Approved/Ready content, account availability, audience and block policy. Likes are only visible to the signed-in user through `liked_shorts`; there is no third-party liked-profile collection. Profile reposts use their own signed keyset cursor, ordered by repost creation and relation identity.
+
+A watermarked Video download is stored as private purpose `short_download`, attached to its parent Short. The general Media `get_url` route remains restricted and must not gain public access to these objects. After `download_short` has authorized the caller, `MediaService.get_authorized_short_download_url` independently validates the current Short download policy, exact active rendition, private purpose and attachment, then creates a ten-minute-or-shorter storage-signed URL. Only successful grants increment the unique idempotency-key-based download counter. This fixes non-owner downloads without widening generic Media permissions.

@@ -67,6 +67,134 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         self.assertNotIn("lifecycle_status", response["data"]["items"][0])
         self.assertIsNone(response["data"]["next_cursor"])
 
+    def test_public_profile_reposts_are_scoped_to_profile_owner_and_visibility(self):
+        target = self.make_user("reposter")
+        creator = self.make_user("repost-creator")
+        viewer = self.make_user("repost-viewer")
+        frappe.set_user(creator)
+        public_short = self.make_short(owner=creator)
+        private_short = self.make_short(owner=creator)
+        private_short.audience = "only_me"
+        private_short.save(ignore_permissions=True)
+
+        frappe.set_user(target)
+        for short in (public_short, private_short):
+            frappe.get_doc({
+                "doctype": "AOS Short Repost", "short": short.name, "user": target,
+            }).insert(ignore_permissions=True)
+
+        frappe.set_user(viewer)
+        unrelated = self.make_short(owner=viewer)
+        frappe.get_doc({
+            "doctype": "AOS Short Repost", "short": unrelated.name, "user": viewer,
+        }).insert(ignore_permissions=True)
+        with patch("aos.services.shorts.service._rate"):
+            response = service.profile_shorts(
+                account_id=public_account_id_for_user(target),
+                collection="reposted", limit=10,
+            )
+        self.assertTrue(response.get("ok"), response)
+        ids = [item["id"] for item in response["data"]["items"]]
+        self.assertEqual(ids, [public_short.name])
+        self.assertNotIn(private_short.name, ids)
+        self.assertNotIn(unrelated.name, ids)
+        self.assertNotIn("lifecycle_status", response["data"]["items"][0])
+
+        with patch("aos.services.shorts.service._rate"):
+            with self.assertRaises(service.ShortsError):
+                service.profile_shorts(
+                    account_id=public_account_id_for_user(target), collection="liked",
+                )
+
+        frappe.get_doc({
+            "doctype": "AOS User Block", "blocker_user": viewer,
+            "blocked_user": target, "status": "Active",
+            "reason": "Profile repost visibility test",
+        }).insert(ignore_permissions=True)
+        with patch("aos.services.shorts.service._rate"):
+            with self.assertRaises(service.ShortsNotFoundError):
+                service.profile_shorts(
+                    account_id=public_account_id_for_user(target), collection="reposted",
+                )
+
+    def test_private_download_media_url_requires_correct_short_attachment(self):
+        from unittest.mock import MagicMock
+        from aos.services.media.media_service import MediaService, MediaPermissionError
+
+        owner, short = self._published_short("media-owner")
+        viewer = self.make_user("media-viewer")
+        rendition = self.make_media(
+            owner=owner, purpose="short_download", filename="AOS.mp4",
+            content_type="video/mp4", visibility="Private",
+        )
+        short.allow_downloads = 1
+        short.download_media = rendition.name
+        short.save(ignore_permissions=True)
+        signer = MagicMock()
+        signer.presigned_get_url.return_value = "https://media.example.test/signed.mp4"
+        media_service = MediaService(storage=signer)
+        with patch.object(media_service, "get_media_doc", return_value=type("Media", (), {
+            "purpose": "short_download", "visibility": "Private",
+            "attached_doctype": "AOS Short", "attached_name": short.name,
+            "status": "Attached", "bucket": "private", "object_key": "shorts/downloads/test.mp4",
+        })()):
+            url = media_service.get_authorized_short_download_url(
+                short_id=short.name, user=viewer, expiry_minutes=60,
+            )
+            self.assertEqual(url, "https://media.example.test/signed.mp4")
+            signer.presigned_get_url.assert_called_once_with(
+                "private", "shorts/downloads/test.mp4", expiry_minutes=10,
+            )
+            with self.assertRaises(MediaPermissionError):
+                media_service.get_authorized_short_download_url(
+                    short_id=short.name, user="Guest",
+                )
+
+        with patch.object(media_service, "get_media_doc", return_value=type("Media", (), {
+            "purpose": "short_download", "visibility": "Private",
+            "attached_doctype": "AOS Short", "attached_name": "SHR-WRONG",
+            "status": "Attached", "bucket": "private", "object_key": "shorts/downloads/test.mp4",
+        })()):
+            with self.assertRaises(MediaPermissionError):
+                media_service.get_authorized_short_download_url(
+                    short_id=short.name, user=viewer,
+                )
+
+    def test_non_owner_download_grant_is_idempotent_after_scoped_authorization(self):
+        owner, short = self._published_short("download-owner")
+        viewer = self.make_user("download-viewer")
+        # Simulates a finished private rendition. URL signing is tested
+        # separately against the Media owner's permission boundary.
+        short.allow_downloads = 1
+        short.download_media = self.make_media(
+            owner=owner, purpose="short_download", filename="AOS.mp4",
+            content_type="video/mp4", visibility="Private",
+        ).name
+        short.save(ignore_permissions=True)
+        frappe.set_user(viewer)
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch(
+                "aos.services.media.media_service.MediaService.get_authorized_short_download_url",
+                return_value="https://media.example.test/AOS.mp4",
+            ) as signer,
+        ):
+            first = service.download_short(short_id=short.name, idempotency_key="qa-replay")
+            second = service.download_short(short_id=short.name, idempotency_key="qa-replay")
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(second["data"]["status"], "Ready")
+        self.assertEqual(first["data"]["url"], "https://media.example.test/AOS.mp4")
+        self.assertEqual(signer.call_count, 2)
+        self.assertEqual(frappe.db.get_value("AOS Short", short.name, "download_count"), 1)
+
+        short.reload()
+        short.allow_downloads = 0
+        short.save(ignore_permissions=True)
+        with patch("aos.services.shorts.service._rate"):
+            with self.assertRaises(service.ShortsPermissionError):
+                service.download_short(short_id=short.name, idempotency_key="qa-denied")
+        self.assertEqual(frappe.db.get_value("AOS Short", short.name, "download_count"), 1)
+
     def test_profile_shorts_honours_follow_audience_and_block_policy(self):
         target = self.make_user("profile-follow-target")
         viewer = self.make_user("profile-follow-viewer")

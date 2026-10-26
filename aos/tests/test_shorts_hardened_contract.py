@@ -40,7 +40,7 @@ class TestShortsHardenedContract(TestCase):
         self.assertIn("profile_shorts", ENDPOINT_SPECS)
         self.assertEqual(
             ENDPOINT_SPECS["profile_shorts"].fields,
-            frozenset({"account_id", "limit", "cursor"}),
+            frozenset({"account_id", "collection", "limit", "cursor"}),
         )
         self.assertEqual(
             ENDPOINT_SPECS["my_shorts"].fields,
