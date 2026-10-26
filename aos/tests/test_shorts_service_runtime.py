@@ -74,16 +74,29 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         frappe.set_user(creator)
         public_short = self.make_short(owner=creator)
         private_short = self.make_short(owner=creator)
-        private_short.audience = "only_me"
-        private_short.save(ignore_permissions=True)
 
+        # Reposts must originate from a visible Short. Preserve a valid
+        # historical repost, then revoke its public visibility to exercise
+        # filtering of existing relationships rather than an invalid insert.
         frappe.set_user(target)
         for short in (public_short, private_short):
             frappe.get_doc({
                 "doctype": "AOS Short Repost", "short": short.name, "user": target,
             }).insert(ignore_permissions=True)
 
+        frappe.set_user(creator)
+        private_short.audience = "only_me"
+        private_short.save(ignore_permissions=True)
+        self.assertTrue(frappe.db.exists(
+            "AOS Short Repost", {"short": private_short.name, "user": target},
+        ))
+
         frappe.set_user(viewer)
+        # A new repost of an already-private Short must still fail closed.
+        with self.assertRaises(frappe.ValidationError):
+            frappe.get_doc({
+                "doctype": "AOS Short Repost", "short": private_short.name, "user": viewer,
+            }).insert(ignore_permissions=True)
         unrelated = self.make_short(owner=viewer)
         frappe.get_doc({
             "doctype": "AOS Short Repost", "short": unrelated.name, "user": viewer,
