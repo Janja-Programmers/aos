@@ -1158,6 +1158,12 @@
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
   },
   {
+    "endpoint": "aos.api.v1.shorts.__init__.get_profile_likes",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated, read-only Shorts profile aggregate: the authenticated Nginx baseline and Shorts per-user 90/minute Redis limit bound requests; creator availability, Social block and profile visibility checks protect target data."
+  },
+  {
     "endpoint": "aos.api.v1.shorts.__init__.get_short",
     "access": "guest",
     "policy": "baseline_guest",

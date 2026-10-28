@@ -53,6 +53,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `favorite_sound` | POST | Session required | Client |
 | `feed_following` | GET | Session required | Client |
 | `feed_for_you` | GET | Guest allowed | Client |
+| `get_profile_likes` | GET | Session required | Client |
 | `get_short` | GET | Guest allowed | Client |
 | `get_short_metrics` | GET | Session required | Client |
 | `get_sound` | GET | Guest allowed | Client |
