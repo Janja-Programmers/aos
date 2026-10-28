@@ -51,6 +51,11 @@ def profile_shorts(**kwargs):
     """List published Shorts visible on another account's profile."""
     return _call("profile_shorts", kwargs)
 
+@frappe.whitelist(methods=['GET'])
+def get_profile_likes(**kwargs):
+    """Return a canonical profile's eligible public Shorts likes aggregate."""
+    return _call("get_profile_likes", kwargs)
+
 @frappe.whitelist(methods=['POST'])
 def delete_short(**kwargs):
     """Execute the canonical Shorts `delete_short` client operation."""

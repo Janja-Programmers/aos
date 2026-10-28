@@ -497,6 +497,52 @@ def profile_shorts(**kwargs):
     return ok("Profile Shorts loaded.", {"account_id": account_id, **page})
 
 
+
+def get_profile_likes(**kwargs):
+    """One authoritative public-profile total for both owner and viewer.
+
+    Only Published, Approved, Ready/Not Required, everyone-audience Shorts
+    contribute. This stable public total does not reveal likes on private,
+    followers-only, friends-only, draft, rejected or deleted Shorts.
+    """
+    viewer = _user()
+    _rate("profile_likes", user=viewer, limit=90)
+    account_id = str(kwargs.get("account_id") or "").strip().upper()
+    if not account_id:
+        raise ShortsError("A profile account ID is required.", code="SHORTS_INVALID_REQUEST")
+    owner = resolve_account_reference(account_id)
+    if not owner:
+        raise ShortsNotFoundError("Profile is unavailable.")
+
+    from .policy import creator_is_available
+    from aos.services.social.serializers import relationship_map
+
+    if not creator_is_available(owner):
+        raise ShortsNotFoundError("Profile is unavailable.")
+    if viewer != owner:
+        relation = relationship_map(
+            repository=SocialRepository(), viewer=viewer, targets=[owner]
+        ).get(owner) or {}
+        if relation.get("is_blocked") or not relation.get("can_view_profile", True):
+            raise ShortsNotFoundError("Profile is unavailable.")
+
+    totals = frappe.db.sql(
+        """SELECT COUNT(*) AS total_shorts,
+                  COALESCE(SUM(GREATEST(COALESCE(like_count, 0), 0)), 0) AS total_likes
+             FROM `tabAOS Short`
+            WHERE owner=%s AND lifecycle_status='Published'
+              AND moderation_status='Approved'
+              AND processing_status IN ('Ready', 'Not Required')
+              AND audience='everyone'""",
+        (owner,), as_dict=True,
+    )[0]
+    return ok("Profile likes loaded.", {
+        "account_id": account_id,
+        "total_likes": int(totals.total_likes or 0),
+        "total_shorts": int(totals.total_shorts or 0),
+    })
+
+
 def search_shorts(**kwargs):
     """Discover published Shorts by caption or hashtag, ranked and keyset-paged.
 

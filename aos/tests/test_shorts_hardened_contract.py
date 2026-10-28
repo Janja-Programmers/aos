@@ -56,6 +56,21 @@ class TestShortsHardenedContract(TestCase):
         self.assertIn("moderation_status='Approved'", body)
         self.assertIn("processing_status IN ('Ready','Not Required')", body)
 
+    def test_public_profile_likes_has_a_short_owned_read_only_contract(self):
+        self.assertEqual(ENDPOINT_SPECS["get_profile_likes"].fields, frozenset({"account_id"}))
+        from aos.services.shorts.endpoints import MUTATING_ENDPOINTS
+        self.assertNotIn("get_profile_likes", MUTATING_ENDPOINTS)
+        service = (ROOT / "aos/services/shorts/service.py").read_text()
+        body = service.split("def get_profile_likes(**kwargs):", 1)[1].split("def search_shorts", 1)[0]
+        for predicate in (
+            "resolve_account_reference(account_id)", "creator_is_available(owner)",
+            "relationship_map(", "is_blocked", "SUM(GREATEST(COALESCE(like_count, 0), 0))",
+            "lifecycle_status='Published'", "moderation_status='Approved'",
+            "processing_status IN ('Ready', 'Not Required')", "audience='everyone'",
+        ):
+            self.assertIn(predicate, body)
+        self.assertNotIn("my_shorts(", body)
+
     def test_media_purposes_cover_native_photo_and_derived_video_assets(self):
         for purpose in (
             "short_video_raw", "short_photo", "short_video_playback", "short_video_manifest",

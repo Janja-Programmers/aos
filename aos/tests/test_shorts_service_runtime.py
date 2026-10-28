@@ -67,6 +67,81 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         self.assertNotIn("lifecycle_status", response["data"]["items"][0])
         self.assertIsNone(response["data"]["next_cursor"])
 
+    def test_profile_likes_counts_only_published_approved_ready_everyone_shorts(self):
+        creator = self.make_user("likes-owner")
+        viewer = self.make_user("likes-viewer")
+        creator_id = public_account_id_for_user(creator)
+        other_id = public_account_id_for_user(viewer)
+
+        frappe.set_user(creator)
+        public_video = self.make_short(owner=creator)
+        public_photo = frappe.get_doc({
+            "doctype": "AOS Short", "content_type": "Photo",
+            "lifecycle_status": "Published", "moderation_status": "Approved",
+            "processing_status": "Not Required", "audience": "everyone",
+            "caption": "Public test photo",
+        }).insert(ignore_permissions=True)
+        self._track_created("created_short_names", public_photo.name)
+        restricted = self.make_short(owner=creator)
+        restricted.audience = "followers"
+        restricted.save(ignore_permissions=True)
+        private = self.make_short(owner=creator)
+        private.audience = "only_me"
+        private.save(ignore_permissions=True)
+        draft = self.make_short(owner=creator)
+        draft.lifecycle_status = "Draft"
+        draft.moderation_status = "Draft"
+        draft.save(ignore_permissions=True)
+        rejected = self.make_short(owner=creator)
+        rejected.lifecycle_status = "Rejected"
+        rejected.moderation_status = "Rejected"
+        rejected.save(ignore_permissions=True)
+        unready = self.make_short(owner=creator)
+        unready.lifecycle_status = "Processing"
+        unready.processing_status = "Queued"
+        unready.moderation_status = "Pending"
+        unready.save(ignore_permissions=True)
+        for short, count in ((public_video, 8), (public_photo, 11), (restricted, 7),
+                             (private, 4), (draft, 100), (rejected, 40), (unready, 20)):
+            frappe.db.set_value("AOS Short", short.name, "like_count", count,
+                                update_modified=False)
+
+        with patch("aos.services.shorts.service._rate"):
+            frappe.set_user(creator)
+            owner = service.get_profile_likes(account_id=creator_id)
+            frappe.set_user(viewer)
+            other = service.get_profile_likes(account_id=creator_id)
+            empty = service.get_profile_likes(account_id=other_id)
+
+        expected = {"account_id": creator_id, "total_likes": 19, "total_shorts": 2}
+        self.assertEqual(owner["data"], expected)
+        self.assertEqual(other["data"], expected)
+        self.assertEqual(empty["data"], {"account_id": other_id, "total_likes": 0, "total_shorts": 0})
+
+    def test_profile_likes_denies_blocked_and_unavailable_profiles(self):
+        from aos.services.shorts.errors import ShortsNotFoundError, ShortsPermissionError
+        owner = self.make_user("likes-protected")
+        viewer = self.make_user("likes-stranger")
+        account_id = public_account_id_for_user(owner)
+        frappe.set_user(viewer)
+        blocked = {owner: {"is_blocked": True, "can_view_profile": False}}
+        with patch("aos.services.shorts.service._rate"), patch(
+            "aos.services.social.serializers.relationship_map", return_value=blocked
+        ):
+            with self.assertRaises(ShortsNotFoundError):
+                service.get_profile_likes(account_id=account_id)
+        with patch("aos.services.shorts.service._rate"), patch(
+            "aos.services.shorts.policy.creator_is_available", return_value=False
+        ):
+            with self.assertRaises(ShortsNotFoundError):
+                service.get_profile_likes(account_id=account_id)
+        with patch("aos.services.shorts.service._rate"):
+            with self.assertRaises(ShortsNotFoundError):
+                service.get_profile_likes(account_id="ACC-AAAAAAAAAAAAAAAAAAAA")
+        frappe.set_user("Guest")
+        with self.assertRaises(ShortsPermissionError):
+            service.get_profile_likes(account_id=account_id)
+
     def test_public_profile_reposts_are_scoped_to_profile_owner_and_visibility(self):
         target = self.make_user("reposter")
         creator = self.make_user("repost-creator")

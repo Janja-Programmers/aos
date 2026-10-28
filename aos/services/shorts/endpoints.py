@@ -1,5 +1,5 @@
 """Strict field allowlists for client-consumed Shorts v1 APIs."""
-from .validation import EndpointSpec
+from .validation import EndpointSpec, ACCOUNT_ID_RE
 from .identity import SHORT_ID_RE,SOUND_ID_RE,COMMENT_ID_RE
 
 def S(fields,*ids): return EndpointSpec(frozenset(fields),tuple(ids))
@@ -10,6 +10,7 @@ ENDPOINT_SPECS={
 "get_short":S({"short_id"},("short_id",SHORT_ID_RE)),
 "my_shorts":S({"status","limit","cursor"}),
 "profile_shorts":S({"account_id","collection","limit","cursor"}),
+"get_profile_likes":S({"account_id"}, ("account_id", ACCOUNT_ID_RE)),
 "delete_short":S({"short_id","version"},("short_id",SHORT_ID_RE)),
 "retry_processing":S({"short_id","idempotency_key"},("short_id",SHORT_ID_RE)),
 "feed_for_you":S({"limit","cursor","mode","session_id"}),
@@ -29,4 +30,4 @@ ENDPOINT_SPECS={
 "create_segment_reuse_draft":S({"source_short_id","raw_video_media","source_start_ms","source_end_ms","caption"},("source_short_id",SHORT_ID_RE)),
 "get_short_metrics":S({"short_id"},("short_id",SHORT_ID_RE)),
 }
-MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}
+MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","get_profile_likes","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}
