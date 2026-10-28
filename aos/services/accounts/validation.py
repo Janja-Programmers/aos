@@ -10,6 +10,7 @@ from typing import Any, Callable
 from aos.services.media.identifiers import normalize_media_id
 
 from .errors import AccountValidationError
+from .username import normalize_username
 
 DISPLAY_NAME_MIN_LEN = 2
 DISPLAY_NAME_MAX_LEN = 80
@@ -22,6 +23,7 @@ ALLOWED_GENDERS = {"", "Male", "Female", "Other", "Prefer not to say"}
 
 EDITABLE_PROFILE_FIELDS = {
     "display_name",
+    "username",
     "legal_name",
     "phone",
     "date_of_birth",
@@ -138,6 +140,7 @@ def _truthy(value: Any) -> bool:
 
 _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "display_name": validate_display_name,
+    "username": normalize_username,
     "legal_name": validate_legal_name,
     "phone": validate_phone,
     "date_of_birth": validate_date_of_birth,

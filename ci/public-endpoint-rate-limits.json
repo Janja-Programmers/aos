@@ -66,6 +66,12 @@
     "rationale": "Bearer-token or loopback protected private scrape endpoint."
   },
   {
+    "endpoint": "aos.api.v1.accounts.__init__.check_username",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated bounded username availability lookup; account scope and no identity disclosure beyond reserved availability."
+  },
+  {
     "endpoint": "aos.api.v1.accounts.__init__.get_my_preference",
     "access": "authenticated",
     "policy": "baseline_authenticated",
@@ -82,6 +88,12 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
+  },
+  {
+    "endpoint": "aos.api.v1.accounts.__init__.resolve_username",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated public-profile lookup with Accounts block, lifecycle and privacy enforcement."
   },
   {
     "endpoint": "aos.api.v1.accounts.__init__.update_my_preference",

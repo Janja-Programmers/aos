@@ -88,6 +88,7 @@ def serialize_internal_identity(user: str) -> dict[str, Any]:
         "internal_user": user,
         "account_id": public_account_id_for_user(user),
         "display_name": "AOS User",
+        "username": None,
         "avatar": None,
         "account_status": ACCOUNT_STATUS_ACTIVE,
         "is_deleted": False,
@@ -104,7 +105,7 @@ def serialize_internal_identity_map(users: Iterable[str]) -> dict[str, dict[str,
     rows = frappe.db.sql(
         """
         SELECT u.name AS user, COALESCE(u.enabled, 0) AS enabled,
-               p.name AS account_id, p.display_name, p.profile_image_media,
+               p.name AS account_id, p.display_name, p.username, p.profile_image_media,
                COALESCE(NULLIF(p.account_status, ''), %(active)s) AS account_status
         FROM `tabUser` u
         LEFT JOIN `tabAOS Profile` p ON p.user = u.name
@@ -128,6 +129,7 @@ def serialize_internal_identity_map(users: Iterable[str]) -> dict[str, dict[str,
                 "internal_user": user,
                 "account_id": public_account_id_for_user(user),
                 "display_name": "AOS User",
+                "username": None,
                 "avatar": None,
                 "account_status": ACCOUNT_STATUS_ACTIVE,
                 "is_deleted": False,
@@ -142,6 +144,7 @@ def serialize_internal_identity_map(users: Iterable[str]) -> dict[str, dict[str,
             "internal_user": user,
             "account_id": str(row.account_id or "") or public_account_id_for_user(user),
             "display_name": display_name or "AOS User",
+            "username": None if deleted or status != ACCOUNT_STATUS_ACTIVE or not int(row.enabled or 0) else (str(row.username or "") or None),
             "avatar": None if deleted else (media_urls.get(media_id) or None),
             "account_status": status,
             "is_deleted": deleted,
@@ -167,6 +170,7 @@ def serialize_public_profile_row(
     return {
         "account_id": account_id,
         "display_name": _display_name(row, masked=deleted),
+        "username": None if status != ACCOUNT_STATUS_ACTIVE else (str(_get(row, "username") or "") or None),
         "bio": "" if deleted else str(_get(row, "bio") or ""),
         "avatar": None if deleted else _avatar_url(row),
         "is_deleted": deleted,
@@ -190,6 +194,7 @@ def serialize_private_profile_row(row: Any) -> dict[str, Any]:
     public.update(
         {
             "email": _get(row, "email") or user,
+            "username_changed_at": _get(row, "username_changed_at"),
             "legal_name": str(_get(row, "legal_name") or ""),
             "phone": str(_get(row, "phone") or ""),
             "date_of_birth": _get(row, "date_of_birth"),

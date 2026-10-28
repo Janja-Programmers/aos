@@ -13,6 +13,7 @@ from aos.services.accounts.constants import (
     PURGE_STATUS_PENDING,
 )
 from aos.services.accounts.identity import generate_public_account_id, normalize_public_account_id
+from aos.services.accounts.username import normalize_username
 from aos.services.accounts.validation import (
     validate_bio,
     validate_date_of_birth,
@@ -73,6 +74,15 @@ class AOSProfile(Document):
     def _validate_profile_fields(self):
         try:
             self.display_name = validate_display_name(self.display_name or self._fallback_display_name())
+            if self.username:
+                self.username = normalize_username(self.username)
+            if not self.is_new():
+                original = self.get_doc_before_save()
+                if original and (
+                    (original.username or "") != (self.username or "")
+                    or original.username_changed_at != self.username_changed_at
+                ) and not getattr(self.flags, "aos_username_change_authorized", False):
+                    frappe.throw("Username changes must use Accounts.", frappe.ValidationError)
             self.legal_name = validate_legal_name(self.legal_name)
             self.bio = validate_bio(self.bio)
             self.phone = validate_phone(self.phone)

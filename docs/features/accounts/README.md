@@ -17,14 +17,18 @@ Versioned Accounts API -> accounts service/serializers -> Accounts repository + 
 ## Data Model
 - `AOS Profile`: one-to-one account/profile record keyed by random `ACC-*` identity and linked uniquely to a Frappe User.
 - `AOS User Preference`: one per user; persisted locale preferences validated by Localization and exposed through Accounts endpoints.
+- `AOS Username Reservation`: permanent, unique, anonymous-when-retired handle registry; account_id links only current handles and is erased on retirement/permanent deletion.
 
 ## Fields
 | Model | Field | Required / constraint | Purpose |
 |---|---|---|---|
 | AOS Profile | `name` | random `ACC-*` PK | Stable public account identity. |
 | AOS Profile | `user` | unique Link | Canonical Frappe User relationship. |
+| AOS Profile | `username` | optional validated handle | Current unique account username (never a relation key). |
+| AOS Profile | `username_changed_at` | read-only | Enforces username change cooldown. |
+| AOS Username Reservation | `username` | unique | Blocks claim/reuse of current and retired handles. |
 | AOS Profile | display/profile fields | bounded | Public account presentation. |
-| AOS Profile | profile/cover media | Media links | Canonical account images. |
+| AOS Profile | profile image media | Media links | Canonical account images. |
 | AOS Profile | `is_verified` | maintained projection | Fast public verification eligibility/filter projection. |
 | AOS User Preference | user + locale fields | one per user | Current persisted localization preferences. |
 
@@ -38,9 +42,11 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 
 | Endpoint | HTTP | Decorator access | Audience |
 |---|---|---|---|
+| `check_username` | GET | Session required | Client |
 | `get_my_preference` | GET | Session required | Client |
 | `get_my_profile` | GET | Session required | Client |
 | `get_profile` | GET | Session required | Client |
+| `resolve_username` | GET | Session required | Client |
 | `update_my_preference` | POST | Session required | Client |
 | `update_my_profile` | POST | Session required | Client |
 
@@ -322,3 +328,11 @@ Web/mobile clients should rely on these current contracts:
 - expect `location` to become `null` when the selected country makes the previous location incompatible;
 - never infer that changing browsing country moves or changes an existing Ad;
 - branch on stable `error` codes rather than message text.
+
+### Usernames (2026-10-28)
+
+Accounts owns a separate optional canonical public username (`username`, lowercase ASCII, 3–30 characters, starting with a letter, subsequent letters/digits/underscore; optional leading `@` on input). It is **not** an authentication identifier and never replaces immutable `ACC-*` relations. Existing users have `username: null` until claimed. Registration remains unchanged: new and existing users claim usernames after email verification and login, avoiding unverified-account handle squatting. The owner may set/change through `update_my_profile(username=...)`. A successful change begins a 30-day cooldown; re-submitting the same handle is a no-op. Unavailable and reserved names have stable errors `USERNAME_UNAVAILABLE`, `USERNAME_RESERVED`, `USERNAME_CHANGE_COOLDOWN`, and `INVALID_USERNAME`.
+
+`AOS Username Reservation` has a unique primary key per normalized handle. Claims insert under the locked profile transaction; former names remain permanently unavailable. Retired reservations are anonymized immediately; the current reservation loses its account association when permanent account purge completes. The reservation name is an append-only authority, while `AOS Profile.username` is its current projection. Claims are case-insensitive and database-race safe. The client-facing availability endpoint is advisory only.
+
+`GET check_username(username)` returns `username`, `available`, and `is_current` for the authenticated caller. `GET resolve_username(username)` uses the same viewer-relative block and visibility enforcement as `get_profile`; it returns the canonical Accounts public-profile payload. Both are authenticated and bounded. `get_profile(account_id)` continues to accept **only** `ACC-*`. Social search matches username prefixes including `@handle`, returning the Accounts-owned username as an optional field. Deactivated/deleted identities must not expose handles in shared identity projections. Web/mobile can adopt the new optional field and routes in their separate release.

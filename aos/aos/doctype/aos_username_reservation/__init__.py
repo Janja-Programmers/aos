@@ -1,0 +1,1 @@
+"""Accounts username reservation DocType."""

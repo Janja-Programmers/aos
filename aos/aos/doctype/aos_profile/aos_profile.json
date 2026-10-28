@@ -7,6 +7,8 @@
  "field_order": [
   "user",
   "display_name",
+  "username",
+  "username_changed_at",
   "legal_name",
   "bio",
   "phone",
@@ -46,6 +48,20 @@
    "fieldtype": "Data",
    "label": "Display Name",
    "reqd": 1
+  },
+  {
+   "fieldname": "username",
+   "fieldtype": "Data",
+   "label": "Username",
+   "search_index": 1,
+   "read_only": 1,
+   "description": "Unique canonical public handle; managed by Accounts."
+  },
+  {
+   "fieldname": "username_changed_at",
+   "fieldtype": "Datetime",
+   "label": "Username Last Changed At",
+   "read_only": 1
   },
   {
    "fieldname": "legal_name",
@@ -195,7 +211,7 @@
  ],
  "grid_page_length": 50,
  "links": [],
- "modified": "2026-07-22 10:00:00.000000",
+ "modified": "2026-10-28 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "AOS",
  "name": "AOS Profile",

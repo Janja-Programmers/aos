@@ -28,6 +28,7 @@ _ALLOWED_EVENTS = {
 _ALLOWED_OUTCOMES = {"success", "rejected", "failure"}
 _ALLOWED_FIELDS = {
     "display_name",
+    "username",
     "legal_name",
     "phone",
     "date_of_birth",

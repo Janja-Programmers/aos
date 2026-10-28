@@ -165,6 +165,7 @@ def serialize_users(*, repository: SocialRepository, viewer: str, rows: Iterable
         item = {
             "account_id": identity.get("account_id") or public_account_id_for_user(target),
             "display_name": identity.get("display_name") or "AOS User",
+            "username": identity.get("username"),
             "avatar": identity.get("avatar"),
             "is_deleted": False,
             "total_followers": followers,

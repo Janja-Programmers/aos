@@ -23,6 +23,7 @@ from .observability import account_log
 from .repository import AccountRepository
 from .serializers import serialize_private_profile_row, serialize_public_profile_row
 from .validation import validate_profile_patch
+from .username import claim_username
 
 
 class AccountProfileService:
@@ -62,9 +63,13 @@ class AccountProfileService:
         if not profile:
             raise AccountNotFoundError("Account profile not found.", code="PROFILE_NOT_FOUND")
 
+        # Claim first under the already-held profile lock. Other mutations share
+        # this transaction; the handler rolls everything back on failure.
+        username = changes.pop("username", None)
+        username_changed = claim_username(profile, username) if username is not None else False
         user_doc = None
         previous_media_id = str(getattr(profile, PROFILE_IMAGE_FIELD, "") or "")
-        changed_fields: list[str] = []
+        changed_fields: list[str] = ["username"] if username_changed else []
 
         if "avatar_media_id" in changes:
             media_id = changes.pop("avatar_media_id")

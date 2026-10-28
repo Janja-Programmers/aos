@@ -488,6 +488,17 @@ def _release_profile_media(*, profile, user: str) -> int:
 
 def _anonymize_profile(*, profile, user: str) -> dict[str, int]:
     media_released = _release_profile_media(profile=profile, user=user)
+    # Keep non-reusable handles without retaining their account linkage.
+    # A deleted account can restore before purge, so scrub only here.
+    if getattr(profile, "username", None):
+        frappe.db.set_value(
+            "AOS Username Reservation", profile.username,
+            {"account_id": "", "is_current": 0, "retired_at": now_datetime()},
+            update_modified=False,
+        )
+        profile.username = ""
+        profile.username_changed_at = None
+        profile.flags.aos_username_change_authorized = True
     profile.display_name = "Deleted User"
     profile.legal_name = ""
     profile.bio = ""

@@ -365,13 +365,15 @@ class SocialRepository:
         return [dict(row) for row in frappe.db.sql(sql, params, as_dict=True)]
 
     def search_users(self, *, viewer: str, query: str, limit: int, cursor: dict[str, Any] | None) -> list[dict[str, Any]]:
-        prefix = safe_like_prefix(query)
-        match_sql = (
-            "p.name LIKE %(prefix)s ESCAPE '\\\\'"
-            if query.upper().startswith("ACC-")
-            else "p.display_name LIKE %(prefix)s ESCAPE '\\\\'"
-        )
-        params: dict[str, Any] = {"viewer": viewer, "prefix": prefix, "limit": limit + 1}
+        username_query = query[1:] if query.startswith("@") else query
+        prefix = safe_like_prefix(username_query.lower())
+        if query.upper().startswith("ACC-"):
+            match_sql = "p.name LIKE %(prefix)s ESCAPE '\\\\'"
+        elif query.startswith("@"):
+            match_sql = "p.username LIKE %(prefix)s ESCAPE '\\\\'"
+        else:
+            match_sql = "(p.display_name LIKE %(display_prefix)s ESCAPE '\\\\' OR p.username LIKE %(prefix)s ESCAPE '\\\\')"
+        params: dict[str, Any] = {"viewer": viewer, "prefix": prefix, "display_prefix": safe_like_prefix(query), "limit": limit + 1}
         cursor_sql = ""
         if cursor:
             cursor_sql = """AND (p.display_name > %(cursor_display)s

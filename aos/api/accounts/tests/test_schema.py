@@ -36,6 +36,14 @@ class AccountsSchemaContracts(IntegrationTestCase):
     def test_profile_user_link_is_unique_in_database(self):
         self.assertTrue(self._has_exact_index("AOS Profile", ("user",), unique=True))
 
+    def test_username_schema_and_unique_reservation_index(self):
+        profile_meta = frappe.get_meta("AOS Profile")
+        self.assertTrue(profile_meta.has_field("username"))
+        self.assertTrue(profile_meta.has_field("username_changed_at"))
+        reservation_meta = frappe.get_meta("AOS Username Reservation")
+        self.assertTrue(reservation_meta.get_field("username").unique)
+        self.assertTrue(self._has_exact_index("AOS Username Reservation", ("username",), unique=True))
+
     def test_schema_index_patch_is_registered(self):
         patches = (Path(__file__).resolve().parents[3] / "patches.txt").read_text()
         self.assertIn("aos.patches.v1_0.install_accounts_indexes", patches)
