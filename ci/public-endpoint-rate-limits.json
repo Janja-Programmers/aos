@@ -1368,6 +1368,12 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
+    "endpoint": "aos.api.v1.social.__init__.dismiss_suggested_account",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Viewer-owned idempotent suggestion suppression: 30/minute per-user Redis limit plus authenticated edge baseline, canonical ACC-* validation and database unique pair."
+  },
+  {
     "endpoint": "aos.api.v1.social.__init__.follow",
     "access": "authenticated",
     "policy": "baseline_authenticated",
@@ -1402,6 +1408,12 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
+  },
+  {
+    "endpoint": "aos.api.v1.social.__init__.get_suggested_accounts",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Viewer-scoped Social graph discovery: 30/minute per-user Redis limit plus authenticated edge baseline; bounded two-hop exploration, signed cursors and mandatory live eligibility/block/dismissal rechecks."
   },
   {
     "endpoint": "aos.api.v1.social.__init__.list_blocked_users",

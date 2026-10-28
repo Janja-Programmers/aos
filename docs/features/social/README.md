@@ -40,12 +40,14 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | Endpoint | HTTP | Decorator access | Audience |
 |---|---|---|---|
 | `block_user` | POST | Session required | Client |
+| `dismiss_suggested_account` | POST | Session required | Client |
 | `follow` | POST | Session required | Client |
 | `get_block_status` | GET | Session required | Client |
 | `get_followers` | GET | Session required | Client |
 | `get_following` | GET | Session required | Client |
 | `get_friends` | GET | Session required | Client |
 | `get_relationship_status` | GET | Session required | Client |
+| `get_suggested_accounts` | GET | Session required | Client |
 | `list_blocked_users` | GET | Session required | Client |
 | `search_users` | GET | Session required | Client |
 | `unblock_user` | POST | Session required | Client |
@@ -437,3 +439,64 @@ A fresh `bench migrate` creates the DocTypes/fields and installs all Social uniq
 ### Validation and regression coverage
 
 The repository gates cover the single Social README, public endpoint inventory, rate-limit registry, source architecture, strict request fields, canonical IDs, the explicit follow/unfollow contract, schema/index declarations, cursor pagination, counter strategy, Accounts capability integration, Notifications integration, and permanent purge behavior. Database-backed concurrency contracts additionally verify deterministic pair locks, duplicate-insert winner semantics, reciprocal-friend counter transitions, and mutual-follow cleanup. Staging remains authoritative for real database lock/race behavior, schema installation, notification outbox behavior, account lifecycle, and end-to-end API behavior.
+
+### Suggested accounts (Social-owned)
+
+`get_suggested_accounts` (GET) and `dismiss_suggested_account` (POST) are new
+**authenticated, viewer-scoped** Social endpoints. Existing `get_followers`,
+`get_following`, `get_friends`, Follow/Block mutations and `ACC-*` identities
+remain unchanged. The backend owns both ranking and eligibility; web and mobile
+clients should request the appropriate `surface` and reuse existing Follow actions.
+
+**GET** `aos.api.v1.social.get_suggested_accounts`
+
+- Optional `surface`: `home` (default), `followers`, `following`, `friends`.
+  Surfaces share ranking and protection rules; they are presentation contexts.
+- Optional `limit`: 1–30 (default 20), and signed `cursor` from a previous page.
+- Result data: `{items, limit, surface, has_more, next_cursor}`. Items reuse the
+  current Social account/relationship serializer (`account_id`, `username`,
+  `display_name`, avatar, verification and follow capabilities) and add one
+  `suggestion_reason`: `mutual_connections`,
+  `followed_by_people_you_follow`, `follows_you`, `suggested_for_you`.
+- No usernames or internal Frappe User IDs are accepted as actor identifiers;
+  the authenticated session is the only viewer authority. No intermediate
+  identity, exact mutual count, or named mutual connection is disclosed.
+- Cache snapshots live for at most 180 seconds. Continuation cursors bind
+  snapshot ID, viewer and surface with a site-key HMAC. An expired snapshot
+  returns `SOCIAL_INVALID_CURSOR`: refresh suggestions from page one.
+
+**POST** `aos.api.v1.social.dismiss_suggested_account`
+
+- JSON body contains exactly `{ "account_id": "ACC-..." }`.
+- Result data: `{ account_id, dismissed: true, changed: boolean }`.
+- Suppression is stored in the private `AOS Social Suggestion Dismissal` table
+  with a unique `(viewer_user, suggested_user)` pair. Repeating the same
+  dismissal is idempotent and returns `changed=false`.
+- Each account retains at most 500 dismissal rows; oldest rows are pruned on
+  new dismissals beyond this cap, allowing exceptionally old dismissals to
+  become eligible again. Permanent account purge removes dismissal rows
+  referencing the deleted account in either direction.
+
+**Ranking and performance contract:** up to 20 most-recent eligible following
+connections are used as seeds (reciprocal edges identify actual friends); each
+seed contributes at most 24 following connections. Mutual friends rank before
+one-way shared follows. Up to 24 incoming followers and 60 popular active
+accounts supplement the candidate pool, including cold-start users; up to 560
+candidate IDs are ranked and cached per viewer and surface. `GET` does not
+crawl the unbounded graph. The indexes `idx_social_following_page` and
+`uq_social_follow_pair` support bounded two-hop lookups; the new
+`idx_social_profile_suggestion` supports the popularity fallback. Shared Redis
+caches are optimizations only: each request performs a current SQL recheck of
+account status, enabled User state, current follow relationships, blocks in
+both directions, and persisted dismissals. Candidates and intermediate seed
+accounts must be active and cannot have an active block in either direction.
+
+Application-level per-account Redis rates are 30 GET and 30 dismiss POST per
+minute, layered under the authenticated Nginx baseline. Dismissal writes use
+normal Frappe request/savepoint transaction ownership. On Redis failure,
+first-page results remain available without an unsafe next cursor.
+
+Runtime performance must be verified with MariaDB `EXPLAIN` and representative
+large graph fixtures before increasing exploration budgets. The service does
+not inspect private Chat content or claim interest-based signals that do not
+currently exist.

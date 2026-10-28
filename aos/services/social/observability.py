@@ -12,7 +12,8 @@ import frappe
 _ALLOWED_OPERATIONS = {
     "follow", "unfollow", "relationship", "following_list",
     "followers_list", "friends_list", "search", "block", "unblock",
-    "block_status", "blocked_list", "unknown",
+    "block_status", "blocked_list", "suggestions", "suggested_accounts",
+    "suggestion_dismiss", "dismiss_suggested_account", "unknown",
 }
 _ALLOWED_OUTCOMES = {"success", "idempotent", "rejected", "conflict", "failure"}
 _ALLOWED_REASONS = {

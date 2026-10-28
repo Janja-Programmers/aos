@@ -16,6 +16,10 @@ from aos.api.social.lists import (
     get_following_impl as _get_following_impl,
     get_friends_impl as _get_friends_impl,
 )
+from aos.api.social.recommendations import (
+    dismiss_suggested_account_impl as _dismiss_suggested_account_impl,
+    get_suggested_accounts_impl as _get_suggested_accounts_impl,
+)
 from aos.api.social.relationship import get_relationship_status_impl as _get_relationship_status_impl
 from aos.api.social.search_users import search_users_impl as _search_users_impl
 from aos.api.shared.transport import execute_endpoint as _execute_endpoint
@@ -74,3 +78,13 @@ def get_block_status(**kwargs):
 @frappe.whitelist(methods=["GET"])
 def list_blocked_users(**kwargs):
     return _execute_endpoint(_list_blocked_users_impl, kwargs)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_suggested_accounts(**kwargs):
+    return _execute_endpoint(_get_suggested_accounts_impl, kwargs)
+
+
+@frappe.whitelist(methods=["POST"])
+def dismiss_suggested_account(**kwargs):
+    return _execute_endpoint(_dismiss_suggested_account_impl, kwargs)

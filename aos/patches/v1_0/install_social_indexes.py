@@ -20,6 +20,10 @@ INDEXES: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
     ("AOS User Block", "idx_social_blocker_page", ("blocker_user", "status", "blocked_at", "name"), False),
     ("AOS User Block", "idx_social_blocked_lookup", ("blocked_user", "status", "blocker_user"), False),
     ("AOS Profile", "idx_social_profile_discovery", ("account_status", "display_name", "name"), False),
+    ("AOS Profile", "idx_social_profile_suggestion", ("account_status", "total_followers", "name"), False),
+    ("AOS Social Suggestion Dismissal", "uq_social_suggestion_dismissal_pair", ("viewer_user", "suggested_user"), True),
+    ("AOS Social Suggestion Dismissal", "idx_social_suggestion_dismissal_viewer", ("viewer_user", "dismissed_at", "name"), False),
+    ("AOS Social Suggestion Dismissal", "idx_social_suggestion_dismissal_target", ("suggested_user", "viewer_user"), False),
 )
 
 

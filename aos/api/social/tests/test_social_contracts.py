@@ -19,7 +19,7 @@ class TestSocialStaticContracts:
         endpoints = (
             "follow", "unfollow", "get_relationship_status", "get_following", "get_followers",
             "get_friends", "search_users", "block_user", "unblock_user", "get_block_status",
-            "list_blocked_users",
+            "list_blocked_users", "get_suggested_accounts", "dismiss_suggested_account",
         )
         for endpoint in endpoints:
             assert f"def {endpoint}" in source

@@ -39,6 +39,8 @@ RATE_LIMITS = {
     "unblock": 18,
     "block_status": 120,
     "blocked_list": 90,
+    "suggestions": 30,
+    "suggestion_dismiss": 30,
 }
 
 TARGET_FIELDS = frozenset({"account_id"})

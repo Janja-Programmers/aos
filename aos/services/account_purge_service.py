@@ -121,9 +121,24 @@ def _purge_social_batch(*, user: str, limit: int) -> dict[str, int]:
             frappe.db.sql("DELETE FROM `tabAOS User Block` WHERE name IN %s", (names,))
             blocks_removed = len(names)
 
+    dismissal_removed = 0
+    remaining_budget = max(0, size - removed - blocks_removed)
+    if remaining_budget and _doctype_exists("AOS Social Suggestion Dismissal"):
+        names = frappe.db.sql(
+            """SELECT name FROM `tabAOS Social Suggestion Dismissal`
+               WHERE viewer_user = %s OR suggested_user = %s
+               ORDER BY name ASC LIMIT %s FOR UPDATE""",
+            (user, user, remaining_budget), pluck=True,
+        )
+        names = tuple(str(name) for name in names if name)
+        if names:
+            frappe.db.sql("DELETE FROM `tabAOS Social Suggestion Dismissal` WHERE name IN %s", (names,))
+            dismissal_removed = len(names)
+
     return {
         "follow_rows_removed": removed,
         "social_block_rows_removed": blocks_removed,
+        "social_dismissal_rows_removed": dismissal_removed,
     }
 
 
@@ -399,6 +414,7 @@ def _remaining_bounded_private_rows(user: str) -> int:
     checks = (
         ("AOS Follow", "follower_user = %s OR following_user = %s", (user, user)),
         ("AOS User Block", "blocker_user = %s OR blocked_user = %s", (user, user)),
+        ("AOS Social Suggestion Dismissal", "viewer_user = %s OR suggested_user = %s", (user, user)),
         ("AOS Wishlist", "user = %s", (user,)),
         ("AOS Notification", "user = %s", (user,)),
         ("AOS Saved Search", "user = %s", (user,)),

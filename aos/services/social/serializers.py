@@ -183,6 +183,10 @@ def serialize_users(*, repository: SocialRepository, viewer: str, rows: Iterable
         }
         if row.get("followed_back_at"):
             item["followed_back_at"] = row.get("followed_back_at")
+        if row.get("suggestion_reason") in {
+            "mutual_connections", "followed_by_people_you_follow", "follows_you", "suggested_for_you"
+        }:
+            item["suggestion_reason"] = row["suggestion_reason"]
         items.append(item)
     return items
 
