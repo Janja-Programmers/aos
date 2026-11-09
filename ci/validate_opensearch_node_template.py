@@ -86,7 +86,9 @@ def validate_template(raw: str) -> list[str]:
 	if cfg.get("plugins.security.ssl.transport.pemtrustedcas_filepath") != "tls/ca.pem":
 		errors.append("unexpected transport trusted CA path")
 	for field in ("pemcert_filepath", "pemkey_filepath", "pemtrustedcas_filepath"):
-		if cfg.get(f"plugins.security.ssl.http.{field}") != cfg.get(f"plugins.security.ssl.transport.{field}"):
+		if cfg.get(f"plugins.security.ssl.http.{field}") != cfg.get(
+			f"plugins.security.ssl.transport.{field}"
+		):
 			errors.append("HTTP and transport TLS paths must match reviewed node certificate layout")
 	if cfg.get("plugins.security.nodes_dn") != [f"__AOS_NODE_{i}_CERT_DN__" for i in range(1, 4)]:
 		errors.append("three explicit node certificate DNs required")
