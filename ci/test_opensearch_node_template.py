@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 import yaml
-
 from validate_opensearch_node_template import DEFAULT_TEMPLATE, validate_template
 
 
