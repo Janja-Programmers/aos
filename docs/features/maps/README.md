@@ -112,6 +112,25 @@ The template enforces the Security plugin, authenticated REST-layer HTTPS, trans
 
 For a brand-new cluster, `cluster.initial_cluster_manager_nodes` is a *one-time bootstrap* setting. It is deliberately absent from the steady-state template; operators must execute a separately approved initial-cluster bootstrap and remove that setting afterward. Never use `discovery.type: single-node` to bypass missing production peers. Check the non-deploying template with `python3 ci/validate_opensearch_node_template.py`; policy and negative-case tests run in repository CI. Even a passing template check does not replace `python3 ci/validate_opensearch_plan.py --require-ready`, live certificate and network evidence, or production deployment approval.
 
+#### Production OpenSearch certificate preflight (non-deploying)
+
+The production certificate authority (CA) must be operator-controlled; **no CA private key, node private key, administrator private key, certificate inventory containing secrets, or issued certificate is committed to Git**. The example `infra/maps/opensearch/tls/certificate-inventory.example.json` is intentionally incomplete. Its names, private addresses, DNS names, and distinguished names must match the approved three-node production inventory, rather than invented placeholders.
+
+OpenSearch 3.8.0 requires node transport certificates with **both** TLS server and TLS client Extended Key Usages (EKUs) when using the shared transport certificate mode in `opensearch.node.yml.template`. Issue a distinct leaf certificate/key per node with `CA:FALSE`, the precise reviewed private DNS name and IP in its SAN, and an unencrypted PKCS #8 key protected by file mode `0600` or stricter. The superadministrator must use a **different client-only certificate/key**, whose RFC2253 subject DN matches `plugins.security.authcz.admin_dn` but none of the node DNs. Never copy the superadministrator private key onto OpenSearch serving nodes or the Photon gateway. Keep the CA signing private key offline or in approved controlled PKI; distribute only the CA trust certificate and approved leaf material. Certificate rotation must preserve verified issuer/SAN/DN expectations or use a separately planned change.
+
+After all three nodes and their verified identities exist, operate the check on a **separate, access-controlled certificate provisioning/verification workstation**, before distributing node keys. Keep the temporary verification bundle (CA certificate, three node cert/key pairs, and administrator cert/key) outside the repository, in an owner-only directory. Fill a private copy of the example inventory at an operator-only path; confirm its expected private IPs and names match the reviewed `production-inventory.json` and the node template. The command is:
+
+```bash
+python3 ci/validate_opensearch_tls.py \
+  --plan infra/maps/opensearch/production-inventory.json \
+  --inventory /secure/operator/tls-inventory.json \
+  --cert-root /secure/operator/tls-bundle
+```
+
+The checker compares identities against the reviewed plan, validates CA trust and remaining validity (at least 30 days), explicit node DNS/IP SANs, dual node EKUs, client-only administrator EKU, certificate-to-key matching, distinct certificate keys/DNs, PKCS #8 encoding, and private-key permissions. It fails closed on placeholders, unverified nodes, unsafe permissions, symlinks, repository-local secret material, and incorrect chains. It **does not** issue certificates, copy/distribute keys, verify live host connectivity, attest the operator's identity, or authorize startup. All test X.509 keys are ephemeral and removed by the unit suite; the tests create no persistent production material.
+
+Certificate validation must be repeated for each issued/rotated certificate bundle and independently verified against the actual node/host deployment. Operational readiness additionally requires private DNS/transport reachability, node isolation and firewall, RBAC, Photon gateway restrictions, snapshot restore, and approval under `ci/validate_opensearch_plan.py --require-ready`. These remain separate blockers; a green CI run does not authorize deployment.
+
 Nominatim is not a second primary geocoder. It may be enabled as an operator-controlled fallback and/or maintained as an import/update dependency. It is disabled as runtime fallback by default.
 
 #### Routing
