@@ -40,7 +40,8 @@ def check_inventory(bundle: dict, plan: dict) -> list[str]:
 	nodes = bundle.get("nodes")
 	planned = plan.get("nodes")
 	if not isinstance(nodes, list) or not isinstance(planned, list) or len(nodes) != 3 or len(planned) != 3:
-		return errors + ["exactly three TLS nodes and three production plan nodes required"]
+		errors.append("exactly three TLS nodes and three production plan nodes required")
+		return errors
 	planned_by_name = {n.get("name"): n for n in planned if isinstance(n, dict)}
 	if len(planned_by_name) != 3:
 		errors.append("planned nodes have missing or duplicate names")
@@ -90,7 +91,8 @@ def check_inventory(bundle: dict, plan: dict) -> list[str]:
 		errors.append("TLS inventory does not cover the three verified production nodes")
 	admin = bundle.get("admin")
 	if not isinstance(admin, dict):
-		return errors + ["missing distinct administrator certificate identity"]
+		errors.append("missing distinct administrator certificate identity")
+		return errors
 	subject = admin.get("subject_dn")
 	if _unresolved(subject) or not str(subject).startswith("CN=") or subject in seen_subjects:
 		errors.append("administrator certificate DN must be distinct from every node DN")
