@@ -2,6 +2,7 @@
 # Constraints do not add a dependency when a lock does not require it.
 mcp>=1.30.0,<2
 PyJWT==2.15.1
+pyasn1>=0.6.5,<1
 urllib3==2.8.0
 virtualenv>=21.14.7,<22
 certifi>=2026.10.19
