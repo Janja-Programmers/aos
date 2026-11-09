@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "cluster_name": "photon",
+  "ca_cert": "ca.pem",
+  "nodes": [
+    {
+      "name": "aos-maps-prod",
+      "private_ip": "10.77.40.10",
+      "dns": "__AOS_NODE_1_PRIVATE_FQDN__",
+      "subject_dn": "__AOS_NODE_1_CERT_DN__",
+      "cert": "node-1.pem",
+      "key": "node-1-key.pem"
+    },
+    {
+      "name": "pending-node-2",
+      "private_ip": "__AOS_NODE_2_PRIVATE_IP__",
+      "dns": "__AOS_NODE_2_PRIVATE_FQDN__",
+      "subject_dn": "__AOS_NODE_2_CERT_DN__",
+      "cert": "node-2.pem",
+      "key": "node-2-key.pem"
+    },
+    {
+      "name": "pending-node-3",
+      "private_ip": "__AOS_NODE_3_PRIVATE_IP__",
+      "dns": "__AOS_NODE_3_PRIVATE_FQDN__",
+      "subject_dn": "__AOS_NODE_3_CERT_DN__",
+      "cert": "node-3.pem",
+      "key": "node-3-key.pem"
+    }
+  ],
+  "admin": {
+    "subject_dn": "__AOS_ADMIN_CERT_DN__",
+    "cert": "admin.pem",
+    "key": "admin-key.pem"
+  }
+}
