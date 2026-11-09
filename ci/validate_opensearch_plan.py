@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline production inventory checks. Never starts services or reads secrets."""
+
 from __future__ import annotations
 
 import argparse
@@ -61,7 +62,7 @@ def check_design(plan: dict) -> list[str]:
 		for other in network.get("local_docker_subnets", []):
 			if subnet.overlaps(ipaddress.IPv4Network(other, strict=False)):
 				errors.append("network overlaps a local Docker bridge")
-	except (KeyError, ValueError, TypeError):
+	except KeyError, ValueError, TypeError:
 		subnet = None
 		errors.append("invalid private subnet or Docker bridge inventory")
 
@@ -148,8 +149,9 @@ def check_readiness(plan: dict) -> list[str]:
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
-	parser.add_argument("--require-ready", action="store_true",
-						help="fail if any deployment prerequisite is unverified")
+	parser.add_argument(
+		"--require-ready", action="store_true", help="fail if any deployment prerequisite is unverified"
+	)
 	args = parser.parse_args()
 	try:
 		plan = json.loads(args.plan.read_text(encoding="utf-8"))
@@ -164,9 +166,13 @@ def main() -> int:
 		for message in errors:
 			print(f" - {message}")
 		return 1
-	print("READINESS INVENTORY: REVIEWED (not live attestation)" if args.require_ready
-		  else "DESIGN: VALID (deployment still blocked until --require-ready passes)")
+	print(
+		"READINESS INVENTORY: REVIEWED (not live attestation)"
+		if args.require_ready
+		else "DESIGN: VALID (deployment still blocked until --require-ready passes)"
+	)
 	return 0
+
 
 if __name__ == "__main__":
 	sys.exit(main())
