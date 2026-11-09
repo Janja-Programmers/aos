@@ -99,7 +99,7 @@ def check_design(plan: dict) -> list[str]:
 				if subnet is None or parsed not in subnet or parsed in ips:
 					errors.append(f"node {i} private address outside VLAN or duplicated")
 				ips.add(parsed)
-			except (ValueError, ipaddress.AddressValueError):
+			except ValueError:
 				errors.append(f"node {i} has invalid IPv4 address")
 		domain = node.get("failure_domain")
 		if domain is not None and (not isinstance(domain, str) or not domain.strip()):
