@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "purpose": "Offline production-readiness inventory only; not a deployment manifest or authorization.",
+  "cluster_name": "photon",
+  "opensearch_version": "3.8.0",
+  "image": "opensearchproject/opensearch@sha256:bcc1797519726ceb6d651d4a3e60b7c30da91793914a8dfe75fd441d4f641509",
+  "network": {
+    "provider": "hetzner-vswitch",
+    "vlan_id": 4000,
+    "subnet": "10.77.40.0/24",
+    "mtu": 1400,
+    "local_docker_subnets": [
+      "172.17.0.0/16",
+      "172.18.0.0/16",
+      "172.19.0.0/16"
+    ]
+  },
+  "security": {
+    "security_plugin_enabled": true,
+    "http_tls_required": true,
+    "transport_mtls_required": true,
+    "hostname_verification_required": true,
+    "separate_admin_query_import_identities": true,
+    "photon_gateway_required": true,
+    "gateway_must_be_private": true,
+    "demo_certificates_allowed": false,
+    "public_opensearch_ports_allowed": false
+  },
+  "nodes": [
+    {
+      "name": "aos-maps-prod",
+      "private_ip": "10.77.40.10",
+      "failure_domain": "fsn1-dc24",
+      "status": "host_prepared",
+      "cluster_manager_eligible": true,
+      "data_capable": true,
+      "data_path": "/srv/aos/maps/opensearch"
+    },
+    {
+      "name": "pending-node-2",
+      "private_ip": null,
+      "failure_domain": null,
+      "status": "not_provisioned",
+      "cluster_manager_eligible": true,
+      "data_capable": true,
+      "data_path": null
+    },
+    {
+      "name": "pending-node-3",
+      "private_ip": null,
+      "failure_domain": null,
+      "status": "not_provisioned",
+      "cluster_manager_eligible": true,
+      "data_capable": true,
+      "data_path": null
+    }
+  ],
+  "gates": {
+    "node_inventory_verified": false,
+    "inter_node_connectivity_verified": false,
+    "tls_material_verified": false,
+    "security_roles_verified": false,
+    "gateway_isolation_verified": false,
+    "index_import_rehearsed": false,
+    "snapshot_restore_tested": false,
+    "production_approval_recorded": false
+  }
+}

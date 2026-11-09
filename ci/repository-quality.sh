@@ -34,6 +34,8 @@ done <"${CI_ROOT}/ci/service-matrix.txt"
 "${venv}/bin/python" "${CI_ROOT}/ci/validate_fresh_backend.py"
 "${venv}/bin/python" "${CI_ROOT}/ci/validate_monitoring.py" "${CI_ROOT}"
 "${venv}/bin/python" "${CI_ROOT}/ci/validate_deployment.py" "${CI_ROOT}"
+"${venv}/bin/python" "${CI_ROOT}/ci/validate_opensearch_plan.py"
+"${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_plan.py"
 
 (
 	cd "${CI_ROOT}"
