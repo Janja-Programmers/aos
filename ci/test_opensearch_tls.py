@@ -81,9 +81,9 @@ class TestOpenSearchTLS(unittest.TestCase):
 		extensions = cls.root / f"{name}.ext"
 		if dns and ip:
 			extensions.write_text(
-				f"basicConstraints=critical,CA:FALSE\n"
-				f"keyUsage=critical,digitalSignature\n"
-				f"extendedKeyUsage=serverAuth,clientAuth\n"
+				"basicConstraints=critical,CA:FALSE\n"
+				"keyUsage=critical,digitalSignature\n"
+				"extendedKeyUsage=serverAuth,clientAuth\n"
 				f"subjectAltName=DNS:{dns},IP:{ip}\n",
 				encoding="utf-8",
 			)
