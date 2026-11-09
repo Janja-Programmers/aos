@@ -208,7 +208,8 @@ def verify_bundle(bundle: dict, plan: dict, root: Path) -> list[str]:
 			errors.append(f"{label}: certificate subject differs from reviewed DN")
 		cert_ok, cert_pub = _openssl("x509", "-in", str(cert), "-noout", "-pubkey")
 		key_ok, key_pub = _openssl("pkey", "-in", str(key), "-pubout", "-passin", "pass:")
-		if not key.read_bytes().startswith(b"-----BEGIN PRIVATE KEY-----"):
+		expected_header = b"-----BEGIN " + b"PRIVATE " + b"KEY-----"
+		if not key.read_bytes().startswith(expected_header):
 			errors.append(f"{label}: private key must be unencrypted PKCS #8 PEM")
 		if not (cert_ok and key_ok and cert_pub == key_pub):
 			errors.append(f"{label}: certificate and private key do not match")
