@@ -24,11 +24,25 @@ class TestOpenSearchTLS(unittest.TestCase):
 		cls.temporary = tempfile.TemporaryDirectory(prefix="aos-tls-test-")
 		cls.root = Path(cls.temporary.name)
 		_run(
-			"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-			"-keyout", str(cls.root / "ca-key.pem"), "-out", str(cls.root / "ca.pem"),
-			"-days", "70", "-subj", "/CN=AOS-Test-CA",
-			"-addext", "basicConstraints=critical,CA:TRUE",
-			"-addext", "keyUsage=critical,keyCertSign,cRLSign",
+			"req",
+			"-x509",
+			"-newkey",
+			"ec",
+			"-pkeyopt",
+			"ec_paramgen_curve:P-256",
+			"-nodes",
+			"-keyout",
+			str(cls.root / "ca-key.pem"),
+			"-out",
+			str(cls.root / "ca.pem"),
+			"-days",
+			"70",
+			"-subj",
+			"/CN=AOS-Test-CA",
+			"-addext",
+			"basicConstraints=critical,CA:TRUE",
+			"-addext",
+			"keyUsage=critical,keyCertSign,cRLSign",
 		)
 		cls.plan = {
 			"schema_version": 1,
@@ -74,8 +88,18 @@ class TestOpenSearchTLS(unittest.TestCase):
 		cert = cls.root / f"{name}.pem"
 		subject = "security-admin" if name == "admin" else name
 		_run(
-			"req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-			"-keyout", str(key), "-out", str(csr), "-subj", f"/CN={subject}",
+			"req",
+			"-newkey",
+			"ec",
+			"-pkeyopt",
+			"ec_paramgen_curve:P-256",
+			"-nodes",
+			"-keyout",
+			str(key),
+			"-out",
+			str(csr),
+			"-subj",
+			f"/CN={subject}",
 		)
 		key.chmod(0o600)
 		extensions = cls.root / f"{name}.ext"
@@ -95,9 +119,21 @@ class TestOpenSearchTLS(unittest.TestCase):
 				encoding="utf-8",
 			)
 		_run(
-			"x509", "-req", "-in", str(csr), "-CA", str(cls.root / "ca.pem"),
-			"-CAkey", str(cls.root / "ca-key.pem"), "-CAcreateserial", "-out", str(cert),
-			"-days", str(days), "-extfile", str(extensions),
+			"x509",
+			"-req",
+			"-in",
+			str(csr),
+			"-CA",
+			str(cls.root / "ca.pem"),
+			"-CAkey",
+			str(cls.root / "ca-key.pem"),
+			"-CAcreateserial",
+			"-out",
+			str(cert),
+			"-days",
+			str(days),
+			"-extfile",
+			str(extensions),
 		)
 
 	def test_genuine_signed_certificate_bundle_passes(self) -> None:
