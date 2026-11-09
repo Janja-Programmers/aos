@@ -110,10 +110,8 @@ def check_inventory(bundle: dict, plan: dict) -> list[str]:
 def _openssl(*args: str) -> tuple[bool, str]:
 	"""Run OpenSSL without invoking a shell or echoing certificate contents on failure."""
 	try:
-		result = subprocess.run(
-			["openssl", *args], capture_output=True, text=True, check=False, timeout=15
-		)
-	except (OSError, subprocess.TimeoutExpired):
+		result = subprocess.run(["openssl", *args], capture_output=True, text=True, check=False, timeout=15)
+	except OSError, subprocess.TimeoutExpired:
 		return False, ""
 	return result.returncode == 0, result.stdout
 
