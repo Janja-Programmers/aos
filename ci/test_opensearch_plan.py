@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Contract tests for the fail-closed production Maps cluster inventory."""
+
 from __future__ import annotations
 
 import copy
@@ -28,9 +29,9 @@ class TestOpenSearchPlan(unittest.TestCase):
 		p = copy.deepcopy(BASE)
 		for index, node in enumerate(p["nodes"]):
 			node.update(
-				name=f"maps-node-{index+1}",
-				private_ip=f"10.77.40.{10+index}",
-				failure_domain=f"independent-domain-{index+1}",
+				name=f"maps-node-{index + 1}",
+				private_ip=f"10.77.40.{10 + index}",
+				failure_domain=f"independent-domain-{index + 1}",
 				data_path="/srv/aos/maps/opensearch",
 				status="verified",
 			)
@@ -40,11 +41,16 @@ class TestOpenSearchPlan(unittest.TestCase):
 	def test_rejects_insufficient_failure_domains(self):
 		p = copy.deepcopy(BASE)
 		for index, node in enumerate(p["nodes"]):
-			node.update(private_ip=f"10.77.40.{10+index}", failure_domain="same-rack",
-						data_path="/srv/aos/maps/opensearch", status="verified")
+			node.update(
+				private_ip=f"10.77.40.{10 + index}",
+				failure_domain="same-rack",
+				data_path="/srv/aos/maps/opensearch",
+				status="verified",
+			)
 		p["gates"] = {key: True for key in validator.REQUIRED_GATES}
-		self.assertIn("three independent failure domains have not been demonstrated",
-					  validator.check_readiness(p))
+		self.assertIn(
+			"three independent failure domains have not been demonstrated", validator.check_readiness(p)
+		)
 
 	def test_rejects_duplicate_private_ip(self):
 		p = copy.deepcopy(BASE)
