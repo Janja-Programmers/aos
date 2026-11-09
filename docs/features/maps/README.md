@@ -104,6 +104,14 @@ The canonical geocoder is self-hosted Photon. AOS owns the public API and normal
 
 Photon runs as stateless application replicas against an external OpenSearch 3.8.0 cluster. The repository pins Photon 1.2.0 with a verified JAR SHA-256 and a digest-pinned JRE base image. Operators must independently verify the artifact checksum before changing the pinned Photon release.
 
+#### Production OpenSearch node template (non-deploying)
+
+`infra/maps/opensearch/opensearch.node.yml.template` records the reviewed OpenSearch 3.8.0 node settings and remains **non-deployable** by design. It contains unresolved private node identity/address, three private seed DNS identities, three exact transport node certificate DNs, and a separate administrator certificate DN. Never substitute guessed peer addresses or reuse administrator certificates as node certificates. Node certificate SANs must match the approved private peer DNS names; private DNS, host firewall allowlists, and provider VLAN reachability require independent verification.
+
+The template enforces the Security plugin, authenticated REST-layer HTTPS, transport mTLS with hostname verification, custom certificate paths relative to the OpenSearch config directory, memory locking, private address binding, and separate three-node discovery. Node certificates must have both appropriate client and server TLS usages unless a separately reviewed configuration enables distinct transport certificates. The REST authentication roles, import credentials, cluster-manager bootstrap, Docker host/bridge networking, JVM sizing, data-directory ownership, certificate distribution, snapshots, and Photon gateway are separate deliverables. This file is **not** a Compose manifest, cannot create certificate material, and does not authorize service startup.
+
+For a brand-new cluster, `cluster.initial_cluster_manager_nodes` is a *one-time bootstrap* setting. It is deliberately absent from the steady-state template; operators must execute a separately approved initial-cluster bootstrap and remove that setting afterward. Never use `discovery.type: single-node` to bypass missing production peers. Check the non-deploying template with `python3 ci/validate_opensearch_node_template.py`; policy and negative-case tests run in repository CI. Even a passing template check does not replace `python3 ci/validate_opensearch_plan.py --require-ready`, live certificate and network evidence, or production deployment approval.
+
 Nominatim is not a second primary geocoder. It may be enabled as an operator-controlled fallback and/or maintained as an import/update dependency. It is disabled as runtime fallback by default.
 
 #### Routing

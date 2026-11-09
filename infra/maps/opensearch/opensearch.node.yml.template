@@ -1,0 +1,39 @@
+# NON-DEPLOYABLE template. Must be rendered only after independent readiness approval.
+# Placeholders are deliberate; do not run OpenSearch with this file.
+# One-time cluster.initial_cluster_manager_nodes is intentionally excluded.
+cluster.name: photon
+node.name: "__AOS_NODE_NAME__"
+node.roles:
+  - cluster_manager
+  - data
+  - ingest
+network.bind_host: "__AOS_NODE_PRIVATE_IP__"
+network.publish_host: "__AOS_NODE_PRIVATE_IP__"
+http.port: 9200
+transport.port: 9300
+discovery.seed_hosts:
+  - "__AOS_NODE_1_FQDN__:9300"
+  - "__AOS_NODE_2_FQDN__:9300"
+  - "__AOS_NODE_3_FQDN__:9300"
+path.data: /usr/share/opensearch/data
+bootstrap.memory_lock: true
+action.destructive_requires_name: true
+plugins.security.disabled: false
+plugins.security.allow_unsafe_democertificates: false
+plugins.security.allow_default_init_securityindex: false
+plugins.security.ssl.transport.enabled: true
+plugins.security.ssl.transport.pemcert_filepath: tls/node.pem
+plugins.security.ssl.transport.pemkey_filepath: tls/node-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: tls/ca.pem
+transport.ssl.enforce_hostname_verification: true
+transport.ssl.resolve_hostname: true
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: tls/node.pem
+plugins.security.ssl.http.pemkey_filepath: tls/node-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: tls/ca.pem
+plugins.security.nodes_dn:
+  - "__AOS_NODE_1_CERT_DN__"
+  - "__AOS_NODE_2_CERT_DN__"
+  - "__AOS_NODE_3_CERT_DN__"
+plugins.security.authcz.admin_dn:
+  - "__AOS_ADMIN_CERT_DN__"
