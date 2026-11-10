@@ -78,6 +78,12 @@ def _request(
 	try:
 		with urllib.request.urlopen(request, context=context, timeout=15) as response:
 			status = response.status
+			if status == 200 and path in {"/_bulk", "/photon/_count"}:
+				data = json.loads(response.read(1024 * 1024))
+				if path == "/_bulk" and data.get("errors") is not False:
+					raise RuntimeError("synthetic bulk indexing had document failures")
+				if path == "/photon/_count" and data.get("count", 0) < 1:
+					raise RuntimeError("synthetic document was not visible")
 	except urllib.error.HTTPError as exc:
 		status = exc.code
 		exc.close()
