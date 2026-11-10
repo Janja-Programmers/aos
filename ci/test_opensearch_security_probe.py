@@ -62,9 +62,7 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		self.assertNotIn("allow_unsafe_democertificates", node)
 
 	def test_probe_roles_limit_indexes_and_actions(self) -> None:
-		roles = yaml.safe_load(
-			(self.path / "bootstrap/roles.yml").read_text(encoding="utf-8")
-		)
+		roles = yaml.safe_load((self.path / "bootstrap/roles.yml").read_text(encoding="utf-8"))
 		self.assertEqual(set(roles), {"_meta", "aos_probe_query", "aos_probe_import"})
 		for name in ("aos_probe_query", "aos_probe_import"):
 			role = roles[name]
@@ -87,18 +85,14 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		self.assertNotIn("indices:data/write/index", query["index_permissions"][0]["allowed_actions"])
 
 	def test_user_role_mapping_is_exact_not_wildcard(self) -> None:
-		mapping = yaml.safe_load(
-			(self.path / "bootstrap/roles_mapping.yml").read_text(encoding="utf-8")
-		)
+		mapping = yaml.safe_load((self.path / "bootstrap/roles_mapping.yml").read_text(encoding="utf-8"))
 		self.assertEqual(mapping["aos_probe_query"]["users"], ["aos-probe-reader"])
 		self.assertEqual(mapping["aos_probe_import"]["users"], ["aos-probe-importer"])
 		self.assertEqual(mapping["aos_probe_query"]["backend_roles"], [])
 		self.assertEqual(mapping["aos_probe_import"]["hosts"], [])
 
 	def test_password_hashes_are_not_plaintext_and_not_shared(self) -> None:
-		config = yaml.safe_load(
-			(self.path / "bootstrap/internal_users.yml").read_text(encoding="utf-8")
-		)
+		config = yaml.safe_load((self.path / "bootstrap/internal_users.yml").read_text(encoding="utf-8"))
 		self.assertEqual(config["aos-probe-reader"]["hash"], FAKE_READER_HASH)
 		self.assertEqual(config["aos-probe-importer"]["hash"], FAKE_IMPORTER_HASH)
 		self.assertNotEqual(config["aos-probe-reader"]["hash"], config["aos-probe-importer"]["hash"])
@@ -139,10 +133,16 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 			self.assertNotIn(forbidden, code)
 
 	def test_client_can_only_target_constant_paths(self) -> None:
-		self.assertTrue({
-			"/_cluster/health", "/photon/_refresh", "/photon/_mapping",
-			"/photon/_search", "/photon/_stats", "/_bulk",
-		}.issubset(ROUTES))
+		self.assertTrue(
+			{
+				"/_cluster/health",
+				"/photon/_refresh",
+				"/photon/_mapping",
+				"/photon/_search",
+				"/photon/_stats",
+				"/_bulk",
+			}.issubset(ROUTES)
+		)
 		self.assertNotIn("/_cat/indices/*", ROUTES)
 		self.assertNotIn("/.opendistro_security", ROUTES)
 
