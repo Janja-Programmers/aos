@@ -68,10 +68,24 @@ class TestPhotonGatewayExperiment(unittest.TestCase):
 		for cert, key in ((cls.cert, cls.key), (cls.untrusted, cls.untrusted_key)):
 			result = subprocess.run(
 				[
-					"openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
-					"ec_paramgen_curve:P-256", "-nodes", "-keyout", str(key),
-					"-out", str(cert), "-days", "2", "-subj", "/CN=synthetic-test",
-					"-addext", "subjectAltName=IP:127.0.0.1",
+					"openssl",
+					"req",
+					"-x509",
+					"-newkey",
+					"ec",
+					"-pkeyopt",
+					"ec_paramgen_curve:P-256",
+					"-nodes",
+					"-keyout",
+					str(key),
+					"-out",
+					str(cert),
+					"-days",
+					"2",
+					"-subj",
+					"/CN=synthetic-test",
+					"-addext",
+					"subjectAltName=IP:127.0.0.1",
 				],
 				check=False,
 				capture_output=True,
@@ -140,9 +154,9 @@ class TestPhotonGatewayExperiment(unittest.TestCase):
 		self.assertEqual(len(self.upstream.observed), 1)
 		self.assertEqual(self.upstream.observed[0]["authorization"], SYNTHETIC_AUTH)
 		self.assertIsNone(self.upstream.observed[0]["client_header"])
-		self.assertEqual(self.events, [
-			{"method": "GET", "path_template": "/photon/_mapping", "status_class": "2xx"}
-		])
+		self.assertEqual(
+			self.events, [{"method": "GET", "path_template": "/photon/_mapping", "status_class": "2xx"}]
+		)
 
 	def test_post_search_only_with_bounded_json_body(self) -> None:
 		body = b'{"query":{"match_all":{}}}'
@@ -159,7 +173,12 @@ class TestPhotonGatewayExperiment(unittest.TestCase):
 		self.assertEqual(len(self.upstream.observed), 1)
 
 	def test_unapproved_refresh_is_denied_not_emulated(self) -> None:
-		self.assertEqual(self.request("POST", "/photon/_refresh", body=b"{}", headers={"Content-Type": "application/json"})[0], 403)
+		self.assertEqual(
+			self.request(
+				"POST", "/photon/_refresh", body=b"{}", headers={"Content-Type": "application/json"}
+			)[0],
+			403,
+		)
 		self.assertEqual(self.upstream.observed, [])
 
 	def test_write_delete_admin_and_other_indices_are_denied(self) -> None:
@@ -185,8 +204,11 @@ class TestPhotonGatewayExperiment(unittest.TestCase):
 
 	def test_encoded_query_and_path_confusion_are_rejected(self) -> None:
 		for path in (
-			"/photon/%5fsearch", "/photon/../photon/_mapping", "//photon/_mapping",
-			"/photon/_mapping?token=test", "/_cluster/health?wait_for_status=red",
+			"/photon/%5fsearch",
+			"/photon/../photon/_mapping",
+			"//photon/_mapping",
+			"/photon/_mapping?token=test",
+			"/_cluster/health?wait_for_status=red",
 		):
 			with self.subTest(path=path):
 				self.assertIn(self.request("GET", path)[0], (400, 403))
@@ -194,14 +216,18 @@ class TestPhotonGatewayExperiment(unittest.TestCase):
 
 	def test_rejects_untrusted_or_nonloopback_upstream(self) -> None:
 		for url in (
-			"http://127.0.0.1:9200", "https://example.com:9200", "https://0.0.0.0:9200",
+			"http://127.0.0.1:9200",
+			"https://example.com:9200",
+			"https://0.0.0.0:9200",
 			"https://127.0.0.1:9200/other",
 		):
 			with self.subTest(url=url):
 				with self.assertRaises(ValueError):
 					make_experiment_handler(
-						upstream_url=url, trust_certificate=self.cert,
-						upstream_authorization=SYNTHETIC_AUTH, observations=[],
+						upstream_url=url,
+						trust_certificate=self.cert,
+						upstream_authorization=SYNTHETIC_AUTH,
+						observations=[],
 					)
 
 	def test_untrusted_tls_certificate_is_rejected(self) -> None:
@@ -236,7 +262,11 @@ class TestPhotonGatewayExperiment(unittest.TestCase):
 
 	def test_oversized_request_and_bad_content_type_fail_before_upstream(self) -> None:
 		self.assertEqual(
-			self.request("POST", "/photon/_search", headers={"Content-Type": "application/json", "Content-Length": "70000"})[0],
+			self.request(
+				"POST",
+				"/photon/_search",
+				headers={"Content-Type": "application/json", "Content-Length": "70000"},
+			)[0],
 			413,
 		)
 		self.assertEqual(self.request("POST", "/photon/_search", body=b"abc")[0], 415)
