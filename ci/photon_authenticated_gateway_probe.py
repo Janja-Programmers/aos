@@ -64,7 +64,6 @@ def sanitized_gateway_event(
 	return event
 
 
-
 def accepted_route(phase: str, method: str, target: str) -> tuple[bool, str]:
 	"""Fail closed on non-canonical paths, unobserved methods and ambiguous queries."""
 	if phase not in {"import", "serve"} or not target.startswith("/") or target.startswith("//"):
