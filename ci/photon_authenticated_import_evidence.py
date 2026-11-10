@@ -40,6 +40,8 @@ def direct_head_status(path: Path) -> int:
 		if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 2048:
 			raise ImportEvidenceFailure("missing_or_oversized_direct_control")
 		control = json.loads(path.read_text(encoding="utf-8"))
+	except ImportEvidenceFailure:
+		raise
 	except (OSError, UnicodeError, ValueError) as exc:
 		raise ImportEvidenceFailure("unreadable_direct_control") from exc
 	if not isinstance(control, dict) or set(control) != {
