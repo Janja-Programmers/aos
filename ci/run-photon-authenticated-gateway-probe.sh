@@ -317,7 +317,6 @@ for request in "DELETE /photon" "PUT /photon" "POST /_bulk" "GET /_plugins/_secu
 	[[ "$status" == "403" ]] || fail "serving gateway admitted an unapproved route"
 done
 
-
 stop_gateway serve
 
 python3 - "$REPORT" <<'PY'
@@ -355,7 +354,7 @@ for phase in ("import", "serve"):
             assert type(status) is int and 100 <= status <= 599
             assert f"{status // 100}xx" == item["status_class"]
         assert item["route"] in {
-            "unclassified", "/__probe_ready", "/_cluster/health",
+            "unclassified", "__probe_ready", "/_cluster/health",
             "/photon", "/photon/_mapping", "/photon/_settings",
             "/_bulk", "/photon/_refresh", "/photon/_search",
             "/photon/_count", "/photon/_stats",
