@@ -45,6 +45,23 @@ SENSITIVE_HEADERS = frozenset(
 	{"authorization", "proxy-authorization", "cookie", "expect", "upgrade", "trailer", "te"}
 )
 BODY_TYPES = frozenset({"application/json", "application/x-ndjson"})
+SAFE_HTTP_ROUTES = frozenset(route for _, route in SERVING | IMPORT)
+
+
+def sanitized_gateway_event(
+	phase: str, method: str, route: str, status: int, forwarded: bool
+) -> dict[str, str | int | bool]:
+	"""Expose exact status only for reviewed forwarded operations; no raw targets."""
+	event: dict[str, str | int | bool] = {
+		"phase": phase,
+		"method": method if method in {"GET", "POST", "PUT", "DELETE", "HEAD"} else "other",
+		"route": route,
+		"status_class": f"{status // 100}xx",
+		"forwarded": forwarded,
+	}
+	if forwarded and route in SAFE_HTTP_ROUTES and type(status) is int and 100 <= status <= 599:
+		event["http_status"] = status
+	return event
 
 
 def accepted_route(phase: str, method: str, target: str) -> tuple[bool, str]:
@@ -96,15 +113,7 @@ def make_handler(
 		def _event(self, route: str, status: int, forwarded: bool) -> None:
 			print(
 				json.dumps(
-					{
-						"phase": phase,
-						"method": self.command
-						if self.command in {"GET", "POST", "PUT", "DELETE", "HEAD"}
-						else "other",
-						"route": route,
-						"status_class": f"{status // 100}xx",
-						"forwarded": forwarded,
-					},
+					sanitized_gateway_event(phase, self.command, route, status, forwarded),
 					sort_keys=True,
 				),
 				flush=True,
