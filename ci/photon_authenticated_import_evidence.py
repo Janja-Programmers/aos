@@ -34,7 +34,40 @@ class ImportEvidenceFailure(ValueError):
 	"""A source-controlled error code; never embed untrusted evidence."""
 
 
-def validate_import(path: Path) -> None:
+def direct_head_status(path: Path) -> int:
+	"""Validate a small, exact-schema TLS-authenticated direct control result."""
+	try:
+		if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 2048:
+			raise ImportEvidenceFailure("missing_or_oversized_direct_control")
+		control = json.loads(path.read_text(encoding="utf-8"))
+	except (OSError, UnicodeError, ValueError) as exc:
+		raise ImportEvidenceFailure("unreadable_direct_control") from exc
+	if not isinstance(control, dict) or set(control) != {
+		"stage",
+		"actor",
+		"method",
+		"route",
+		"http_status",
+		"status_class",
+		"tls_peer_trust_and_hostname",
+	}:
+		raise ImportEvidenceFailure("invalid_direct_control")
+	status = control["http_status"]
+	if (
+		control["stage"] != "head"
+		or control["actor"] != "importer"
+		or control["method"] != "HEAD"
+		or control["route"] != "/photon"
+		or control["tls_peer_trust_and_hostname"] != "verified"
+		or type(status) is not int
+		or not 100 <= status <= 599
+		or control["status_class"] != f"{status // 100}xx"
+	):
+		raise ImportEvidenceFailure("invalid_direct_control")
+	return status
+
+
+def validate_import(path: Path, direct_path: Path) -> None:
 	try:
 		if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 131072:
 			raise ImportEvidenceFailure("missing_or_oversized_evidence")
@@ -81,6 +114,13 @@ def validate_import(path: Path) -> None:
 				successes.add((method, route))
 		elif "http_status" in event:
 			raise ImportEvidenceFailure("unforwarded_status_disclosed")
+	direct_status = direct_head_status(direct_path)
+	if len(index_statuses) != 1:
+		raise ImportEvidenceFailure("missing_gateway_index_status")
+	if index_statuses[0] != direct_status:
+		raise ImportEvidenceFailure("direct_gateway_index_status_mismatch")
+	if direct_status == 403:
+		raise ImportEvidenceFailure("direct_and_gateway_index_exists_denied")
 	if index_statuses != [404]:
 		raise ImportEvidenceFailure("unexpected_initial_index_status")
 	if REQUIRED - successes:
@@ -88,11 +128,11 @@ def validate_import(path: Path) -> None:
 
 
 def main() -> int:
-	if len(sys.argv) != 2:
-		print("import_trace_failure=missing_evidence_argument", file=sys.stderr)
+	if len(sys.argv) != 3:
+		print("import_trace_failure=missing_direct_control_argument", file=sys.stderr)
 		return 2
 	try:
-		validate_import(Path(sys.argv[1]))
+		validate_import(Path(sys.argv[1]), Path(sys.argv[2]))
 	except ImportEvidenceFailure as exc:
 		print(f"import_trace_failure={exc}", file=sys.stderr)
 		return 1
