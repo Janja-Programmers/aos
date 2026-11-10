@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_disposable_photon_wire_probe:
+        description: "Run isolated Photon/OpenSearch request capture (CI-only, no published ports)"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -449,7 +455,7 @@ jobs:
   infrastructure-validation:
     name: infrastructure-validation
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -474,6 +480,23 @@ jobs:
           name: infrastructure-validation
           path: ${{ runner.temp }}/aos-artifacts/infrastructure
           if-no-files-found: error
+          retention-days: 14
+      - name: Run opt-in disposable Photon/OpenSearch wire experiment
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_photon_wire_probe == true
+        env:
+          AOS_PROBE_CONFIRM: "YES"
+        run: |
+          set -Eeuo pipefail
+          # Changes only this ephemeral GitHub-hosted CI runner.
+          sudo sysctl -w vm.max_map_count=262144
+          bash ci/run-photon-wire-probe.sh
+      - name: Upload sanitized disposable Photon wire report
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_photon_wire_probe == true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: photon-disposable-wire-evidence
+          path: ${{ runner.temp }}/aos-artifacts/photon-wire
+          if-no-files-found: warn
           retention-days: 14
 
   required-gate:
