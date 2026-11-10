@@ -111,11 +111,7 @@ def _summarize_importer_roles(payload: bytes) -> dict[str, bool]:
 		if not isinstance(document, dict):
 			raise ValueError("invalid authinfo object")
 		roles = document.get("roles")
-		if (
-			not isinstance(roles, list)
-			or len(roles) > 64
-			or any(not isinstance(role, str) for role in roles)
-		):
+		if not isinstance(roles, list) or len(roles) > 64 or any(not isinstance(role, str) for role in roles):
 			raise ValueError("invalid roles")
 	except (ValueError, UnicodeError) as exc:
 		raise ProbeCheckFailure("invalid importer authinfo") from exc
@@ -123,9 +119,7 @@ def _summarize_importer_roles(payload: bytes) -> dict[str, bool]:
 		"correct_importer_identity": document.get("user_name") == "aos-probe-importer",
 		"importer_role_present": "aos_probe_import" in roles,
 		"query_role_absent": "aos_probe_query" not in roles,
-		"admin_roles_absent": not bool(
-			{"all_access", "security_rest_api_access"} & set(roles)
-		),
+		"admin_roles_absent": not bool({"all_access", "security_rest_api_access"} & set(roles)),
 	}
 
 
@@ -265,9 +259,7 @@ def run(stage: str) -> dict:
 			"admin_roles_absent": True,
 		}:
 			raise ProbeCheckFailure("importer role mapping")
-		precreate_exists = _request(
-			"HEAD", "/photon", actor="importer", password=importer_password
-		)
+		precreate_exists = _request("HEAD", "/photon", actor="importer", password=importer_password)
 		if precreate_exists not in {403, 404}:
 			raise ProbeCheckFailure("pre-create index existence response", 404, precreate_exists)
 		_must(
@@ -283,9 +275,7 @@ def run(stage: str) -> dict:
 		)
 		# The existing synthetic index creation is the ONLY test write before
 		# this second HEAD. No real Photon process shares this disposable node.
-		postcreate_exists = _request(
-			"HEAD", "/photon", actor="importer", password=importer_password
-		)
+		postcreate_exists = _request("HEAD", "/photon", actor="importer", password=importer_password)
 		if postcreate_exists not in {200, 403}:
 			raise ProbeCheckFailure("post-create index existence response", 200, postcreate_exists)
 		_must(
