@@ -2,7 +2,6 @@
   "schema_version": 1,
   "purpose": "Source-evidenced Photon 1.2.0 compatibility inventory only; no live wire traces, new roles, or deployable gateway.",
   "photon_release": "1.2.0",
-  "photon_jar_sha256": "3455a6c2c9828393c2506d23540015b3b220cf00f4a9bb2c39e8007971cbe8c7",
   "upstream_source": "komoot/photon refs/tags/1.2.0",
   "opensearch_version": "3.8.0",
   "transport": {
@@ -174,5 +173,6 @@
     "isolated_import_operations_verified": false,
     "private_http_to_verified_https_gateway_verified": false,
     "gateway_credential_isolation_verified": false
-  }
+  },
+  "artifact_digest_source": "infra/maps/photon/Dockerfile:ARG PHOTON_JAR_SHA256"
 }
