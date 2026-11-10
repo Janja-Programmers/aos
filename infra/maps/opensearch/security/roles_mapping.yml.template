@@ -1,0 +1,21 @@
+# NON-DEPLOYABLE REVIEW TEMPLATE. Placeholders must never map to live users.
+# Distinct identities are provisioned out of band and reviewed independently.
+_meta:
+  type: rolesmapping
+  config_version: 2
+aos_photon_query:
+  reserved: false
+  hidden: false
+  users:
+    - __AOS_PHOTON_QUERY_USER__
+  backend_roles: []
+  and_backend_roles: []
+  hosts: []
+aos_photon_import:
+  reserved: false
+  hidden: false
+  users:
+    - __AOS_PHOTON_IMPORT_USER__
+  backend_roles: []
+  and_backend_roles: []
+  hosts: []
