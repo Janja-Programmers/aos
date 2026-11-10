@@ -217,6 +217,16 @@ Independent source inspection of the upstream `opensearch-project/security` tag 
 
 This changes **only** the non-deploying disposable test configuration. Existing OpenSearch production RBAC templates, pinned images, query/import roles, authentication checks, TLS hostname validation, release gates, staging and production infrastructure stay unchanged. After PR review, full green CI and merge, repeat the existing `run_disposable_opensearch_security_probe` manual checkbox on `main`. Inspect the new sanitized result before concluding Security-enabled authorization or end-to-end Photon gateway compatibility has passed. Other bootstrap causes may still remain.
 
+#### SecurityAdmin 3.8 additional required nodesdn file (disposable probe)
+
+The next manually opted-in [OpenSearch Security run #42815708245](https://github.com/Janja-Programmers/aos/actions/runs/42815708245), using merged PR #44, **still failed** during `securityadmin.sh -cd` with `bootstrap_failure_category=bootstrap_files_unavailable`. The preflight added by PR #44 passed (six configuration YAML files and certificate files were readable), but no Security role verification occurred and no Security evidence artifact was produced.
+
+A follow-up inspection of the exact upstream `opensearch-project/security` **3.8.0.0** sources found a remaining defect in the disposable config: `SecurityAdmin.upload()` calls `uploadFile(..., "nodesdn", ..., true)`, but `uploadFile()` **unconditionally calls `ConfigHelper.fromYamlFile()` before** the empty-if-missing fallback can run. `ConfigHelper.fromYamlFile()` opens a `FileReader`. Thus the absence of `nodes_dn.yml` can fail directory bootstrap even though the later reader has an empty-value fallback. The PR #44 generator still omitted this file; its preflight did not check it. The exact contents of the failed bootstrap transcript were intentionally not retained, so this remains a strong source-derived explanation rather than a proven unique runtime cause.
+
+`ci/prepare_opensearch_security_probe.py` now generates an **empty version-2** `nodes_dn.yml` with only `_meta.type: nodesdn`, without any additional trust DNs, users, permissions or roles. The disposable OpenSearch server's node certificate DN stays explicitly constrained in its `opensearch.yml`; no production node or RBAC configuration changes. `ci/run-opensearch-security-probe.sh` preflights the seventh required YAML inside the bootstrap helper. Existing offline tests enforce the typed file, empty resource mapping, and isolation from the serving node. No raw bootstrap output or certificate material is logged or uploaded.
+
+After independent code review, green PR CI and merge, manually repeat Actions → CI → `main` → select `run_disposable_opensearch_security_probe`. Only a successful Security-enabled test producing authenticated 200 and denied 401/403 outcomes can establish the next security milestone. Production readiness, the final Photon gateway and three-node OpenSearch cluster remain blocked.
+
 Nominatim is not a second primary geocoder. It may be enabled as an operator-controlled fallback and/or maintained as an import/update dependency. It is disabled as runtime fallback by default.
 
 #### Routing
