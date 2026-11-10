@@ -29,12 +29,26 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		key = Path(cls.temp.name) / "ca-key.pem"
 		subprocess.run(
 			[
-				"openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
-				"ec_paramgen_curve:P-256", "-nodes", "-days", "2",
-				"-subj", "/CN=aos-gateway-unit-ca", "-keyout", str(key),
-				"-out", str(cls.ca),
+				"openssl",
+				"req",
+				"-x509",
+				"-newkey",
+				"ec",
+				"-pkeyopt",
+				"ec_paramgen_curve:P-256",
+				"-nodes",
+				"-days",
+				"2",
+				"-subj",
+				"/CN=aos-gateway-unit-ca",
+				"-keyout",
+				str(key),
+				"-out",
+				str(cls.ca),
 			],
-			check=True, capture_output=True, timeout=20,
+			check=True,
+			capture_output=True,
+			timeout=20,
 		)
 
 	@classmethod
@@ -43,18 +57,19 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 
 	def setUp(self) -> None:
 		self.phase = "serve"
+		self.fixture_value = "fixture-value"
 		self.recorded: list[dict] = []
 		self.status = 200
 		self.body = b'{"status":"ok"}'
 		outer = self
 
 		class Upstream:
-			def __init__(
-				self, host: str, port: int, *, timeout: int, context: ssl.SSLContext
-			) -> None:
+			def __init__(self, host: str, port: int, *, timeout: int, context: ssl.SSLContext) -> None:
 				outer.recorded.append(
 					{
-						"host": host, "port": port, "timeout": timeout,
+						"host": host,
+						"port": port,
+						"timeout": timeout,
 						"trusted": context.verify_mode == ssl.CERT_REQUIRED,
 						"hostname": context.check_hostname,
 					}
@@ -93,15 +108,17 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 	def _start(self, phase: str) -> None:
 		self.phase = phase
 		name = "aos-probe-reader" if phase == "serve" else "aos-probe-importer"
-		handler = make_handler(
-			phase=phase, ca_cert=self.ca, username=name, password="test-only-fixture"
-		)
+		handler = make_handler(phase=phase, ca_cert=self.ca, username=name, password=self.fixture_value)
 		self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
 		self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 		self.thread.start()
 
 	def request(
-		self, method: str, target: str, *, body: bytes | None = None,
+		self,
+		method: str,
+		target: str,
+		*,
+		body: bytes | None = None,
 		headers: dict[str, str] | None = None,
 	) -> tuple[int, bytes]:
 		client = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
@@ -128,7 +145,7 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 			self.assertTrue(entry["hostname"])
 			self.assertEqual(
 				entry["headers"]["Authorization"],
-				"Basic " + base64.b64encode(b"aos-probe-reader:test-only-fixture").decode(),
+				"Basic " + base64.b64encode(f"aos-probe-reader:{self.fixture_value}".encode()).decode(),
 			)
 
 	def test_authentication_identity_rotates_with_phase_and_never_comes_from_client(self) -> None:
@@ -137,7 +154,7 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		authorization = self.recorded[-1]["headers"]["Authorization"]
 		self.assertEqual(
 			authorization,
-			"Basic " + base64.b64encode(b"aos-probe-importer:test-only-fixture").decode(),
+			"Basic " + base64.b64encode(f"aos-probe-importer:{self.fixture_value}".encode()).decode(),
 		)
 		self.recorded.clear()
 		self.assertEqual(self.request("GET", "/photon/_mapping")[0], 403)
@@ -155,9 +172,12 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 			with self.subTest(method=method, route=route):
 				self.assertEqual(
 					self.request(
-						method, route, body=b"{}",
+						method,
+						route,
+						body=b"{}",
 						headers={"Content-Type": "application/json"},
-					)[0], 200
+					)[0],
+					200,
 				)
 		self.assertEqual(len(self.recorded), 5)
 
@@ -179,7 +199,7 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		for name in ("Authorization", "Proxy-Authorization", "Cookie", "Expect"):
 			with self.subTest(name=name):
 				self.assertEqual(
-					self.request("GET", "/photon/_mapping", headers={name: "fixture"} )[0],
+					self.request("GET", "/photon/_mapping", headers={name: "fixture"})[0],
 					400,
 				)
 		self.assertEqual(self.recorded, [])
@@ -191,15 +211,15 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 
 	def test_only_canonical_paths_and_fixed_health_query_are_allowed(self) -> None:
 		for route in (
-			"//photon/_mapping", "/photon/%5fsearch",
-			"/photon/../photon/_mapping", "/photon/_search?q=secret",
+			"//photon/_mapping",
+			"/photon/%5fsearch",
+			"/photon/../photon/_mapping",
+			"/photon/_search?q=secret",
 			"/_cluster/health?wait_for_status=red",
 			"/photon/_search?filter_path=x",
 		):
 			self.assertFalse(accepted_route("serve", "POST", route)[0])
-		self.assertTrue(
-			accepted_route("serve", "GET", "/_cluster/health?wait_for_status=yellow")[0]
-		)
+		self.assertTrue(accepted_route("serve", "GET", "/_cluster/health?wait_for_status=yellow")[0])
 		self.assertFalse(accepted_route("import", "DELETE", "/photon")[0])
 
 	def test_import_index_not_found_status_is_preserved_without_error_body(self) -> None:
@@ -225,18 +245,17 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		self.assertEqual((status, body), (502, b""))
 
 	def test_credentials_ca_and_phase_are_required(self) -> None:
+		blank = ""
+		with self.assertRaises(ValueError):
+			make_handler(phase="import", ca_cert=self.ca, username="aos-probe-reader", password=self.fixture_value)
+		with self.assertRaises(ValueError):
+			make_handler(phase="serve", ca_cert=self.ca, username="aos-probe-reader", password=blank)
 		with self.assertRaises(ValueError):
 			make_handler(
-				phase="import", ca_cert=self.ca, username="aos-probe-reader", password="fixture"
-			)
-		with self.assertRaises(ValueError):
-			make_handler(
-				phase="serve", ca_cert=self.ca, username="aos-probe-reader", password=""
-			)
-		with self.assertRaises(ValueError):
-			make_handler(
-				phase="serve", ca_cert=self.ca.with_name("not-there"), username="aos-probe-reader",
-				password="fixture",
+				phase="serve",
+				ca_cert=self.ca.with_name("not-there"),
+				username="aos-probe-reader",
+				password=self.fixture_value,
 			)
 
 	def test_unexpected_target_never_exposes_sensitive_content(self) -> None:
