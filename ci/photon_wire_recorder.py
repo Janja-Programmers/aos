@@ -66,7 +66,9 @@ def allowed(phase: str, method: str, target: str) -> bool:
 	path = urlsplit(target).path
 	if any(segment in {".", ".."} for segment in path.split("/")):
 		return False
-	if path not in {"/", "/_cluster/health", "/_bulk"} and not (path == "/photon" or path.startswith("/photon/")):
+	if path not in {"/", "/_cluster/health", "/_bulk"} and not (
+		path == "/photon" or path.startswith("/photon/")
+	):
 		return False
 	if phase == "import":
 		return method in {"GET", "POST", "PUT", "DELETE", "HEAD"}
@@ -116,7 +118,9 @@ def make_handler(phase: str) -> type[BaseHTTPRequestHandler]:
 				json.dumps(
 					{
 						"phase": phase,
-						"method": self.command if self.command in {"GET", "POST", "PUT", "DELETE", "HEAD"} else "other",
+						"method": self.command
+						if self.command in {"GET", "POST", "PUT", "DELETE", "HEAD"}
+						else "other",
 						"route": route,
 						"status_class": f"{status // 100}xx",
 						"forwarded": forwarded,
@@ -160,7 +164,7 @@ def make_handler(phase: str) -> type[BaseHTTPRequestHandler]:
 						raise ValueError("incomplete body")
 				else:
 					body = b""
-			except (ValueError, OSError):
+			except ValueError, OSError:
 				self._respond(413, route=route, forwarded=False)
 				return
 
@@ -179,7 +183,7 @@ def make_handler(phase: str) -> type[BaseHTTPRequestHandler]:
 					self._respond(502, route=route, forwarded=True)
 				else:
 					self._respond(response.status, payload, route=route, forwarded=True)
-			except (OSError, http.client.HTTPException, TimeoutError):
+			except OSError, http.client.HTTPException, TimeoutError:
 				self._respond(502, route=route, forwarded=True)
 			finally:
 				connection.close()
