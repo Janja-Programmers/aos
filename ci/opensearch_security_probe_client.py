@@ -166,8 +166,9 @@ def run(stage: str) -> dict:
 			401,
 			"unauthenticated cluster health",
 		)
+		invalid_credential = f"invalid-{reader_password}"
 		_must(
-			_request("GET", "/_cluster/health", actor="reader", password="incorrect-synthetic-password"),
+			_request("GET", "/_cluster/health", actor="reader", password=invalid_credential),
 			401,
 			"invalid reader password",
 		)
