@@ -20,9 +20,7 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 		probe.STATUS_EVENTS.clear()
 
 	def test_import_index_creation_reports_exact_safe_status(self) -> None:
-		probe.STATUS_EVENTS.append(
-			{"actor": "importer", "method": "PUT", "route": "/photon", "status": 403}
-		)
+		probe.STATUS_EVENTS.append({"actor": "importer", "method": "PUT", "route": "/photon", "status": 403})
 		with self.assertRaises(probe.ProbeCheckFailure) as caught:
 			probe._must(403, 200, "restricted importer index creation")
 		report = json.loads(probe.safe_failure_report("seed", caught.exception))
@@ -122,9 +120,7 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 			patch.object(
 				probe,
 				"run",
-				side_effect=probe.ProbeCheckFailure(
-					"restricted importer index creation", 200, 403
-				),
+				side_effect=probe.ProbeCheckFailure("restricted importer index creation", 200, 403),
 			),
 			redirect_stdout(out),
 			redirect_stderr(err),
@@ -134,9 +130,7 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 		self.assertEqual(out.getvalue(), "")
 		line = err.getvalue().strip()
 		self.assertTrue(line.startswith("security_probe_failure="))
-		self.assertEqual(
-			json.loads(line.removeprefix("security_probe_failure="))["actual_http"], 403
-		)
+		self.assertEqual(json.loads(line.removeprefix("security_probe_failure="))["actual_http"], 403)
 
 	def test_unexpected_python_or_transport_error_stays_redacted(self) -> None:
 		out, err = io.StringIO(), io.StringIO()
