@@ -142,6 +142,14 @@ def make_handler(phase: str) -> type[BaseHTTPRequestHandler]:
 			self._event(route, status, forwarded)
 
 		def _handle(self) -> None:
+			# Dedicated readiness path never reaches OpenSearch or trace logs.
+			if self.command == "GET" and self.path == "/__probe_ready":
+				self.send_response_only(204)
+				self.send_header("Content-Length", "0")
+				self.send_header("Connection", "close")
+				self.end_headers()
+				self.close_connection = True
+				return
 			route = safe_route(self.path)
 			if not allowed(phase, self.command, self.path):
 				self._respond(403, route=route, forwarded=False)
