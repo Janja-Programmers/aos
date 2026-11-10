@@ -221,9 +221,10 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		self.assertIn("absent-index HEAD denied", script)
 		self.assertIn("created-index HEAD denied", script)
 		self.assertNotIn("python /probe/client.py seed", photon)
-		self.assertIn("run_disposable_opensearch_security_probe", (
-			ROOT / ".github/workflows/ci.yml"
-		).read_text(encoding="utf-8"))
+		self.assertIn(
+			"run_disposable_opensearch_security_probe",
+			(ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
+		)
 		self.assertIn("/_plugins/_security/authinfo", ROUTES)
 		self.assertNotIn("/_plugins/_security/api/roles/aos_probe_import", ROUTES)
 		self.assertNotIn("/_plugins/_security/api/internalusers", ROUTES)
