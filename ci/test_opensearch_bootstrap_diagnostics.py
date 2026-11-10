@@ -39,7 +39,7 @@ class TestOpenSearchBootstrapDiagnostics(unittest.TestCase):
 	def test_sensitive_content_never_appears_in_classification(self) -> None:
 		synthetic_marker = "fixture-sensitive-marker"
 		synthetic_url = "https://private.invalid:9200/?value=example"
-		contents = f"{synthetic_marker} {synthetic_url} CN=someone not an admin user"
+		contents = f"{synthetic_marker} {synthetic_url} CN=someone is not an admin user"
 		result = classify_log(contents)
 		self.assertEqual(result, "admin_certificate_rejected")
 		self.assertNotIn(synthetic_marker, result)
