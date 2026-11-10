@@ -18,11 +18,16 @@ class TestPhotonCompatibility(unittest.TestCase):
 		cls.plan = json.loads(DEFAULT_PLAN.read_text(encoding="utf-8"))
 		cls.dockerfile = (ROOT / "infra/maps/photon/Dockerfile").read_text(encoding="utf-8")
 		cls.compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-		cls.roles = (ROOT / "infra/maps/opensearch/security/roles.yml.template").read_text(
-			encoding="utf-8"
-		)
+		cls.roles = (ROOT / "infra/maps/opensearch/security/roles.yml.template").read_text(encoding="utf-8")
 
-	def check(self, plan: dict | None = None, *, dockerfile: str | None = None, compose: str | None = None, roles: str | None = None) -> list[str]:
+	def check(
+		self,
+		plan: dict | None = None,
+		*,
+		dockerfile: str | None = None,
+		compose: str | None = None,
+		roles: str | None = None,
+	) -> list[str]:
 		return validate_contract(
 			self.plan if plan is None else plan,
 			self.dockerfile if dockerfile is None else dockerfile,
@@ -76,7 +81,13 @@ class TestPhotonCompatibility(unittest.TestCase):
 		self.assertTrue(self.check(plan))
 
 	def test_requires_audited_metrics_configuration(self) -> None:
-		self.assertTrue(self.check(compose=self.compose.replace('PHOTON_METRICS_ENABLED: "true"', 'PHOTON_METRICS_ENABLED: "false"')))
+		self.assertTrue(
+			self.check(
+				compose=self.compose.replace(
+					'PHOTON_METRICS_ENABLED: "true"', 'PHOTON_METRICS_ENABLED: "false"'
+				)
+			)
+		)
 		plan = copy.deepcopy(self.plan)
 		plan["staging_checkpoint"]["synonyms_installed"] = True
 		self.assertTrue(self.check(plan))
@@ -94,9 +105,7 @@ class TestPhotonCompatibility(unittest.TestCase):
 		roles["aos_photon_query"]["cluster_permissions"] = ["cluster_all"]
 		self.assertTrue(self.check(roles=yaml.safe_dump(roles)))
 		roles = yaml.safe_load(self.roles)
-		roles["aos_photon_query"]["index_permissions"][0]["allowed_actions"].append(
-			"indices:data/write/bulk"
-		)
+		roles["aos_photon_query"]["index_permissions"][0]["allowed_actions"].append("indices:data/write/bulk")
 		self.assertTrue(self.check(roles=yaml.safe_dump(roles)))
 
 	def test_rejects_importer_privilege_expansion(self) -> None:
