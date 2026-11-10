@@ -61,6 +61,40 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		self.assertNotIn("plugins.security.disabled", node)
 		self.assertNotIn("allow_unsafe_democertificates", node)
 
+	def test_securityadmin_directory_upload_has_all_required_yaml(self) -> None:
+		"""OpenSearch Security 3.8.0.0 -cd reads mandatory config categories."""
+		bootstrap = self.path / "bootstrap"
+		required = {
+			"config.yml": "config",
+			"roles.yml": "roles",
+			"roles_mapping.yml": "rolesmapping",
+			"internal_users.yml": "internalusers",
+			"action_groups.yml": "actiongroups",
+			"tenants.yml": "tenants",
+		}
+		for name, config_type in required.items():
+			with self.subTest(name=name):
+				path = bootstrap / name
+				self.assertTrue(path.is_file())
+				data = yaml.safe_load(path.read_text(encoding="utf-8"))
+				self.assertEqual(data["_meta"], {"type": config_type, "config_version": 2})
+		# No new privileges, Dashboard tenancy or demo action groups.
+		for name in ("action_groups.yml", "tenants.yml"):
+			self.assertEqual(
+				set(yaml.safe_load((bootstrap / name).read_text(encoding="utf-8"))),
+				{"_meta"},
+			)
+		self.assertFalse((self.path / "node/action_groups.yml").exists())
+		self.assertFalse((self.path / "node/tenants.yml").exists())
+
+	def test_securityadmin_runner_preflights_required_mounts(self) -> None:
+		script = (ROOT / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
+		self.assertIn("bootstrap helper cannot read the mandatory security configuration files", script)
+		self.assertIn('--volume "$MATERIAL/bootstrap:/probe:ro"', script)
+		for name in ("action_groups.yml", "tenants.yml", "internal_users.yml", "admin-key.pem"):
+			self.assertIn(name, script)
+		self.assertNotIn("--publish", script)
+
 	def test_probe_roles_limit_indexes_and_actions(self) -> None:
 		roles = yaml.safe_load((self.path / "bootstrap/roles.yml").read_text(encoding="utf-8"))
 		self.assertEqual(set(roles), {"_meta", "aos_probe_query", "aos_probe_import"})

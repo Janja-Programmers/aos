@@ -233,6 +233,24 @@ aos_probe_import:
   hosts: []
 """,
 	)
+	# OpenSearch Security 3.8.0.0 SecurityAdmin.upload(-cd) requires both
+	# action_groups.yml and tenants.yml; missing files fail bootstrap.
+	# Keep these empty: the disposable Photon probe does not use action
+	# groups, Dashboard tenants or broad security administration.
+	_write(
+		bootstrap / "action_groups.yml",
+		"""_meta:
+  type: actiongroups
+  config_version: 2
+""",
+	)
+	_write(
+		bootstrap / "tenants.yml",
+		"""_meta:
+  type: tenants
+  config_version: 2
+""",
+	)
 	_write(
 		bootstrap / "internal_users.yml",
 		f"""_meta:
