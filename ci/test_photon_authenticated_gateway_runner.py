@@ -109,6 +109,19 @@ class TestPhotonAuthenticatedGatewayRunner(unittest.TestCase):
 		self.assertNotIn(("POST", "/photon/_search"), IMPORT)
 		self.assertNotIn(("DELETE", "/photon"), IMPORT)
 
+	def test_import_evidence_and_reader_verification_precede_serving(self) -> None:
+		import_gate = self.script.index("photon_authenticated_import_evidence.py")
+		reader_verify = self.script.index("python /probe/client.py verify")
+		serve_start = self.script.index("start_gateway serve")
+		self.assertLess(self.script.index("stop_gateway import"), import_gate)
+		self.assertLess(import_gate, reader_verify)
+		self.assertLess(reader_verify, serve_start)
+		self.assertIn(
+			"missing_or_invalid_http_status",
+			(ROOT / "ci/photon_authenticated_import_evidence.py").read_text(encoding="utf-8"),
+		)
+		self.assertNotIn("python /probe/client.py seed", self.script)
+
 	def test_no_new_production_service_or_readiness_gates(self) -> None:
 		self.assertFalse((ROOT / "infra/maps/opensearch/photon-compatibility.json").is_dir())
 		self.assertTrue((ROOT / "infra/maps/opensearch/photon-compatibility.json").is_file())
