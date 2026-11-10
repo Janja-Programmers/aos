@@ -110,9 +110,7 @@ def make_handler(
 				flush=True,
 			)
 
-		def _reply(
-			self, status: int, route: str, *, forwarded: bool, body: bytes = b""
-		) -> None:
+		def _reply(self, status: int, route: str, *, forwarded: bool, body: bytes = b"") -> None:
 			self.send_response_only(status)
 			self.send_header("Content-Type", "application/json")
 			self.send_header("Content-Length", str(len(body)))
@@ -176,13 +174,9 @@ def make_handler(
 			headers = {"Authorization": f"Basic {token}", "Connection": "close"}
 			if body:
 				headers["Content-Type"] = content_type
-			connection = http.client.HTTPSConnection(
-				"opensearch", 9200, timeout=20, context=context
-			)
+			connection = http.client.HTTPSConnection("opensearch", 9200, timeout=20, context=context)
 			try:
-				connection.request(
-					self.command, self.path, body=body if body else None, headers=headers
-				)
+				connection.request(self.command, self.path, body=body if body else None, headers=headers)
 				response = connection.getresponse()
 				payload = response.read(MAX_RESPONSE + 1)
 				if len(payload) > MAX_RESPONSE:
