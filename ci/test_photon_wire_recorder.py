@@ -69,6 +69,8 @@ class TestPhotonWireRecorder(unittest.TestCase):
 		self.assertIn('"$AOS_PROBE_CONFIRM" == "YES"', script)
 		self.assertIn("docker network create --driver bridge --internal", script)
 		self.assertIn("trap cleanup EXIT", script)
+		self.assertIn("http://recorder:9200/__probe_ready", script)
+		self.assertNotIn("http://recorder:9200/_cluster/health", script)
 		self.assertNotIn("--publish", script)
 		self.assertNotIn("--network host", script)
 		self.assertNotIn("docker push", script)
