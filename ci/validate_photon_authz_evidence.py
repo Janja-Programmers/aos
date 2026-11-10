@@ -67,14 +67,18 @@ NEXT_EXPERIMENT = {
 def check_contract(contract: dict, role_yaml: str) -> list[str]:
 	"""Fail closed on fabricated evidence, privilege broadening, or ready claims."""
 	errors: list[str] = []
-	if set(contract) != {
-		"schema_version",
-		"evidence",
-		"observed",
-		"serving_action_candidates",
-		"security_boundary",
-		"next_experiment",
-	} or contract.get("schema_version") != 1:
+	if (
+		set(contract)
+		!= {
+			"schema_version",
+			"evidence",
+			"observed",
+			"serving_action_candidates",
+			"security_boundary",
+			"next_experiment",
+		}
+		or contract.get("schema_version") != 1
+	):
 		errors.append("unexpected evidence contract schema")
 	if contract.get("evidence") != {
 		"source": "https://github.com/Janja-Programmers/aos/actions/runs/42788281411",
@@ -110,13 +114,18 @@ def check_contract(contract: dict, role_yaml: str) -> list[str]:
 		return [*errors, "OpenSearch role templates are invalid"]
 	query = roles.get("aos_photon_query")
 	importer = roles.get("aos_photon_import")
-	if not isinstance(query, dict) or query.get("cluster_permissions") != [] or query.get(
-		"index_permissions"
-	) != [{"index_patterns": ["photon"], "allowed_actions": ["indices:data/read/search"]}]:
+	if (
+		not isinstance(query, dict)
+		or query.get("cluster_permissions") != []
+		or query.get("index_permissions")
+		!= [{"index_patterns": ["photon"], "allowed_actions": ["indices:data/read/search"]}]
+	):
 		errors.append("query RBAC template expanded before authenticated runtime evidence")
-	if not isinstance(importer, dict) or importer.get("cluster_permissions") != [] or importer.get(
-		"index_permissions"
-	) != []:
+	if (
+		not isinstance(importer, dict)
+		or importer.get("cluster_permissions") != []
+		or importer.get("index_permissions") != []
+	):
 		errors.append("import RBAC template must stay privilege-free")
 	return errors
 
@@ -125,7 +134,7 @@ def main() -> int:
 	try:
 		contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
 		roles = ROLES.read_text(encoding="utf-8")
-	except (OSError, ValueError):
+	except OSError, ValueError:
 		print("Photon Security evidence BLOCKED: input unavailable or malformed", file=sys.stderr)
 		return 2
 	if not isinstance(contract, dict):
