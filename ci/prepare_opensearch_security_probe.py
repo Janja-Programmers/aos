@@ -18,9 +18,7 @@ HASH_PATTERN = re.compile(r"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}\Z")
 
 
 def _openssl(*args: str) -> None:
-	result = subprocess.run(
-		["openssl", *args], check=False, capture_output=True, timeout=20
-	)
+	result = subprocess.run(["openssl", *args], check=False, capture_output=True, timeout=20)
 	if result.returncode:
 		raise RuntimeError("disposable OpenSSL certificate generation failed")
 
@@ -36,8 +34,19 @@ def _leaf(root: Path, ca_key: Path, ca_cert: Path, *, name: str, server: bool) -
 	cert = root / f"{name}.pem"
 	ext = root / f"{name}.ext"
 	_openssl(
-		"req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-		"-nodes", "-subj", f"/CN={name}", "-keyout", str(key), "-out", str(csr),
+		"req",
+		"-new",
+		"-newkey",
+		"ec",
+		"-pkeyopt",
+		"ec_paramgen_curve:P-256",
+		"-nodes",
+		"-subj",
+		f"/CN={name}",
+		"-keyout",
+		str(key),
+		"-out",
+		str(csr),
 	)
 	extensions = [
 		"basicConstraints=critical,CA:FALSE",
@@ -48,8 +57,21 @@ def _leaf(root: Path, ca_key: Path, ca_cert: Path, *, name: str, server: bool) -
 		extensions.append("subjectAltName=DNS:opensearch")
 	_write(ext, "\n".join(extensions) + "\n")
 	_openssl(
-		"x509", "-req", "-in", str(csr), "-CA", str(ca_cert), "-CAkey", str(ca_key),
-		"-CAcreateserial", "-days", "2", "-out", str(cert), "-extfile", str(ext),
+		"x509",
+		"-req",
+		"-in",
+		str(csr),
+		"-CA",
+		str(ca_cert),
+		"-CAkey",
+		str(ca_key),
+		"-CAcreateserial",
+		"-days",
+		"2",
+		"-out",
+		str(cert),
+		"-extfile",
+		str(ext),
 	)
 	key.chmod(0o600)
 
@@ -70,11 +92,25 @@ def prepare(root: Path, reader_hash: str, importer_hash: str) -> None:
 	ca_key = root / "ca-key.pem"
 	ca = root / "ca.pem"
 	_openssl(
-		"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-		"-nodes", "-days", "2", "-subj", "/CN=aos-probe-ca",
-		"-keyout", str(ca_key), "-out", str(ca),
-		"-addext", "basicConstraints=critical,CA:TRUE",
-		"-addext", "keyUsage=critical,keyCertSign,cRLSign",
+		"req",
+		"-x509",
+		"-newkey",
+		"ec",
+		"-pkeyopt",
+		"ec_paramgen_curve:P-256",
+		"-nodes",
+		"-days",
+		"2",
+		"-subj",
+		"/CN=aos-probe-ca",
+		"-keyout",
+		str(ca_key),
+		"-out",
+		str(ca),
+		"-addext",
+		"basicConstraints=critical,CA:TRUE",
+		"-addext",
+		"keyUsage=critical,keyCertSign,cRLSign",
 	)
 	ca_key.chmod(0o600)
 	_leaf(root, ca_key, ca, name="opensearch", server=True)
@@ -83,9 +119,14 @@ def prepare(root: Path, reader_hash: str, importer_hash: str) -> None:
 		shutil.copyfile(ca, folder / "ca.pem")
 		(folder / "ca.pem").chmod(0o644)
 	for filename in ("opensearch.pem", "opensearch-key.pem"):
-		shutil.copyfile(root / filename, node / ("node.pem" if filename == "opensearch.pem" else "node-key.pem"))
+		shutil.copyfile(
+			root / filename, node / ("node.pem" if filename == "opensearch.pem" else "node-key.pem")
+		)
 	for filename in ("aos-probe-admin.pem", "aos-probe-admin-key.pem"):
-		shutil.copyfile(root / filename, bootstrap / ("admin.pem" if filename == "aos-probe-admin.pem" else "admin-key.pem"))
+		shutil.copyfile(
+			root / filename,
+			bootstrap / ("admin.pem" if filename == "aos-probe-admin.pem" else "admin-key.pem"),
+		)
 	(node / "node-key.pem").chmod(0o600)
 	(bootstrap / "admin-key.pem").chmod(0o600)
 
@@ -194,19 +235,19 @@ aos_probe_import:
 	)
 	_write(
 		bootstrap / "internal_users.yml",
-		"""_meta:
+		f"""_meta:
   type: internalusers
   config_version: 2
 aos-probe-reader:
-  hash: """ + json.dumps(reader_hash) + """
+  hash: {json.dumps(reader_hash)}
   reserved: false
   backend_roles: []
-  attributes: {}
+  attributes: {{}}
 aos-probe-importer:
-  hash: """ + json.dumps(importer_hash) + """
+  hash: {json.dumps(importer_hash)}
   reserved: false
   backend_roles: []
-  attributes: {}
+  attributes: {{}}
 """,
 		mode=0o600,
 	)
