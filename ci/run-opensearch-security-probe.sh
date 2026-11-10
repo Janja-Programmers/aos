@@ -140,6 +140,17 @@ openssl verify -CAfile "$MATERIAL/bootstrap/ca.pem" -purpose sslclient \
 	"$MATERIAL/bootstrap/admin.pem" >/dev/null 2>&1 ||
 	fail "test administrator certificate verification failed"
 
+# OpenSearch Security 3.8 -cd requires action_groups.yml and tenants.yml
+# in addition to the authentication/role configuration files. Check access as
+# the exact same isolated image identity running securityadmin; never log paths.
+if ! docker run --rm --network "$NETWORK" \
+	--volume "$MATERIAL/bootstrap:/probe:ro" \
+	--entrypoint /bin/bash "$OPENSEARCH_IMAGE" -c \
+	'for name in config.yml roles.yml roles_mapping.yml internal_users.yml action_groups.yml tenants.yml ca.pem admin.pem admin-key.pem; do test -r "/probe/$name" || exit 1; done' \
+	>/dev/null 2>&1; then
+	fail "bootstrap helper cannot read the mandatory security configuration files"
+fi
+
 # securityadmin diagnostics can include hostnames, DNs and other sensitive details.
 # Keep any raw transcript ONLY in a private ephemeral file; never emit it in
 # Actions logs, never copy it into the artifact directory.
