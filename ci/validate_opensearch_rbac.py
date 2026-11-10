@@ -42,9 +42,7 @@ def _construct_unique_mapping(loader: UniqueKeyLoader, node: yaml.MappingNode) -
 	return mapping
 
 
-UniqueKeyLoader.add_constructor(
-	yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
-)
+UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
 
 
 def _parse(raw: str, label: str, errors: list[str]) -> dict:
@@ -54,7 +52,7 @@ def _parse(raw: str, label: str, errors: list[str]) -> dict:
 			data = loader.get_single_data()
 		finally:
 			loader.dispose()
-	except (yaml.YAMLError, TypeError, ValueError):
+	except yaml.YAMLError, TypeError, ValueError:
 		errors.append(f"{label}: invalid or duplicate-key YAML")
 		return {}
 	if not isinstance(data, dict):
