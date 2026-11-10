@@ -9,23 +9,24 @@ from pathlib import Path
 # Exact importer wire operations, not a general-purpose log parser.
 ROUTES = frozenset(
 	{
-	("GET", "/_cluster/health"),
-	("HEAD", "/photon"),
-	("PUT", "/photon"),
-	("PUT", "/photon/_mapping"),
-	("GET", "/photon/_settings"),
-	("PUT", "/photon/_settings"),
-	("POST", "/_bulk"),
+		("GET", "/_cluster/health"),
+		("HEAD", "/photon"),
+		("PUT", "/photon"),
+		("PUT", "/photon/_mapping"),
+		("GET", "/photon/_settings"),
+		("PUT", "/photon/_settings"),
+		("POST", "/_bulk"),
 		("POST", "/photon/_refresh"),
 	}
 )
 REQUIRED = frozenset(
 	{
-	("GET", "/_cluster/health"),
-	("PUT", "/photon"),
-	("POST", "/_bulk"),
-	("POST", "/photon/_refresh"),
-})
+		("GET", "/_cluster/health"),
+		("PUT", "/photon"),
+		("POST", "/_bulk"),
+		("POST", "/photon/_refresh"),
+	}
+)
 BASE_KEYS = frozenset({"phase", "method", "route", "status_class", "forwarded"})
 
 
