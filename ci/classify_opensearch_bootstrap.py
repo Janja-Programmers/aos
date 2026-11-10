@@ -106,7 +106,7 @@ def main() -> int:
 		if not 0 < size <= MAX_LOG_BYTES:
 			raise ValueError("empty or oversized diagnostic")
 		log = path.read_text(encoding="utf-8", errors="replace")
-	except (OSError, ValueError, KeyError):
+	except OSError, ValueError, KeyError:
 		print("bootstrap_failure_category=unavailable_diagnostic", file=sys.stderr)
 		return 1
 	print(f"bootstrap_failure_category={classify_log(log)}")
