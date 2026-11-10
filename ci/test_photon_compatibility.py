@@ -97,7 +97,9 @@ class TestPhotonCompatibility(unittest.TestCase):
 		plan["artifact_digest_source"] = "unreviewed-source"
 		self.assertTrue(self.check(plan))
 		self.assertTrue(
-			self.check(dockerfile=self.dockerfile.replace("ARG PHOTON_JAR_SHA256=", "ARG PHOTON_JAR_SHA256=bad"))
+			self.check(
+				dockerfile=self.dockerfile.replace("ARG PHOTON_JAR_SHA256=", "ARG PHOTON_JAR_SHA256=bad")
+			)
 		)
 		plan = copy.deepcopy(self.plan)
 		plan["photon_release"] = "1.3.0"
