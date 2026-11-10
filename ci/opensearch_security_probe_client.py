@@ -176,6 +176,27 @@ def _verified_tls_negative_cases() -> None:
 
 
 def run(stage: str) -> dict:
+	if stage == "head":
+		# Inspect the real, still-absent Photon index using exactly the same
+		# scoped importer identity and verified TLS client as the seed probe.
+		# A 403 is evidence, NOT permission to create or widen any role.
+		status = _request(
+			"HEAD",
+			"/photon",
+			actor="importer",
+			password=os.environ["AOS_PROBE_IMPORT_PASSWORD"],
+		)
+		if type(status) is not int or not 100 <= status <= 599:
+			raise ValueError("invalid direct importer status")
+		return {
+			"stage": "head",
+			"actor": "importer",
+			"method": "HEAD",
+			"route": "/photon",
+			"http_status": status,
+			"status_class": f"{status // 100}xx",
+			"tls_peer_trust_and_hostname": "verified",
+		}
 	reader_password = os.environ["AOS_PROBE_READER_PASSWORD"]
 	importer_password = os.environ["AOS_PROBE_IMPORT_PASSWORD"]
 	if stage == "seed":
@@ -294,8 +315,8 @@ def main() -> int:
 	if os.environ.get("AOS_SECURITY_PROBE") != "YES":
 		print("OpenSearch Security verification BLOCKED", file=sys.stderr)
 		return 2
-	if len(sys.argv) != 2 or sys.argv[1] not in {"seed", "verify"}:
-		print("OpenSearch Security probe requires seed or verify stage", file=sys.stderr)
+	if len(sys.argv) != 2 or sys.argv[1] not in {"seed", "verify", "head"}:
+		print("OpenSearch Security probe requires seed, verify or head stage", file=sys.stderr)
 		return 2
 	try:
 		result = run(sys.argv[1])
