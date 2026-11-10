@@ -132,12 +132,29 @@ for attempt in $(seq 1 90); do
 done
 [[ "$tls_ready" == "1" ]] || fail "disposable TLS endpoint failed"
 
-# Admin cert/key are NOT on the serving node; hostname validation stays enabled.
-if ! docker run --rm --network "$NETWORK" \
+# Preflight cert/key material locally without weakening certificate checks.
+openssl verify -CAfile "$MATERIAL/node/ca.pem" -verify_hostname opensearch \
+	"$MATERIAL/node/node.pem" >/dev/null 2>&1 ||
+	fail "test server certificate chain/hostname verification failed"
+openssl verify -CAfile "$MATERIAL/bootstrap/ca.pem" -purpose sslclient \
+	"$MATERIAL/bootstrap/admin.pem" >/dev/null 2>&1 ||
+	fail "test administrator certificate verification failed"
+
+# securityadmin diagnostics can include hostnames, DNs and other sensitive details.
+# Keep any raw transcript ONLY in a private ephemeral file; never emit it in
+# Actions logs, never copy it into the artifact directory.
+umask 077
+BOOTSTRAP_LOG="$(mktemp "$TEMP_ROOT/securityadmin.XXXXXXXX.log")"
+if docker run --rm --network "$NETWORK" \
 	--volume "$MATERIAL/bootstrap:/probe:ro" \
 	--entrypoint /bin/bash "$OPENSEARCH_IMAGE" -c \
 	'/usr/share/opensearch/plugins/opensearch-security/tools/securityadmin.sh -h opensearch -p 9200 -cn photon -cd /probe -cacert /probe/ca.pem -cert /probe/admin.pem -key /probe/admin-key.pem' \
-	>/dev/null 2>&1; then
+	>"$BOOTSTRAP_LOG" 2>&1; then
+	rm -f "$BOOTSTRAP_LOG"
+else
+	AOS_SECURITY_PROBE=YES python3 "$ROOT/ci/classify_opensearch_bootstrap.py" "$BOOTSTRAP_LOG" ||
+		printf '%s\n' 'bootstrap_failure_category=unavailable_diagnostic'
+	rm -f "$BOOTSTRAP_LOG"
 	fail "non-demo Security bootstrap failed"
 fi
 
