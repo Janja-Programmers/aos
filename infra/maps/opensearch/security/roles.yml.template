@@ -1,0 +1,23 @@
+# NON-DEPLOYABLE REVIEW TEMPLATE. No identity provisioning or cluster changes.
+# Only the staging-verified 'photon' index may be searched by the query identity.
+# Additional read operations require captured Photon 1.2.0 request evidence.
+# Import privileges remain absent until inactive-target import tracing and approval.
+_meta:
+  type: roles
+  config_version: 2
+aos_photon_query:
+  reserved: false
+  hidden: false
+  cluster_permissions: []
+  index_permissions:
+    - index_patterns:
+        - photon
+      allowed_actions:
+        - indices:data/read/search
+  tenant_permissions: []
+aos_photon_import:
+  reserved: false
+  hidden: false
+  cluster_permissions: []
+  index_permissions: []
+  tenant_permissions: []
