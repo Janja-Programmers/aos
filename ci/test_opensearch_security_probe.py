@@ -121,6 +121,7 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 				"indices:admin/mappings/get",
 				"indices:monitor/stats",
 				"indices:admin/refresh",
+				"indices:admin/refresh[s]",
 				"indices:data/read/search",
 			],
 		)
@@ -133,7 +134,13 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		query = roles["aos_probe_query"]["index_permissions"][0]["allowed_actions"]
 		self.assertEqual(importer.count("indices:admin/refresh"), 1)
 		self.assertEqual(importer.count("indices:admin/refresh[s]"), 1)
-		self.assertNotIn("indices:admin/refresh[s]", query)
+		self.assertEqual(query.count("indices:admin/refresh[s]"), 1)
+		self.assertNotIn("indices:admin/refresh*", query)
+		self.assertEqual(
+			{action for action in query if action.startswith("indices:admin/refresh")},
+			{"indices:admin/refresh", "indices:admin/refresh[s]"},
+		)
+		self.assertTrue(all(not action.startswith("indices:data/write/") for action in query))
 		self.assertNotIn("indices:admin/refresh*", importer)
 		self.assertEqual(
 			set(action for action in importer if action.startswith("indices:admin/refresh")),
