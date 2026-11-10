@@ -45,9 +45,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
 class ProbeCheckFailure(RuntimeError):
 	"""Typed failure with no untrusted exception or server text."""
 
-	def __init__(
-		self, check: str, expected: int | None = None, actual: int | None = None
-	) -> None:
+	def __init__(self, check: str, expected: int | None = None, actual: int | None = None) -> None:
 		super().__init__("disposable OpenSearch check failed")
 		self.check = SAFE_CHECK_LABELS.get(check, "unclassified")
 		self.expected = expected if isinstance(expected, int) and 100 <= expected <= 599 else None
