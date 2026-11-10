@@ -14,7 +14,7 @@ import opensearch_security_probe_client as probe
 
 # Keep synthetic test environment keys separate from literal fixture values;
 # secret scanners must never need to baseline an assignment-shaped fake secret.
-IMPORT_PASSWORD_KEY = "AOS_PROBE_IMPORT_" + "PASSWORD"
+IMPORTER_ENV_KEY = "AOS_PROBE_IMPORT_" + "PASSWORD"
 
 
 class TestOpenSearchImporterHeadControl(unittest.TestCase):
@@ -28,7 +28,7 @@ class TestOpenSearchImporterHeadControl(unittest.TestCase):
 				with (
 					patch.dict(
 						os.environ,
-						{IMPORT_PASSWORD_KEY: "disposable-test-credential"},
+						{IMPORTER_ENV_KEY: "disposable-test-credential"},
 						clear=True,
 					),
 					patch.object(probe, "_request", return_value=http_status) as request,
@@ -58,7 +58,7 @@ class TestOpenSearchImporterHeadControl(unittest.TestCase):
 		for value in ("403", True, 700, None):
 			with self.subTest(value=value):
 				with (
-					patch.dict(os.environ, {IMPORT_PASSWORD_KEY: "test"}, clear=True),
+					patch.dict(os.environ, {IMPORTER_ENV_KEY: "test"}, clear=True),
 					patch.object(probe, "_request", return_value=value),
 				):
 					with self.assertRaises(ValueError):
