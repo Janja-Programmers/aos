@@ -23,12 +23,13 @@ class TestOpenSearchImporterHeadControl(unittest.TestCase):
 		self.addCleanup(probe.STATUS_EVENTS.clear)
 
 	def test_direct_head_uses_only_importer_credential_and_fixed_index(self) -> None:
+		fixture_credential = "disposable-test-credential"
 		for http_status in (404, 403):
 			with self.subTest(http_status=http_status):
 				with (
 					patch.dict(
 						os.environ,
-						{IMPORTER_ENV_KEY: "disposable-test-credential"},
+						{IMPORTER_ENV_KEY: fixture_credential},
 						clear=True,
 					),
 					patch.object(probe, "_request", return_value=http_status) as request,
@@ -38,7 +39,7 @@ class TestOpenSearchImporterHeadControl(unittest.TestCase):
 					"HEAD",
 					"/photon",
 					actor="importer",
-					password="disposable-test-credential",
+					password=fixture_credential,
 				)
 				self.assertEqual(
 					evidence,
@@ -52,7 +53,7 @@ class TestOpenSearchImporterHeadControl(unittest.TestCase):
 						"tls_peer_trust_and_hostname": "verified",
 					},
 				)
-				self.assertNotIn("disposable-test-credential", json.dumps(evidence))
+				self.assertNotIn(fixture_credential, json.dumps(evidence))
 
 	def test_direct_head_rejects_non_http_status_without_printing_it(self) -> None:
 		for value in ("403", True, 700, None):
