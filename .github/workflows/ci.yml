@@ -16,6 +16,11 @@ on:
         type: boolean
         required: true
         default: false
+      run_disposable_photon_authenticated_gateway_probe:
+        description: "Run real Photon through disposable authenticated HTTPS OpenSearch gateway"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -504,6 +509,24 @@ jobs:
           # Only the ephemeral GitHub-hosted CI runner is modified.
           sudo sysctl -w vm.max_map_count=262144
           bash ci/run-opensearch-security-probe.sh
+      - name: Run opt-in real Photon through disposable authenticated OpenSearch gateway
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_photon_authenticated_gateway_probe == true
+        env:
+          AOS_PHOTON_AUTH_GATEWAY_CONFIRM: "YES"
+        run: |
+          set -Eeuo pipefail
+          # The kernel setting applies to the disposable GitHub-hosted runner only.
+          sudo sysctl -w vm.max_map_count=262144
+          bash ci/run-photon-authenticated-gateway-probe.sh
+      - name: Upload sanitized authenticated Photon gateway evidence
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_photon_authenticated_gateway_probe == true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: photon-authenticated-gateway-evidence
+          path: ${{ runner.temp }}/aos-artifacts/photon-authenticated
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload sanitized OpenSearch Security authorization evidence
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_opensearch_security_probe == true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
