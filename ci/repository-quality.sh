@@ -48,6 +48,7 @@ done <"${CI_ROOT}/ci/service-matrix.txt"
 "${venv}/bin/python" "${CI_ROOT}/ci/validate_photon_authz_evidence.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_photon_authz_evidence.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_security_probe.py"
+"${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_security_failure_evidence.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_bootstrap_diagnostics.py"
 
 (
