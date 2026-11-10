@@ -43,6 +43,7 @@ done <"${CI_ROOT}/ci/service-matrix.txt"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_rbac.py"
 "${venv}/bin/python" "${CI_ROOT}/ci/validate_photon_compatibility.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_photon_compatibility.py"
+"${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_photon_gateway_experiment.py"
 
 (
 	cd "${CI_ROOT}"
