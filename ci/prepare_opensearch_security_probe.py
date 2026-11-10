@@ -251,6 +251,17 @@ aos_probe_import:
   config_version: 2
 """,
 	)
+	# SecurityAdmin 3.8.0.0 -cd validates nodes_dn.yml with fromYamlFile()
+	# BEFORE its optional empty-document fallback can run. The file must exist.
+	# No supplemental node DNs are required: the disposable node DN is pinned
+	# separately to CN=opensearch in the test node configuration.
+	_write(
+		bootstrap / "nodes_dn.yml",
+		"""_meta:
+  type: nodesdn
+  config_version: 2
+""",
+	)
 	_write(
 		bootstrap / "internal_users.yml",
 		f"""_meta:
