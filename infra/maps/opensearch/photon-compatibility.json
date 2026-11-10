@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "purpose": "Source-evidenced Photon 1.2.0 compatibility inventory only; no live wire traces, new roles, or deployable gateway.",
+  "photon_release": "1.2.0",
+  "photon_jar_sha256": "3455a6c2c9828393c2506d23540015b3b220cf00f4a9bb2c39e8007971cbe8c7",
+  "upstream_source": "komoot/photon refs/tags/1.2.0",
+  "opensearch_version": "3.8.0",
+  "transport": {
+    "client_scheme": "http",
+    "client_authentication": "none-in-release",
+    "https_capability_demonstrated": false,
+    "production_gateway_required": true,
+    "cleartext_ingress_scope": "private-ephemeral-container-network-only",
+    "upstream_tls_required": true,
+    "upstream_hostname_validation_required": true
+  },
+  "staging_checkpoint": {
+    "index": "photon",
+    "synonyms_installed": false,
+    "metrics_enabled": true,
+    "photon_serving_running": true
+  },
+  "source_operations": [
+    {
+      "id": "http_transport",
+      "phase": "connection",
+      "source": "src/main/java/de/komoot/photon/Server.java",
+      "source_call": "HttpHost(\"http\", ...)",
+      "security_class": "protocol",
+      "wire_observed": false
+    },
+    {
+      "id": "cluster_health_startup",
+      "phase": "startup",
+      "source": "src/main/java/de/komoot/photon/Server.java",
+      "source_call": "client.cluster().health",
+      "security_class": "cluster-monitor",
+      "wire_observed": false
+    },
+    {
+      "id": "get_index_mapping",
+      "phase": "startup",
+      "source": "src/main/java/de/komoot/photon/Server.java",
+      "source_call": "client.indices().getMapping",
+      "security_class": "index-metadata",
+      "wire_observed": false
+    },
+    {
+      "id": "refresh_index_startup",
+      "phase": "startup",
+      "source": "src/main/java/de/komoot/photon/Server.java",
+      "source_call": "client.indices().refresh",
+      "security_class": "index-maintenance",
+      "wire_observed": false
+    },
+    {
+      "id": "search_places",
+      "phase": "serving",
+      "source": "src/main/java/de/komoot/photon/opensearch/OpenSearchSearchHandler.java",
+      "source_call": "client.search",
+      "security_class": "index-read",
+      "wire_observed": false
+    },
+    {
+      "id": "search_reverse",
+      "phase": "serving",
+      "source": "src/main/java/de/komoot/photon/opensearch/OpenSearchReverseHandler.java",
+      "source_call": "client.search",
+      "security_class": "index-read",
+      "wire_observed": false
+    },
+    {
+      "id": "search_structured",
+      "phase": "serving",
+      "source": "src/main/java/de/komoot/photon/opensearch/OpenSearchStructuredSearchHandler.java",
+      "source_call": "client.search",
+      "security_class": "index-read",
+      "wire_observed": false
+    },
+    {
+      "id": "metrics_count",
+      "phase": "metrics",
+      "source": "src/main/java/de/komoot/photon/metrics/OpenSearchMetrics.java",
+      "source_call": "client.count",
+      "security_class": "index-read",
+      "wire_observed": false
+    },
+    {
+      "id": "metrics_stats",
+      "phase": "metrics",
+      "source": "src/main/java/de/komoot/photon/metrics/OpenSearchMetrics.java",
+      "source_call": "client.indices().stats",
+      "security_class": "index-monitor",
+      "wire_observed": false
+    },
+    {
+      "id": "metrics_health",
+      "phase": "metrics",
+      "source": "src/main/java/de/komoot/photon/metrics/OpenSearchMetrics.java",
+      "source_call": "client.cluster().health",
+      "security_class": "cluster-monitor",
+      "wire_observed": false
+    },
+    {
+      "id": "delete_existing_index",
+      "phase": "import",
+      "source": "src/main/java/de/komoot/photon/Server.java",
+      "source_call": "client.indices().delete",
+      "security_class": "destructive",
+      "wire_observed": false
+    },
+    {
+      "id": "create_index",
+      "phase": "import",
+      "source": "src/main/java/de/komoot/photon/opensearch/IndexSettingBuilder.java",
+      "source_call": "client.indices().create",
+      "security_class": "index-management",
+      "wire_observed": false
+    },
+    {
+      "id": "import_bulk",
+      "phase": "import",
+      "source": "src/main/java/de/komoot/photon/opensearch/Importer.java",
+      "source_call": "BulkRequest",
+      "security_class": "write",
+      "wire_observed": false
+    },
+    {
+      "id": "import_refresh",
+      "phase": "import",
+      "source": "src/main/java/de/komoot/photon/opensearch/Importer.java",
+      "source_call": "client.indices().refresh",
+      "security_class": "index-maintenance",
+      "wire_observed": false
+    },
+    {
+      "id": "synonyms_close_index",
+      "phase": "conditional-synonyms",
+      "source": "src/main/java/de/komoot/photon/opensearch/IndexSettingBuilder.java",
+      "source_call": "client.indices().close",
+      "security_class": "index-management",
+      "wire_observed": false
+    },
+    {
+      "id": "synonyms_put_settings",
+      "phase": "conditional-synonyms",
+      "source": "src/main/java/de/komoot/photon/opensearch/IndexSettingBuilder.java",
+      "source_call": "client.indices().putSettings",
+      "security_class": "index-management",
+      "wire_observed": false
+    },
+    {
+      "id": "synonyms_open_index",
+      "phase": "conditional-synonyms",
+      "source": "src/main/java/de/komoot/photon/opensearch/IndexSettingBuilder.java",
+      "source_call": "client.indices().open",
+      "security_class": "index-management",
+      "wire_observed": false
+    }
+  ],
+  "policy": {
+    "query_identity_requires_no_index_write": true,
+    "import_identity_permissions_disabled": true,
+    "role_templates_unchanged": true,
+    "gateway_policy_status": "not_implemented",
+    "production_changes_permitted": false
+  },
+  "evidence_gates": {
+    "exact_wire_methods_paths_verified": false,
+    "startup_with_query_identity_verified": false,
+    "search_reverse_structured_verified": false,
+    "metrics_with_query_identity_verified": false,
+    "denied_write_and_admin_verified": false,
+    "isolated_import_operations_verified": false,
+    "private_http_to_verified_https_gateway_verified": false,
+    "gateway_credential_isolation_verified": false
+  }
+}
