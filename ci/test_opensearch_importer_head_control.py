@@ -75,9 +75,7 @@ class TestOpenSearchImporterHeadControl(unittest.TestCase):
 			patch.object(probe.ssl, "create_default_context", return_value=trust) as create,
 			patch.object(probe.urllib.request, "urlopen", return_value=Response()) as urlopen,
 		):
-			status = probe._request(
-				"HEAD", "/photon", actor="importer", password="synthetic-control-secret"
-			)
+			status = probe._request("HEAD", "/photon", actor="importer", password="synthetic-control-secret")
 		self.assertEqual(status, 404)
 		create.assert_called_once_with(cafile=str(probe.CA_FILE))
 		self.assertEqual(trust.verify_mode, ssl.CERT_REQUIRED)
