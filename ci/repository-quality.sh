@@ -47,6 +47,7 @@ done <"${CI_ROOT}/ci/service-matrix.txt"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_photon_wire_recorder.py"
 "${venv}/bin/python" "${CI_ROOT}/ci/validate_photon_authz_evidence.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_photon_authz_evidence.py"
+"${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_security_probe.py"
 
 (
 	cd "${CI_ROOT}"
