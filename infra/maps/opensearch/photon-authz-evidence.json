@@ -4,7 +4,6 @@
     "source": "https://github.com/Janja-Programmers/aos/actions/runs/42788281411",
     "workflow_run_id": 42788281411,
     "workflow_event": "workflow_dispatch",
-    "verified_commit": "6eb85c5036ad5323b26e85ca3c6831c8fc4704d0",
     "photon_version": "1.2.0",
     "opensearch_version": "3.8.0",
     "source_test": "disposable-single-node-http",
