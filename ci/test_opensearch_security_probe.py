@@ -126,6 +126,22 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		)
 		self.assertNotIn("indices:data/write/index", query["index_permissions"][0]["allowed_actions"])
 
+	def test_disposable_importer_has_only_exact_refresh_shard_action(self) -> None:
+		"""Match OpenSearch 3.8 TransportShardRefreshAction.NAME exactly."""
+		roles = yaml.safe_load((self.path / "bootstrap/roles.yml").read_text(encoding="utf-8"))
+		importer = roles["aos_probe_import"]["index_permissions"][0]["allowed_actions"]
+		query = roles["aos_probe_query"]["index_permissions"][0]["allowed_actions"]
+		self.assertEqual(importer.count("indices:admin/refresh"), 1)
+		self.assertEqual(importer.count("indices:admin/refresh[s]"), 1)
+		self.assertNotIn("indices:admin/refresh[s]", query)
+		self.assertNotIn("indices:admin/refresh*", importer)
+		self.assertEqual(
+			set(action for action in importer if action.startswith("indices:admin/refresh")),
+			{"indices:admin/refresh", "indices:admin/refresh[s]"},
+		)
+		self.assertNotIn("indices:admin/delete", importer)
+		self.assertNotIn("indices:admin/create", query)
+
 	def test_user_role_mapping_is_exact_not_wildcard(self) -> None:
 		mapping = yaml.safe_load((self.path / "bootstrap/roles_mapping.yml").read_text(encoding="utf-8"))
 		self.assertEqual(mapping["aos_probe_query"]["users"], ["aos-probe-reader"])

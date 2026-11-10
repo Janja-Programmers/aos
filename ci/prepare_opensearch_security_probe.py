@@ -213,6 +213,7 @@ aos_probe_import:
         - indices:data/write/bulk*
         - indices:data/write/index
         - indices:admin/refresh
+        - indices:admin/refresh[s]
   tenant_permissions: []
 """,
 	)
