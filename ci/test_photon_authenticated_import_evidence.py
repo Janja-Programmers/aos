@@ -28,8 +28,14 @@ class TestAuthenticatedImportEvidence(unittest.TestCase):
 
 	@staticmethod
 	def event(method: str, route: str, code: int) -> dict:
-		return {"phase": "import", "method": method, "route": route,
-				"status_class": f"{code // 100}xx", "http_status": code, "forwarded": True}
+		return {
+			"phase": "import",
+			"method": method,
+			"route": route,
+			"status_class": f"{code // 100}xx",
+			"http_status": code,
+			"forwarded": True,
+		}
 
 	def write(self) -> None:
 		self.path.write_text("".join(json.dumps(e) + "\n" for e in self.events), encoding="utf-8")
@@ -73,8 +79,14 @@ class TestAuthenticatedImportEvidence(unittest.TestCase):
 		self.events.append(self.event("GET", "/private-secret?key=hidden", 200))
 		self.write()
 		result = subprocess.run(
-			[sys.executable, str(Path(__file__).with_name("photon_authenticated_import_evidence.py")), str(self.path)],
-			capture_output=True, text=True, timeout=5,
+			[
+				sys.executable,
+				str(Path(__file__).with_name("photon_authenticated_import_evidence.py")),
+				str(self.path),
+			],
+			capture_output=True,
+			text=True,
+			timeout=5,
 		)
 		self.assertEqual(result.returncode, 1)
 		self.assertIn("unreviewed_forwarded_operation", result.stderr)
