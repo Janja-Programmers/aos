@@ -171,13 +171,18 @@ def validate_contract(plan: dict, dockerfile: str, compose: str, role_yaml: str)
 	else:
 		query = roles.get("aos_photon_query")
 		importer = roles.get("aos_photon_import")
-		if not isinstance(query, dict) or query.get("cluster_permissions") != [] or query.get(
-			"index_permissions"
-		) != [{"index_patterns": ["photon"], "allowed_actions": ["indices:data/read/search"]}]:
+		if (
+			not isinstance(query, dict)
+			or query.get("cluster_permissions") != []
+			or query.get("index_permissions")
+			!= [{"index_patterns": ["photon"], "allowed_actions": ["indices:data/read/search"]}]
+		):
 			errors.append("existing Photon query role must not gain privileges in compatibility PR")
-		if not isinstance(importer, dict) or importer.get("cluster_permissions") != [] or importer.get(
-			"index_permissions"
-		) != []:
+		if (
+			not isinstance(importer, dict)
+			or importer.get("cluster_permissions") != []
+			or importer.get("index_permissions") != []
+		):
 			errors.append("Photon importer role must remain privilege-free")
 	return errors
 
@@ -198,7 +203,7 @@ def main() -> int:
 		dockerfile = (ROOT / "infra/maps/photon/Dockerfile").read_text(encoding="utf-8")
 		compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 		roles = (ROOT / "infra/maps/opensearch/security/roles.yml.template").read_text(encoding="utf-8")
-	except (OSError, ValueError):
+	except OSError, ValueError:
 		print("Photon compatibility BLOCKED: invalid or missing input", file=sys.stderr)
 		return 2
 	errors = validate_contract(plan, dockerfile, compose, roles)
