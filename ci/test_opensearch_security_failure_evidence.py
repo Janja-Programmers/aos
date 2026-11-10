@@ -110,9 +110,7 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 		self.assertEqual(probe.STATUS_EVENTS[0]["status"], 200)
 
 	def test_cli_failure_writes_only_allowlisted_json_to_stderr(self) -> None:
-		probe.STATUS_EVENTS.append(
-			{"actor": "importer", "method": "PUT", "route": "/photon", "status": 403}
-		)
+		probe.STATUS_EVENTS.append({"actor": "importer", "method": "PUT", "route": "/photon", "status": 403})
 		out, err = io.StringIO(), io.StringIO()
 		with (
 			patch.dict(os.environ, {"AOS_SECURITY_PROBE": "YES"}),
