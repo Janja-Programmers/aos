@@ -1,0 +1,235 @@
+"""Create disposable, non-demo TLS and Security-plugin config for an isolated CI probe.
+
+No credentials or certs are committed; neither the generator nor generated files
+are a deployment specification. All material lives in the GitHub runner temp dir.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HASH_PATTERN = re.compile(r"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}\Z")
+
+
+def _openssl(*args: str) -> None:
+	result = subprocess.run(
+		["openssl", *args], check=False, capture_output=True, timeout=20
+	)
+	if result.returncode:
+		raise RuntimeError("disposable OpenSSL certificate generation failed")
+
+
+def _write(path: Path, contents: str, *, mode: int = 0o644) -> None:
+	path.write_text(contents, encoding="utf-8")
+	path.chmod(mode)
+
+
+def _leaf(root: Path, ca_key: Path, ca_cert: Path, *, name: str, server: bool) -> None:
+	key = root / f"{name}-key.pem"
+	csr = root / f"{name}.csr"
+	cert = root / f"{name}.pem"
+	ext = root / f"{name}.ext"
+	_openssl(
+		"req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+		"-nodes", "-subj", f"/CN={name}", "-keyout", str(key), "-out", str(csr),
+	)
+	extensions = [
+		"basicConstraints=critical,CA:FALSE",
+		"keyUsage=critical,digitalSignature",
+		"extendedKeyUsage=serverAuth,clientAuth" if server else "extendedKeyUsage=clientAuth",
+	]
+	if server:
+		extensions.append("subjectAltName=DNS:opensearch")
+	_write(ext, "\n".join(extensions) + "\n")
+	_openssl(
+		"x509", "-req", "-in", str(csr), "-CA", str(ca_cert), "-CAkey", str(ca_key),
+		"-CAcreateserial", "-days", "2", "-out", str(cert), "-extfile", str(ext),
+	)
+	key.chmod(0o600)
+
+
+def prepare(root: Path, reader_hash: str, importer_hash: str) -> None:
+	"""Generate CA/leaf material with distinct serving and bootstrap key paths."""
+	if not HASH_PATTERN.fullmatch(reader_hash) or not HASH_PATTERN.fullmatch(importer_hash):
+		raise ValueError("both unique bcrypt hashes are required")
+	if reader_hash == importer_hash:
+		raise ValueError("query and importer passwords must be different")
+	if root.exists() and any(root.iterdir()):
+		raise ValueError("probe material root must be empty")
+	root.mkdir(mode=0o700, parents=True, exist_ok=True)
+	node = root / "node"
+	bootstrap = root / "bootstrap"
+	node.mkdir(mode=0o755)
+	bootstrap.mkdir(mode=0o755)
+	ca_key = root / "ca-key.pem"
+	ca = root / "ca.pem"
+	_openssl(
+		"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+		"-nodes", "-days", "2", "-subj", "/CN=aos-probe-ca",
+		"-keyout", str(ca_key), "-out", str(ca),
+		"-addext", "basicConstraints=critical,CA:TRUE",
+		"-addext", "keyUsage=critical,keyCertSign,cRLSign",
+	)
+	ca_key.chmod(0o600)
+	_leaf(root, ca_key, ca, name="opensearch", server=True)
+	_leaf(root, ca_key, ca, name="aos-probe-admin", server=False)
+	for folder in (node, bootstrap):
+		shutil.copyfile(ca, folder / "ca.pem")
+		(folder / "ca.pem").chmod(0o644)
+	for filename in ("opensearch.pem", "opensearch-key.pem"):
+		shutil.copyfile(root / filename, node / ("node.pem" if filename == "opensearch.pem" else "node-key.pem"))
+	for filename in ("aos-probe-admin.pem", "aos-probe-admin-key.pem"):
+		shutil.copyfile(root / filename, bootstrap / ("admin.pem" if filename == "aos-probe-admin.pem" else "admin-key.pem"))
+	(node / "node-key.pem").chmod(0o600)
+	(bootstrap / "admin-key.pem").chmod(0o600)
+
+	_write(
+		node / "opensearch.yml",
+		"""cluster.name: photon
+node.name: opensearch
+network.host: 0.0.0.0
+discovery.type: single-node
+plugins.security.ssl.transport.pemcert_filepath: node.pem
+plugins.security.ssl.transport.pemkey_filepath: node-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: ca.pem
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
+plugins.security.ssl.http.pemcert_filepath: node.pem
+plugins.security.ssl.http.pemkey_filepath: node-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: ca.pem
+plugins.security.nodes_dn:
+  - CN=opensearch
+plugins.security.authcz.admin_dn:
+  - CN=aos-probe-admin
+plugins.security.allow_default_init_securityindex: false
+plugins.security.restapi.roles_enabled: []
+""",
+	)
+	_write(
+		bootstrap / "config.yml",
+		"""_meta:
+  type: config
+  config_version: 2
+config:
+  dynamic:
+    http:
+      anonymous_auth_enabled: false
+      xff:
+        enabled: false
+    authc:
+      basic_internal_auth_domain:
+        http_enabled: true
+        transport_enabled: true
+        order: 0
+        http_authenticator:
+          type: basic
+          challenge: true
+        authentication_backend:
+          type: intern
+""",
+	)
+	_write(
+		bootstrap / "roles.yml",
+		"""_meta:
+  type: roles
+  config_version: 2
+aos_probe_query:
+  reserved: false
+  hidden: false
+  cluster_permissions:
+    - cluster:monitor/health
+  index_permissions:
+    - index_patterns:
+        - photon
+      allowed_actions:
+        - indices:admin/mappings/get
+        - indices:monitor/stats
+        - indices:admin/refresh
+        - indices:data/read/search
+  tenant_permissions: []
+aos_probe_import:
+  reserved: false
+  hidden: false
+  cluster_permissions:
+    - cluster:monitor/health
+    - indices:data/write/bulk*
+  index_permissions:
+    - index_patterns:
+        - photon
+      allowed_actions:
+        - indices:admin/create
+        - indices:admin/exists
+        - indices:admin/mapping/put
+        - indices:admin/mappings/get
+        - indices:monitor/settings/get
+        - indices:admin/settings/update
+        - indices:data/write/bulk*
+        - indices:data/write/index
+        - indices:admin/refresh
+  tenant_permissions: []
+""",
+	)
+	_write(
+		bootstrap / "roles_mapping.yml",
+		"""_meta:
+  type: rolesmapping
+  config_version: 2
+aos_probe_query:
+  users:
+    - aos-probe-reader
+  backend_roles: []
+  hosts: []
+aos_probe_import:
+  users:
+    - aos-probe-importer
+  backend_roles: []
+  hosts: []
+""",
+	)
+	_write(
+		bootstrap / "internal_users.yml",
+		"""_meta:
+  type: internalusers
+  config_version: 2
+aos-probe-reader:
+  hash: """ + json.dumps(reader_hash) + """
+  reserved: false
+  backend_roles: []
+  attributes: {}
+aos-probe-importer:
+  hash: """ + json.dumps(importer_hash) + """
+  reserved: false
+  backend_roles: []
+  attributes: {}
+""",
+		mode=0o600,
+	)
+	print("Disposable non-demo OpenSearch Security config generated; no credentials displayed")
+
+
+def main() -> int:
+	if os.environ.get("AOS_SECURITY_PROBE") != "YES":
+		print("OpenSearch Security probe preparation BLOCKED", file=sys.stderr)
+		return 2
+	try:
+		if len(sys.argv) != 2:
+			raise ValueError("exactly one output directory is required")
+		root = Path(sys.argv[1]).resolve()
+		runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+		if runner_temp not in root.parents or root.name != "authz-material":
+			raise ValueError("material must be inside the disposable GitHub runner directory")
+		prepare(root, os.environ["AOS_PROBE_READER_HASH"], os.environ["AOS_PROBE_IMPORT_HASH"])
+	except (OSError, ValueError, RuntimeError, KeyError) as exc:
+		print(f"OpenSearch Security preparation BLOCKED ({type(exc).__name__})", file=sys.stderr)
+		return 1
+	return 0
+
+
+if __name__ == "__main__":
+	sys.exit(main())
