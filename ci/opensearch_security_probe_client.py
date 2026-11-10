@@ -23,6 +23,11 @@ BULK = (
 	b'{"index":{"_index":"photon","_id":"aos-probe-document"}}\n{"name":"Fictional AOS Security Fixture"}\n'
 )
 STATUS_EVENTS: list[dict] = []
+# Only fixed booleans leave the OpenSearch authinfo response; never expose user
+# attributes, peer addresses, all role names, or upstream response bodies.
+ROLE_AUDIT: dict[str, bool] = {}
+AUTHINFO_ROUTE = "/_plugins/_security/authinfo"
+AUTHINFO_LIMIT = 16 * 1024
 # These are fixed source-controlled check labels. Never print server exceptions,
 # request payloads, raw response bodies, URLs or credential-bearing headers.
 SAFE_CHECK_LABELS = {
@@ -37,6 +42,11 @@ SAFE_CHECK_LABELS = {
 	"synthetic bulk indexing had document failures": "bulk_document_errors",
 	"synthetic document was not visible": "count_not_visible",
 	"invalid synthetic OpenSearch response JSON": "malformed_synthetic_response",
+	"invalid importer authinfo": "invalid_importer_authinfo",
+	"importer authinfo request": "importer_authinfo_http",
+	"importer role mapping": "importer_role_mapping",
+	"pre-create index existence response": "precreate_exists_http",
+	"post-create index existence response": "postcreate_exists_http",
 }
 SAFE_ACTORS = frozenset({"reader", "importer", "anonymous"})
 SAFE_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
@@ -77,6 +87,7 @@ ROUTES = frozenset(
 		"/",
 		"/_cluster/health",
 		"/photon",
+		"/_plugins/_security/authinfo",
 		"/photon/_mapping",
 		"/photon/_stats",
 		"/photon/_refresh",
@@ -91,6 +102,33 @@ ROUTES = frozenset(
 )
 
 
+def _summarize_importer_roles(payload: bytes) -> dict[str, bool]:
+	"""Validate the fixed identity/role contract without copying untrusted names."""
+	try:
+		if len(payload) > AUTHINFO_LIMIT:
+			raise ValueError("oversized authinfo")
+		document = json.loads(payload)
+		if not isinstance(document, dict):
+			raise ValueError("invalid authinfo object")
+		roles = document.get("roles")
+		if (
+			not isinstance(roles, list)
+			or len(roles) > 64
+			or any(not isinstance(role, str) for role in roles)
+		):
+			raise ValueError("invalid roles")
+	except (ValueError, UnicodeError) as exc:
+		raise ProbeCheckFailure("invalid importer authinfo") from exc
+	return {
+		"correct_importer_identity": document.get("user_name") == "aos-probe-importer",
+		"importer_role_present": "aos_probe_import" in roles,
+		"query_role_absent": "aos_probe_query" not in roles,
+		"admin_roles_absent": not bool(
+			{"all_access", "security_rest_api_access"} & set(roles)
+		),
+	}
+
+
 def _request(
 	method: str,
 	path: str,
@@ -102,6 +140,10 @@ def _request(
 ) -> int:
 	if path not in ROUTES:
 		raise ValueError("unreviewed path in authorization probe")
+	if path == AUTHINFO_ROUTE and (
+		method != "GET" or actor != "importer" or password is None or body is not None
+	):
+		raise ValueError("invalid importer authentication diagnostic request")
 	headers: dict[str, str] = {}
 	if password is not None:
 		user = {
@@ -127,6 +169,9 @@ def _request(
 		with urllib.request.urlopen(request, context=context, timeout=15) as response:
 			status = response.status
 			STATUS_EVENTS.append({"actor": actor, "method": method, "route": path, "status": status})
+			if status == 200 and path == AUTHINFO_ROUTE:
+				ROLE_AUDIT.clear()
+				ROLE_AUDIT.update(_summarize_importer_roles(response.read(AUTHINFO_LIMIT + 1)))
 			if status == 200 and path in {"/_bulk", "/photon/_count"}:
 				try:
 					data = json.loads(response.read(1024 * 1024))
@@ -200,6 +245,31 @@ def run(stage: str) -> dict:
 	reader_password = os.environ["AOS_PROBE_READER_PASSWORD"]
 	importer_password = os.environ["AOS_PROBE_IMPORT_PASSWORD"]
 	if stage == "seed":
+		# This stage runs only against an isolated, fresh Security-enabled node.
+		# Inspect the *effective* importer identity before any index writes.
+		ROLE_AUDIT.clear()
+		_must(
+			_request(
+				"GET",
+				AUTHINFO_ROUTE,
+				actor="importer",
+				password=importer_password,
+			),
+			200,
+			"importer authinfo request",
+		)
+		if ROLE_AUDIT != {
+			"correct_importer_identity": True,
+			"importer_role_present": True,
+			"query_role_absent": True,
+			"admin_roles_absent": True,
+		}:
+			raise ProbeCheckFailure("importer role mapping")
+		precreate_exists = _request(
+			"HEAD", "/photon", actor="importer", password=importer_password
+		)
+		if precreate_exists not in {403, 404}:
+			raise ProbeCheckFailure("pre-create index existence response", 404, precreate_exists)
 		_must(
 			_request(
 				"PUT",
@@ -211,6 +281,13 @@ def run(stage: str) -> dict:
 			200,
 			"restricted importer index creation",
 		)
+		# The existing synthetic index creation is the ONLY test write before
+		# this second HEAD. No real Photon process shares this disposable node.
+		postcreate_exists = _request(
+			"HEAD", "/photon", actor="importer", password=importer_password
+		)
+		if postcreate_exists not in {200, 403}:
+			raise ProbeCheckFailure("post-create index existence response", 200, postcreate_exists)
 		_must(
 			_request(
 				"POST",
@@ -304,6 +381,15 @@ def run(stage: str) -> dict:
 		raise ValueError("unknown probe stage")
 	return {
 		"stage": stage,
+		**(
+			{
+				"importer_role_mapping_verified": all(ROLE_AUDIT.values()),
+				"index_exists_before_create_http": precreate_exists,
+				"index_exists_after_create_http": postcreate_exists,
+			}
+			if stage == "seed"
+			else {}
+		),
 		"security_plugin": "enabled",
 		"tls_peer_trust_and_hostname": "verified" if stage == "verify" else "required",
 		"role_separation": "verified" if stage == "verify" else "pending",
