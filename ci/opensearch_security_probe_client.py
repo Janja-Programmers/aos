@@ -20,8 +20,7 @@ HOST = "opensearch"
 BASE = f"https://{HOST}:9200"
 CA_FILE = Path("/probe/ca.pem")
 BULK = (
-	b'{"index":{"_index":"photon","_id":"aos-probe-document"}}\n'
-	b'{"name":"Fictional AOS Security Fixture"}\n'
+	b'{"index":{"_index":"photon","_id":"aos-probe-document"}}\n{"name":"Fictional AOS Security Fixture"}\n'
 )
 STATUS_EVENTS: list[dict] = []
 ROUTES = frozenset(
@@ -128,7 +127,10 @@ def run(stage: str) -> dict:
 	if stage == "seed":
 		_must(
 			_request(
-				"PUT", "/photon", actor="importer", password=importer_password,
+				"PUT",
+				"/photon",
+				actor="importer",
+				password=importer_password,
 				body=b'{"settings":{"index":{"number_of_shards":1,"number_of_replicas":0}}}',
 			),
 			200,
@@ -136,15 +138,22 @@ def run(stage: str) -> dict:
 		)
 		_must(
 			_request(
-				"POST", "/_bulk", actor="importer", password=importer_password,
-				body=BULK, content_type="application/x-ndjson",
+				"POST",
+				"/_bulk",
+				actor="importer",
+				password=importer_password,
+				body=BULK,
+				content_type="application/x-ndjson",
 			),
 			200,
 			"restricted importer bulk indexing",
 		)
 		_must(
 			_request(
-				"POST", "/photon/_refresh", actor="importer", password=importer_password,
+				"POST",
+				"/photon/_refresh",
+				actor="importer",
+				password=importer_password,
 				body=b"{}",
 			),
 			200,
@@ -158,9 +167,7 @@ def run(stage: str) -> dict:
 			"unauthenticated cluster health",
 		)
 		_must(
-			_request(
-				"GET", "/_cluster/health", actor="reader", password="incorrect-synthetic-password"
-			),
+			_request("GET", "/_cluster/health", actor="reader", password="incorrect-synthetic-password"),
 			401,
 			"invalid reader password",
 		)
@@ -186,7 +193,10 @@ def run(stage: str) -> dict:
 		):
 			_must(
 				_request(
-					method, route, actor="reader", password=reader_password,
+					method,
+					route,
+					actor="reader",
+					password=reader_password,
 					body=body,
 					content_type="application/x-ndjson" if route == "/_bulk" else "application/json",
 				),
@@ -201,8 +211,15 @@ def run(stage: str) -> dict:
 		):
 			_must(
 				_request(
-					method, route, actor="importer", password=importer_password,
-					body=b'{"query":{"match_all":{}}}' if method == "POST" else b"{}" if method == "PUT" else None,
+					method,
+					route,
+					actor="importer",
+					password=importer_password,
+					body=b'{"query":{"match_all":{}}}'
+					if method == "POST"
+					else b"{}"
+					if method == "PUT"
+					else None,
 				),
 				403,
 				"import identity privilege boundary",
