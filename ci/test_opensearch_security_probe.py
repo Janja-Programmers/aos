@@ -211,6 +211,23 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		self.assertNotIn("/_cat/indices/*", ROUTES)
 		self.assertNotIn("/.opendistro_security", ROUTES)
 
+	def test_absent_index_diagnostic_is_isolated_and_preserves_roles(self) -> None:
+		# A new index is created only in the standalone disposable Security
+		# probe's already-existing seed phase, NEVER in the real Photon probe.
+		script = (ROOT / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
+		photon = (ROOT / "ci/run-photon-authenticated-gateway-probe.sh").read_text(encoding="utf-8")
+		self.assertIn("index_exists_before_create_http", script)
+		self.assertIn("index_exists_after_create_http", script)
+		self.assertIn("absent-index HEAD denied", script)
+		self.assertIn("created-index HEAD denied", script)
+		self.assertNotIn("python /probe/client.py seed", photon)
+		self.assertIn("run_disposable_opensearch_security_probe", (
+			ROOT / ".github/workflows/ci.yml"
+		).read_text(encoding="utf-8"))
+		self.assertIn("/_plugins/_security/authinfo", ROUTES)
+		self.assertNotIn("/_plugins/_security/api/roles/aos_probe_import", ROUTES)
+		self.assertNotIn("/_plugins/_security/api/internalusers", ROUTES)
+
 	def test_real_photon_gateway_evidence_is_still_blocked(self) -> None:
 		plan = json.loads(
 			(ROOT / "infra/maps/opensearch/photon-compatibility.json").read_text(encoding="utf-8")
