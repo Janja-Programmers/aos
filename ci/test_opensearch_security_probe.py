@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 
 import yaml
-
 from opensearch_security_probe_client import ROUTES
 from prepare_opensearch_security_probe import prepare
 
