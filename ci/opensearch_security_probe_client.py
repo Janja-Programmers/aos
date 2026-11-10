@@ -62,7 +62,7 @@ def _request(
 		}.get(actor)
 		if user is None:
 			raise ValueError("unknown probe role")
-		credentials = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+		credentials = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
 		headers["Authorization"] = f"Basic {credentials}"
 	if body is not None:
 		headers["Content-Type"] = content_type
