@@ -146,7 +146,7 @@ openssl verify -CAfile "$MATERIAL/bootstrap/ca.pem" -purpose sslclient \
 if ! docker run --rm --network "$NETWORK" \
 	--volume "$MATERIAL/bootstrap:/probe:ro" \
 	--entrypoint /bin/bash "$OPENSEARCH_IMAGE" -c \
-	'for name in config.yml roles.yml roles_mapping.yml internal_users.yml action_groups.yml tenants.yml ca.pem admin.pem admin-key.pem; do test -r "/probe/$name" || exit 1; done' \
+	'for name in config.yml roles.yml roles_mapping.yml internal_users.yml action_groups.yml tenants.yml nodes_dn.yml ca.pem admin.pem admin-key.pem; do test -r "/probe/$name" || exit 1; done' \
 	>/dev/null 2>&1; then
 	fail "bootstrap helper cannot read the mandatory security configuration files"
 fi
