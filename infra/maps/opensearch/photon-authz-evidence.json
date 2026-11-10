@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "evidence": {
+    "source": "https://github.com/Janja-Programmers/aos/actions/runs/42788281411",
+    "workflow_run_id": 42788281411,
+    "workflow_event": "workflow_dispatch",
+    "photon_version": "1.2.0",
+    "opensearch_version": "3.8.0",
+    "source_test": "disposable-single-node-http",
+    "security_plugin_enabled": false,
+    "tls_verified": false,
+    "authorization_verified": false
+  },
+  "observed": {
+    "serve_forwarded": {
+      "GET /_cluster/health 2xx": 3,
+      "GET /photon/_mapping 2xx": 3,
+      "GET /photon/_stats 2xx": 1,
+      "POST /photon/_count 2xx": 1,
+      "POST /photon/_refresh 2xx": 1,
+      "POST /photon/_search 2xx": 3
+    },
+    "serve_denied_by_recorder": {
+      "DELETE /photon 4xx": 1,
+      "GET unclassified 4xx": 1,
+      "POST /_bulk 4xx": 1
+    },
+    "import_forwarded": {
+      "GET /_cluster/health 2xx": 1,
+      "GET /photon/_settings 2xx": 1,
+      "HEAD /photon 4xx": 1,
+      "POST /_bulk 2xx": 1,
+      "POST /photon/_refresh 2xx": 1,
+      "PUT /photon 2xx": 1,
+      "PUT /photon/_mapping 2xx": 3,
+      "PUT /photon/_settings 2xx": 2
+    }
+  },
+  "serving_action_candidates": {
+    "GET /_cluster/health": [
+      "cluster:monitor/health"
+    ],
+    "GET /photon/_mapping": [
+      "indices:admin/mappings/get"
+    ],
+    "GET /photon/_stats": [
+      "indices:monitor/stats"
+    ],
+    "POST /photon/_count": [
+      "indices:data/read/search"
+    ],
+    "POST /photon/_refresh": [
+      "indices:admin/refresh"
+    ],
+    "POST /photon/_search": [
+      "indices:data/read/search"
+    ]
+  },
+  "security_boundary": {
+    "serving_permissions_reviewed": false,
+    "importer_permissions_reviewed": false,
+    "runtime_tls_authentication_verified": false,
+    "open_search_security_plugin_authorization_verified": false,
+    "gateway_method_path_allowlist_verified": false,
+    "serving_refresh_requires_specific_decision": true,
+    "serving_index_write_permitted": false,
+    "importer_role_privileges_enabled": false,
+    "production_changes_permitted": false
+  },
+  "next_experiment": {
+    "deployment_environment": "disposable-github-hosted-runner-only",
+    "security_plugin": "enabled-with-non-demo-test-identities",
+    "https_verified_ca_and_hostname": true,
+    "separate_import_and_serve_identities": true,
+    "privileged_import_scope": "inactive-disposable-index-only",
+    "require_403_denials_for_write_delete_snapshot_security": true,
+    "requires_operator_review_before_enabling": true
+  }
+}
