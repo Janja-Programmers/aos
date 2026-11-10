@@ -255,6 +255,27 @@ if ! docker run --rm --interactive --network "$FRONT" \
 fi
 stop_gateway import
 
+# A successful process exit is not import evidence: require actual successful
+# index creation, bulk indexing and refresh before any serving attempts.
+python3 "$ROOT/ci/photon_authenticated_import_evidence.py" "$REPORT/import.jsonl" ||
+	fail "real Photon authenticated import trace incomplete"
+
+# Reuse the existing CA+hostname-verified Security 200/401/403 contract now,
+# before Photon serving. Its mapping and count checks prove visible import data.
+# Reuse the Security-plugin's already proven read + 401/403 denial contract
+# DIRECTLY against actual OpenSearch using independently scoped credentials.
+# This does not insert another document or bypass the real Photon importer.
+docker run --rm --network "$BACK" \
+	--read-only --cap-drop ALL --pids-limit 80 --memory 128m \
+	--security-opt no-new-privileges:true \
+	--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" \
+	--volume "$ROOT/ci/opensearch_security_probe_client.py:/probe/client.py:ro" \
+	--env "AOS_SECURITY_PROBE=YES" \
+	--env "AOS_PROBE_READER_PASSWORD=$READER_PASSWORD" \
+	--env "AOS_PROBE_IMPORT_PASSWORD=$IMPORT_PASSWORD" \
+	"$PYTHON_IMAGE" python /probe/client.py verify >"$REPORT/authorization.json" ||
+	fail "real OpenSearch Security permissions/denials failed"
+
 start_gateway serve
 docker run --detach --name "$PHOTON" \
 	--network "$FRONT" --network-alias photon \
@@ -296,19 +317,6 @@ for request in "DELETE /photon" "PUT /photon" "POST /_bulk" "GET /_plugins/_secu
 	[[ "$status" == "403" ]] || fail "serving gateway admitted an unapproved route"
 done
 
-# Reuse the Security-plugin's already proven read + 401/403 denial contract
-# DIRECTLY against actual OpenSearch using independently scoped credentials.
-# This does not insert another document or bypass the real Photon importer.
-docker run --rm --network "$BACK" \
-	--read-only --cap-drop ALL --pids-limit 80 --memory 128m \
-	--security-opt no-new-privileges:true \
-	--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" \
-	--volume "$ROOT/ci/opensearch_security_probe_client.py:/probe/client.py:ro" \
-	--env "AOS_SECURITY_PROBE=YES" \
-	--env "AOS_PROBE_READER_PASSWORD=$READER_PASSWORD" \
-	--env "AOS_PROBE_IMPORT_PASSWORD=$IMPORT_PASSWORD" \
-	"$PYTHON_IMAGE" python /probe/client.py verify >"$REPORT/authorization.json" ||
-	fail "real OpenSearch Security permissions/denials failed"
 
 stop_gateway serve
 
@@ -332,9 +340,20 @@ for phase in ("import", "serve"):
     events = []
     for raw in (root / f"{phase}.jsonl").read_text(encoding="utf-8").splitlines():
         item = json.loads(raw)
-        assert set(item) == {"phase", "method", "route", "status_class", "forwarded"}
+        base_keys = {"phase", "method", "route", "status_class", "forwarded"}
+        assert set(item) in (base_keys, base_keys | {"http_status"})
         assert item["phase"] == phase
         assert item["status_class"] in {"2xx", "3xx", "4xx", "5xx"}
+        if "http_status" in item:
+            assert item["forwarded"] is True
+            assert item["route"] in {
+                "/_cluster/health", "/photon", "/photon/_mapping",
+                "/photon/_settings", "/_bulk", "/photon/_refresh",
+                "/photon/_search", "/photon/_count", "/photon/_stats",
+            }
+            status = item["http_status"]
+            assert type(status) is int and 100 <= status <= 599
+            assert f"{status // 100}xx" == item["status_class"]
         assert item["route"] in {
             "unclassified", "/__probe_ready", "/_cluster/health",
             "/photon", "/photon/_mapping", "/photon/_settings",
