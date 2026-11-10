@@ -132,7 +132,7 @@ for attempt in $(seq 1 90); do
 done
 [[ "$tls_ready" == "1" ]] || fail "disposable TLS endpoint failed"
 
-# Admin cert/key are NOT on the OpenSearch serving node. No -nhnv bypass.
+# Admin cert/key are NOT on the serving node; hostname validation stays enabled.
 if ! docker run --rm --network "$NETWORK" \
 	--volume "$MATERIAL/bootstrap:/probe:ro" \
 	--entrypoint /bin/bash "$OPENSEARCH_IMAGE" -c \
