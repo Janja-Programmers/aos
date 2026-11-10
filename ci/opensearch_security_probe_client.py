@@ -23,6 +23,57 @@ BULK = (
 	b'{"index":{"_index":"photon","_id":"aos-probe-document"}}\n{"name":"Fictional AOS Security Fixture"}\n'
 )
 STATUS_EVENTS: list[dict] = []
+# These are fixed source-controlled check labels. Never print server exceptions,
+# request payloads, raw response bodies, URLs or credential-bearing headers.
+SAFE_CHECK_LABELS = {
+	"restricted importer index creation": "import_index_create",
+	"restricted importer bulk indexing": "import_bulk_index",
+	"restricted importer refresh": "import_refresh",
+	"unauthenticated cluster health": "unauthenticated_health",
+	"invalid reader password": "invalid_reader_authentication",
+	"restricted Photon serving operation": "serving_operation",
+	"query identity denied operation": "query_forbidden_operation",
+	"import identity privilege boundary": "importer_forbidden_operation",
+	"synthetic bulk indexing had document failures": "bulk_document_errors",
+	"synthetic document was not visible": "count_not_visible",
+	"invalid synthetic OpenSearch response JSON": "malformed_synthetic_response",
+}
+SAFE_ACTORS = frozenset({"reader", "importer", "anonymous"})
+SAFE_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
+
+
+class ProbeCheckFailure(RuntimeError):
+	"""Typed failure with no untrusted exception or server text."""
+
+	def __init__(
+		self, check: str, expected: int | None = None, actual: int | None = None
+	) -> None:
+		super().__init__("disposable OpenSearch check failed")
+		self.check = SAFE_CHECK_LABELS.get(check, "unclassified")
+		self.expected = expected if isinstance(expected, int) and 100 <= expected <= 599 else None
+		self.actual = actual if isinstance(actual, int) and 100 <= actual <= 599 else None
+
+
+def safe_failure_report(stage: str, failure: ProbeCheckFailure) -> str:
+	"""Emit fixed operation metadata and HTTP status only, even on failure."""
+	last = STATUS_EVENTS[-1] if STATUS_EVENTS else {}
+	route = last.get("route")
+	actor = last.get("actor")
+	method = last.get("method")
+	report = {
+		"stage": stage if stage in {"seed", "verify"} else "unclassified",
+		"check": failure.check,
+		"actor": actor if actor in SAFE_ACTORS else "unclassified",
+		"method": method if method in SAFE_METHODS else "unclassified",
+		"route": route if route in ROUTES else "unclassified",
+	}
+	if failure.expected is not None:
+		report["expected_http"] = failure.expected
+	if failure.actual is not None:
+		report["actual_http"] = failure.actual
+	return json.dumps(report, sort_keys=True)
+
+
 ROUTES = frozenset(
 	{
 		"/",
@@ -77,24 +128,29 @@ def _request(
 	try:
 		with urllib.request.urlopen(request, context=context, timeout=15) as response:
 			status = response.status
+			STATUS_EVENTS.append({"actor": actor, "method": method, "route": path, "status": status})
 			if status == 200 and path in {"/_bulk", "/photon/_count"}:
-				data = json.loads(response.read(1024 * 1024))
+				try:
+					data = json.loads(response.read(1024 * 1024))
+				except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+					raise ProbeCheckFailure("invalid synthetic OpenSearch response JSON") from exc
+				if not isinstance(data, dict):
+					raise ProbeCheckFailure("invalid synthetic OpenSearch response JSON")
 				if path == "/_bulk" and data.get("errors") is not False:
-					raise RuntimeError("synthetic bulk indexing had document failures")
+					raise ProbeCheckFailure("synthetic bulk indexing had document failures")
 				if path == "/photon/_count" and data.get("count", 0) < 1:
-					raise RuntimeError("synthetic document was not visible")
+					raise ProbeCheckFailure("synthetic document was not visible")
 	except urllib.error.HTTPError as exc:
 		status = exc.code
 		exc.close()
-	STATUS_EVENTS.append({"actor": actor, "method": method, "route": path, "status": status})
+		STATUS_EVENTS.append({"actor": actor, "method": method, "route": path, "status": status})
 	return status
 
 
 def _must(actual: int, expected: int, label: str) -> None:
 	if actual != expected:
-		# A nonmatching status is intentional failure evidence; do not echo
-		# response bodies, authorization headers, or original request details.
-		raise RuntimeError(f"{label}: expected HTTP {expected}, got {actual}")
+		# Exact fixed label plus numeric status is sufficient failure evidence.
+		raise ProbeCheckFailure(label, expected, actual)
 
 
 def _verified_tls_negative_cases() -> None:
@@ -245,6 +301,10 @@ def main() -> int:
 		return 2
 	try:
 		result = run(sys.argv[1])
+	except ProbeCheckFailure as exc:
+		# Only fixed operation templates and status codes enter GitHub logs.
+		print("security_probe_failure=" + safe_failure_report(sys.argv[1], exc), file=sys.stderr)
+		return 1
 	except (OSError, ValueError, KeyError, RuntimeError, urllib.error.URLError) as exc:
 		print(f"OpenSearch Security probe BLOCKED ({type(exc).__name__})", file=sys.stderr)
 		# Do not dump service responses or request/identity parameters.
