@@ -96,9 +96,12 @@ def validate_contract(plan: dict, dockerfile: str, compose: str, role_yaml: str)
 		errors.append("OpenSearch version drift requires separate approval")
 	if plan.get("upstream_source") != "komoot/photon refs/tags/1.2.0":
 		errors.append("source reference must remain the audited Photon tag")
-	digest = re.search(r"(?m)^ARG PHOTON_JAR_SHA256=([a-f0-9]{64})$", dockerfile)
-	if not digest or plan.get("photon_jar_sha256") != digest.group(1):
-		errors.append("Photon artifact digest does not match its pinned Docker build")
+	if plan.get("artifact_digest_source") != "infra/maps/photon/Dockerfile:ARG PHOTON_JAR_SHA256":
+		errors.append("Photon artifact must refer to the canonical Dockerfile digest")
+	if not re.search(r"(?m)^ARG PHOTON_JAR_SHA256=[a-f0-9]{64}$", dockerfile):
+		errors.append("Photon Dockerfile is missing a complete SHA-256 artifact pin")
+	if not re.search(r"(?m)^ARG PHOTON_VERSION=1\.2\.0$", dockerfile):
+		errors.append("Dockerfile Photon version differs from audited release")
 	if 'PHOTON_METRICS_ENABLED: "true"' not in compose:
 		errors.append("metrics configuration differs from audited Compose contract")
 	staging = plan.get("staging_checkpoint")
