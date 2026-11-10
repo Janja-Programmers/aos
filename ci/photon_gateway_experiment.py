@@ -99,6 +99,12 @@ def make_experiment_handler(
 			self.close_connection = True
 
 		def _handle(self) -> None:
+			# BaseHTTPRequestHandler normalizes leading // before dispatch.
+			# Inspect the original request-target before applying the allowlist.
+			parts = self.raw_requestline.split(b" ", 2)
+			if len(parts) < 2 or parts[1].startswith(b"//"):
+				self._reply(403)
+				return
 			allowed, route = _path_is_approved(self.command, self.path)
 			if not allowed:
 				self._reply(403)
@@ -106,7 +112,7 @@ def make_experiment_handler(
 			if any(name.lower() in FORBIDDEN_REQUEST_HEADERS for name in self.headers):
 				self._reply(400)
 				return
-			if self.headers.get_all("Content-Length", []).__len__() > 1:
+			if len(self.headers.get_all("Content-Length", [])) > 1:
 				self._reply(400)
 				return
 			length_headers = self.headers.get_all("Content-Length", [])
