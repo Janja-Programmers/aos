@@ -63,9 +63,7 @@ class TestPhotonAuthorizationEvidence(unittest.TestCase):
 		roles["aos_photon_query"]["cluster_permissions"] = ["cluster_all"]
 		self.assertTrue(self.check(roles=yaml.safe_dump(roles)))
 		roles = yaml.safe_load(self.roles)
-		roles["aos_photon_query"]["index_permissions"][0]["allowed_actions"].append(
-			"indices:admin/refresh"
-		)
+		roles["aos_photon_query"]["index_permissions"][0]["allowed_actions"].append("indices:admin/refresh")
 		self.assertTrue(self.check(roles=yaml.safe_dump(roles)))
 
 	def test_import_role_must_remain_disabled(self) -> None:
@@ -77,13 +75,18 @@ class TestPhotonAuthorizationEvidence(unittest.TestCase):
 
 	def test_synthetic_gateway_gap_is_explicit_not_faked(self) -> None:
 		observed_serving = {
-			(" ".join(key.split()[:2]))
-			for key in self.contract["observed"]["serve_forwarded"]
+			(" ".join(key.split()[:2])) for key in self.contract["observed"]["serve_forwarded"]
 		}
 		refresh = ("POST", "/photon/_refresh")
 		self.assertIn("POST /photon/_refresh", observed_serving)
 		self.assertNotIn(refresh, CANDIDATE_ROUTES)
-		self.assertTrue(all(value is False for key, value in self.contract["security_boundary"].items() if key.endswith("_verified")))
+		self.assertTrue(
+			all(
+				value is False
+				for key, value in self.contract["security_boundary"].items()
+				if key.endswith("_verified")
+			)
+		)
 
 	def test_require_non_demo_identities_and_isolated_environment(self) -> None:
 		contract = copy.deepcopy(self.contract)
