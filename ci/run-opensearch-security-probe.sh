@@ -203,9 +203,33 @@ for stage in ("seed", "verify"):
     for item in result["events"]:
         assert set(item) == {"actor", "method", "route", "status"}
         assert item["actor"] in {"reader", "importer", "anonymous"}
-        assert item["status"] in {200, 201, 401, 403}
+        assert item["status"] in {200, 201, 401, 403, 404}
         assert "?" not in item["route"] and "%" not in item["route"]
 assert result["tls_peer_trust_and_hostname"] == "verified"
 assert result["role_separation"] == "verified"
+seed = json.loads((folder / "seed.json").read_text(encoding="utf-8"))
+assert seed["importer_role_mapping_verified"] is True
+before = seed["index_exists_before_create_http"]
+after = seed["index_exists_after_create_http"]
+assert type(before) is int and before in {403, 404}
+assert type(after) is int and after in {200, 403}
+events = seed["events"]
+assert events[0] == {
+    "actor": "importer", "method": "GET",
+    "route": "/_plugins/_security/authinfo", "status": 200,
+}
+heads = [(i, item["status"]) for i, item in enumerate(events)
+         if item["method"] == "HEAD" and item["route"] == "/photon"]
+assert len(heads) == 2
+assert heads[0][1] == before and heads[1][1] == after
+creates = [i for i, item in enumerate(events)
+           if item["method"] == "PUT" and item["route"] == "/photon"]
+assert len(creates) == 1
+assert heads[0][0] < creates[0] < heads[1][0]
+assert events[creates[0]]["status"] == 200
+if before != 404:
+    raise SystemExit("DISPOSABLE OpenSearch index-exists diagnostic BLOCKED: absent-index HEAD denied")
+if after != 200:
+    raise SystemExit("DISPOSABLE OpenSearch index-exists diagnostic BLOCKED: created-index HEAD denied")
 print("DISPOSABLE OpenSearch Security/HTTPS probe PASS (not Photon/gateway proof)")
 PY
