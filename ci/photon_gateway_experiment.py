@@ -51,7 +51,9 @@ def _path_is_approved(method: str, target: str) -> tuple[bool, str]:
 	path, separator, query = target.partition("?")
 	if (method, path) not in CANDIDATE_ROUTES:
 		return False, ""
-	if separator and not (method == "GET" and path == "/_cluster/health" and query == "wait_for_status=yellow"):
+	if separator and not (
+		method == "GET" and path == "/_cluster/health" and query == "wait_for_status=yellow"
+	):
 		return False, ""
 	return True, path
 
@@ -146,9 +148,7 @@ def make_experiment_handler(
 			}
 			if self.command == "POST":
 				headers["Content-Type"] = "application/json"
-			connection = http.client.HTTPSConnection(
-				"127.0.0.1", url.port, context=ssl_context, timeout=3
-			)
+			connection = http.client.HTTPSConnection("127.0.0.1", url.port, context=ssl_context, timeout=3)
 			try:
 				connection.request(self.command, self.path, body=body or None, headers=headers)
 				response = connection.getresponse()
@@ -160,11 +160,9 @@ def make_experiment_handler(
 				if not (200 <= response.status < 300):
 					self._reply(502)
 					return
-				observations.append(
-					{"method": self.command, "path_template": route, "status_class": "2xx"}
-				)
+				observations.append({"method": self.command, "path_template": route, "status_class": "2xx"})
 				self._reply(response.status, payload)
-			except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError):
+			except OSError, ssl.SSLError, http.client.HTTPException, TimeoutError:
 				self._reply(502)
 			finally:
 				connection.close()
