@@ -30,7 +30,7 @@ SAFE_CHECK_LABELS = {
 	"restricted importer bulk indexing": "import_bulk_index",
 	"restricted importer refresh": "import_refresh",
 	"unauthenticated cluster health": "unauthenticated_health",
-	"invalid reader password": "invalid_reader_authentication",
+	"invalid reader credential": "invalid_reader_authentication",
 	"restricted Photon serving operation": "serving_operation",
 	"query identity denied operation": "query_forbidden_operation",
 	"import identity privilege boundary": "importer_forbidden_operation",
@@ -224,7 +224,7 @@ def run(stage: str) -> dict:
 		_must(
 			_request("GET", "/_cluster/health", actor="reader", password=invalid_credential),
 			401,
-			"invalid reader password",
+			"invalid reader credential",
 		)
 		for method, route, body in (
 			("GET", "/_cluster/health", None),
