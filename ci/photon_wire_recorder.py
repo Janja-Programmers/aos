@@ -64,6 +64,8 @@ def allowed(phase: str, method: str, target: str) -> bool:
 	if any(char in target for char in ("\x00", "#", "\\", "%")):
 		return False
 	path = urlsplit(target).path
+	if any(segment in {".", ".."} for segment in path.split("/")):
+		return False
 	if path not in {"/", "/_cluster/health", "/_bulk"} and not (path == "/photon" or path.startswith("/photon/")):
 		return False
 	if phase == "import":
