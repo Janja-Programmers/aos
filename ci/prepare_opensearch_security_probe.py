@@ -192,6 +192,7 @@ aos_probe_query:
         - indices:admin/mappings/get
         - indices:monitor/stats
         - indices:admin/refresh
+        - indices:admin/refresh[s]
         - indices:data/read/search
   tenant_permissions: []
 aos_probe_import:
