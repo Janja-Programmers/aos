@@ -18,6 +18,7 @@ from photon_authenticated_gateway_probe import (
 	MAX_RESPONSE,
 	accepted_route,
 	make_handler,
+	sanitized_gateway_event,
 )
 
 
@@ -147,6 +148,16 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 				entry["headers"]["Authorization"],
 				"Basic " + base64.b64encode(f"aos-probe-reader:{self.fixture_value}".encode()).decode(),
 			)
+
+	def test_exact_status_only_for_reviewed_forwarded_routes(self) -> None:
+		for method, route, status in (("HEAD", "/photon", 404), ("GET", "/photon/_mapping", 403)):
+			with self.subTest(route=route, status=status):
+				event = sanitized_gateway_event("import", method, route, status, True)
+				self.assertEqual(event["http_status"], status)
+				self.assertEqual(event["status_class"], f"{status // 100}xx")
+		for route, forwarded in (("unclassified", True), ("/photon/_mapping", False)):
+			event = sanitized_gateway_event("serve", "GET", route, 403, forwarded)
+			self.assertNotIn("http_status", event)
 
 	def test_authentication_identity_rotates_with_phase_and_never_comes_from_client(self) -> None:
 		self.switch_phase("import")
