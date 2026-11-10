@@ -140,9 +140,7 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 			{action for action in query if action.startswith("indices:admin/refresh")},
 			{"indices:admin/refresh", "indices:admin/refresh[s]"},
 		)
-		self.assertTrue(
-			all(not action.startswith("indices:data/write/") for action in query)
-		)
+		self.assertTrue(all(not action.startswith("indices:data/write/") for action in query))
 		self.assertNotIn("indices:admin/refresh*", importer)
 		self.assertEqual(
 			set(action for action in importer if action.startswith("indices:admin/refresh")),
