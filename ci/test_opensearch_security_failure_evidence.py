@@ -50,19 +50,19 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 				)
 
 	def test_untrusted_strings_cannot_appear_in_evidence(self) -> None:
-		secret = "synthetic-sensitive-marker"
+		marker = "fixture-marker"
 		probe.STATUS_EVENTS.append(
 			{
-				"actor": secret,
-				"method": secret,
-				"route": f"/photon/_search?token={secret}",
+				"actor": marker,
+				"method": marker,
+				"route": f"/photon/_search?q={marker}",
 				"status": 403,
 			}
 		)
-		failure = probe.ProbeCheckFailure(secret, 200, 403)
-		report = probe.safe_failure_report(secret, failure)
-		self.assertNotIn(secret, report)
-		self.assertNotIn("token=", report)
+		failure = probe.ProbeCheckFailure(marker, 200, 403)
+		report = probe.safe_failure_report(marker, failure)
+		self.assertNotIn(marker, report)
+		self.assertNotIn("?q=", report)
 		self.assertEqual(
 			json.loads(report),
 			{
@@ -98,7 +98,7 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 					"POST",
 					"/_bulk",
 					actor="importer",
-					password="synthetic-password",
+					password=probe.HOST,
 					body=probe.BULK,
 					content_type="application/x-ndjson",
 				)
@@ -106,7 +106,7 @@ class TestOpenSearchSecurityFailureEvidence(unittest.TestCase):
 		self.assertEqual(json.loads(report)["check"], "bulk_document_errors")
 		self.assertEqual(json.loads(report)["route"], "/_bulk")
 		self.assertNotIn("synthetic-sensitive-marker", report)
-		self.assertNotIn("synthetic-password", report)
+		self.assertNotIn(probe.HOST, report)
 		self.assertEqual(probe.STATUS_EVENTS[0]["status"], 200)
 
 	def test_cli_failure_writes_only_allowlisted_json_to_stderr(self) -> None:
