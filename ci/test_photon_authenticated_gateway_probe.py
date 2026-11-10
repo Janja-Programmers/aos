@@ -247,7 +247,9 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 	def test_credentials_ca_and_phase_are_required(self) -> None:
 		blank = ""
 		with self.assertRaises(ValueError):
-			make_handler(phase="import", ca_cert=self.ca, username="aos-probe-reader", password=self.fixture_value)
+			make_handler(
+				phase="import", ca_cert=self.ca, username="aos-probe-reader", password=self.fixture_value
+			)
 		with self.assertRaises(ValueError):
 			make_handler(phase="serve", ca_cert=self.ca, username="aos-probe-reader", password=blank)
 		with self.assertRaises(ValueError):
