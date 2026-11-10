@@ -241,6 +241,20 @@ front_curl() {
 		--fail --silent --show-error --max-time 15 "$@"
 }
 
+# Exercise only a HEAD on the untouched disposable index directly over
+# CA+hostname-verified HTTPS, with the *same* importer Basic identity used
+# by the gateway. This control does not create, seed or refresh any index.
+# It records only a fixed method/route/actor and exact HTTP status.
+docker run --rm --network "$BACK" \
+	--read-only --cap-drop ALL --pids-limit 80 --memory 128m \
+	--security-opt no-new-privileges:true \
+	--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" \
+	--volume "$ROOT/ci/opensearch_security_probe_client.py:/probe/client.py:ro" \
+	--env "AOS_SECURITY_PROBE=YES" \
+	--env "AOS_PROBE_IMPORT_PASSWORD=$IMPORT_PASSWORD" \
+	"$PYTHON_IMAGE" python /probe/client.py head >"$REPORT/direct-index-exists.json" ||
+	fail "direct CA-verified importer HEAD control did not execute"
+
 start_gateway import
 # Input records are two entirely fictional places in upstream Photon JSONL
 # format. No real customer data or external import endpoint is used.
@@ -257,8 +271,9 @@ stop_gateway import
 
 # A successful process exit is not import evidence: require actual successful
 # index creation, bulk indexing and refresh before any serving attempts.
-python3 "$ROOT/ci/photon_authenticated_import_evidence.py" "$REPORT/import.jsonl" ||
-	fail "real Photon authenticated import trace incomplete"
+python3 "$ROOT/ci/photon_authenticated_import_evidence.py" \
+	"$REPORT/import.jsonl" "$REPORT/direct-index-exists.json" ||
+	fail "real Photon authenticated import trace or direct control incomplete"
 
 # Reuse the existing CA+hostname-verified Security 200/401/403 contract now,
 # before Photon serving. Its mapping and count checks prove visible import data.
