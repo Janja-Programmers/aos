@@ -93,7 +93,13 @@ class TestOpenSearchSecurityProbe(unittest.TestCase):
 		script = (ROOT / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
 		self.assertIn("bootstrap helper cannot read the mandatory security configuration files", script)
 		self.assertIn('--volume "$MATERIAL/bootstrap:/probe:ro"', script)
-		for name in ("action_groups.yml", "tenants.yml", "nodes_dn.yml", "internal_users.yml", "admin-key.pem"):
+		for name in (
+			"action_groups.yml",
+			"tenants.yml",
+			"nodes_dn.yml",
+			"internal_users.yml",
+			"admin-key.pem",
+		):
 			self.assertIn(name, script)
 		self.assertNotIn("--publish", script)
 
