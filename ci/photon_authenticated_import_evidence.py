@@ -49,11 +49,18 @@ def validate_import(path: Path) -> None:
 			event = json.loads(line)
 		except (ValueError, TypeError) as exc:
 			raise ImportEvidenceFailure("invalid_event_schema") from exc
-		if not isinstance(event, dict) or not BASE_KEYS.issubset(event) or set(event) - BASE_KEYS - {"http_status"}:
+		if (
+			not isinstance(event, dict)
+			or not BASE_KEYS.issubset(event)
+			or set(event) - BASE_KEYS - {"http_status"}
+		):
 			raise ImportEvidenceFailure("invalid_event_schema")
-		if (event["phase"] != "import" or type(event["forwarded"]) is not bool
-				or type(event["status_class"]) is not str
-				or event["status_class"] not in {"2xx", "3xx", "4xx", "5xx"}):
+		if (
+			event["phase"] != "import"
+			or type(event["forwarded"]) is not bool
+			or type(event["status_class"]) is not str
+			or event["status_class"] not in {"2xx", "3xx", "4xx", "5xx"}
+		):
 			raise ImportEvidenceFailure("invalid_event_schema")
 		method, route = event["method"], event["route"]
 		if not isinstance(method, str) or not isinstance(route, str):
@@ -62,8 +69,11 @@ def validate_import(path: Path) -> None:
 			if (method, route) not in ROUTES:
 				raise ImportEvidenceFailure("unreviewed_forwarded_operation")
 			status = event.get("http_status")
-			if (type(status) is not int or not 100 <= status <= 599
-					or f"{status // 100}xx" != event["status_class"]):
+			if (
+				type(status) is not int
+				or not 100 <= status <= 599
+				or f"{status // 100}xx" != event["status_class"]
+			):
 				raise ImportEvidenceFailure("missing_or_invalid_http_status")
 			if (method, route) == ("HEAD", "/photon"):
 				index_statuses.append(status)
