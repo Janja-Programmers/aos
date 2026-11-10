@@ -11,6 +11,11 @@ on:
         type: boolean
         required: true
         default: false
+      run_disposable_opensearch_security_probe:
+        description: "Run disposable OpenSearch TLS and role-authorization verification"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -455,7 +460,7 @@ jobs:
   infrastructure-validation:
     name: infrastructure-validation
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -490,6 +495,24 @@ jobs:
           # Changes only this ephemeral GitHub-hosted CI runner.
           sudo sysctl -w vm.max_map_count=262144
           bash ci/run-photon-wire-probe.sh
+      - name: Run opt-in disposable OpenSearch Security and HTTPS authorization probe
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_opensearch_security_probe == true
+        env:
+          AOS_SECURITY_PROBE_CONFIRM: "YES"
+        run: |
+          set -Eeuo pipefail
+          # Only the ephemeral GitHub-hosted CI runner is modified.
+          sudo sysctl -w vm.max_map_count=262144
+          bash ci/run-opensearch-security-probe.sh
+      - name: Upload sanitized OpenSearch Security authorization evidence
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_opensearch_security_probe == true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: opensearch-disposable-security-evidence
+          path: ${{ runner.temp }}/aos-artifacts/opensearch-security
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload sanitized disposable Photon wire report
         if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_disposable_photon_wire_probe == true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
