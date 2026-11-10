@@ -122,6 +122,19 @@ class TestPhotonAuthenticatedGatewayRunner(unittest.TestCase):
 		)
 		self.assertNotIn("python /probe/client.py seed", self.script)
 
+	def test_direct_importer_control_precedes_gateway_and_is_compared(self) -> None:
+		direct_probe = self.script.index("python /probe/client.py head")
+		gateway_import = self.script.index("start_gateway import")
+		compare = self.script.index("photon_authenticated_import_evidence.py")
+		serving = self.script.index("start_gateway serve")
+		self.assertLess(direct_probe, gateway_import)
+		self.assertLess(gateway_import, compare)
+		self.assertLess(compare, serving)
+		self.assertIn('--network "$BACK"', self.script)
+		self.assertIn('"$REPORT/direct-index-exists.json"', self.script)
+		self.assertIn('"$REPORT/import.jsonl" "$REPORT/direct-index-exists.json"', self.script)
+		self.assertNotIn("python /probe/client.py seed", self.script)
+
 	def test_no_new_production_service_or_readiness_gates(self) -> None:
 		self.assertFalse((ROOT / "infra/maps/opensearch/photon-compatibility.json").is_dir())
 		self.assertTrue((ROOT / "infra/maps/opensearch/photon-compatibility.json").is_file())
