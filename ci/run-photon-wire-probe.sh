@@ -114,7 +114,7 @@ start_recorder() {
 		"$PYTHON_IMAGE" python -u /ci/recorder.py >/dev/null
 	local active=0
 	for attempt in $(seq 1 30); do
-		if network_curl "http://recorder:9200/_cluster/health" >/dev/null 2>&1; then
+		if network_curl "http://recorder:9200/__probe_ready" >/dev/null 2>&1; then
 			active=1
 			break
 		fi
@@ -141,8 +141,16 @@ if ! docker run --rm --interactive --network "$NETWORK" \
 	<"$ROOT/ci/fixtures/photon-wire-probe.jsonl" >/dev/null 2>&1; then
 	fail "real Photon import into disposable target failed"
 fi
-network_curl "http://opensearch:9200/photon/_count" |
-	python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] >= 1'
+imported=0
+for attempt in $(seq 1 30); do
+	if network_curl "http://opensearch:9200/photon/_count" |
+		python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] >= 1'; then
+		imported=1
+		break
+	fi
+	sleep 1
+done
+[[ "$imported" == "1" ]] || fail "disposable Photon index has no visible imported documents"
 stop_recorder import
 
 start_recorder serve
