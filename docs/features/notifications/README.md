@@ -327,3 +327,15 @@ Delivery jobs are retained for a bounded operational window and may therefore ou
 ### Unsupported capabilities
 
 The current product does not include notification preferences/quiet hours, email/SMS notification delivery, public arbitrary notification creation, a materialized unread-counter DocType, scheduled notification campaigns, a direct APNs/PushKit adapter, or an independent browser Web Push provider. Additional capabilities require an explicit product contract and belong in the Notifications domain.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Notification event producers run in APP-01/02; durable delivery jobs and Redis work use QUEUE-01, MariaDB authoritative notification state DB-01 and approved external device push providers. No independent Notifications Cloud server is in the first eight-host plan.
+
+**Initial failure boundary:** QUEUE-01, DB-01 and push providers are failure domains. Two app nodes do not guarantee immediate push delivery; retries must not duplicate durable notification identity or expose other users' messages.
+
+**Scaling triggers and path:** Track delivery backlog age, retries, provider errors, device-token churn, fan-out volume and Redis saturation. Scale out consumers and provider connections with idempotent jobs and fixed authorization boundaries.
+
+**Acceptance evidence:** Verify replay/idempotent delivery, cross-node unread consistency, provider outage behavior, token revocation and redacted alarms before claiming delivery service resilience.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
