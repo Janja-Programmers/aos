@@ -115,6 +115,55 @@ def _audit_events(raw: str) -> list[dict]:
 	return result
 
 
+def observe(private_log: Path, seed_path: Path) -> dict:
+	"""Report bounded audit *shape* counters, never identities or raw actions.
+
+	An empty/unsupported debug sink must remain a failure in summarize().
+	This opt-in sidecar only distinguishes logging from parsing/correlation.
+	"""
+	before, after = _seed_statuses(seed_path)
+	raw = _read_file(private_log, MAX_RAW_BYTES)
+	counts = {
+		"audit_marker_lines": 0,
+		"parseable_json_audit_events": 0,
+		"transport_missing_privileges": 0,
+		"importer_transport_missing_privileges": 0,
+		"importer_missing_privileges_unapproved_action": 0,
+	}
+	for line in raw.splitlines():
+		if '"audit_category"' in line:
+			counts["audit_marker_lines"] += 1
+		start = JSON_AUDIT_START.search(line)
+		if start is None:
+			continue
+		try:
+			event, _ = json.JSONDecoder().raw_decode(line[start.start() :])
+		except TypeError, ValueError:
+			continue
+		if not isinstance(event, dict) or "audit_category" not in event:
+			continue
+		counts["parseable_json_audit_events"] += 1
+		if (
+			event.get("audit_category") != "MISSING_PRIVILEGES"
+			or event.get("audit_request_layer") != "TRANSPORT"
+		):
+			continue
+		counts["transport_missing_privileges"] += 1
+		if event.get("audit_request_effective_user") != "aos-probe-importer":
+			continue
+		counts["importer_transport_missing_privileges"] += 1
+		privilege = event.get("audit_request_privilege")
+		if not isinstance(privilege, str) or privilege not in SAFE_PRIVILEGES:
+			counts["importer_missing_privileges_unapproved_action"] += 1
+	return {
+		"stage": "disposable-audit-shape-observation",
+		"index_exists_before_create_http": before,
+		"index_exists_after_create_http": after,
+		# Synthetic probe only; cap counts to avoid unbounded disclosure.
+		**{name: min(count, MAX_EVENTS) for name, count in counts.items()},
+	}
+
+
 def summarize(private_log: Path, seed_path: Path) -> dict:
 	before, after = _seed_statuses(seed_path)
 	audit = _audit_events(_read_file(private_log, MAX_RAW_BYTES))
@@ -148,11 +197,19 @@ def summarize(private_log: Path, seed_path: Path) -> dict:
 
 
 def main() -> int:
-	if os.environ.get("AOS_SECURITY_PROBE_AUDIT") != "YES" or len(sys.argv) != 3:
+	if os.environ.get("AOS_SECURITY_PROBE_AUDIT") != "YES":
 		print("audit_diagnostic_failure=opt_in_required", file=sys.stderr)
 		return 2
+	observation_only = len(sys.argv) == 4 and sys.argv[1] == "--observe"
+	if not observation_only and len(sys.argv) != 3:
+		print("audit_diagnostic_failure=invalid_arguments", file=sys.stderr)
+		return 2
 	try:
-		report = summarize(Path(sys.argv[1]), Path(sys.argv[2]))
+		report = (
+			observe(Path(sys.argv[2]), Path(sys.argv[3]))
+			if observation_only
+			else summarize(Path(sys.argv[1]), Path(sys.argv[2]))
+		)
 	except AuditDiagnosticFailure as exc:
 		print(f"audit_diagnostic_failure={exc}", file=sys.stderr)
 		return 1

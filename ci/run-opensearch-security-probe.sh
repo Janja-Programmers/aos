@@ -51,7 +51,7 @@ OPENSEARCH="$NETWORK-os"
 REPORT="$RUNNER_TEMP/aos-artifacts/opensearch-security"
 mkdir -p "$REPORT"
 [[ ! -e "$REPORT/seed.json" && ! -e "$REPORT/verify.json" &&
-   ! -e "$REPORT/index-exists-audit.json" &&
+   ! -e "$REPORT/index-exists-audit.json" && ! -e "$REPORT/audit-observation.json" &&
    ! -e "$REPORT/startup-baseline.json" && ! -e "$REPORT/startup-audit.json" ]] ||
 	fail "prior probe report exists"
 TEMP_ROOT="$(mktemp -d "$RUNNER_TEMP/aos-authz-material.XXXXXXXX")"
@@ -260,6 +260,14 @@ umask 077
 AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"
 docker logs "$OPENSEARCH" >"$AUDIT_RAW" 2>&1 ||
 	fail "private disposable audit capture failed"
+# Fixed-shape count-only sidecar survives a strict classifier failure. It never
+# includes audit identities, unknown privileges, headers, raw logs or requests.
+if ! AOS_SECURITY_PROBE_AUDIT=YES python3 \
+	"$ROOT/ci/classify_opensearch_index_exists_audit.py" --observe \
+	"$AUDIT_RAW" "$REPORT/seed.json" >"$REPORT/audit-observation.json"; then
+	rm -f "$REPORT/audit-observation.json"
+	fail "sanitized audit observation unavailable"
+fi
 if ! AOS_SECURITY_PROBE_AUDIT=YES python3 \
 	"$ROOT/ci/classify_opensearch_index_exists_audit.py" \
 	"$AUDIT_RAW" "$REPORT/seed.json" >"$REPORT/index-exists-audit.json"; then
