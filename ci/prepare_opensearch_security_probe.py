@@ -76,8 +76,17 @@ def _leaf(root: Path, ca_key: Path, ca_cert: Path, *, name: str, server: bool) -
 	key.chmod(0o600)
 
 
-def prepare(root: Path, reader_hash: str, importer_hash: str, *, audit_diagnostic: bool = False) -> None:
+def prepare(
+	root: Path,
+	reader_hash: str,
+	importer_hash: str,
+	*,
+	audit_diagnostic: bool = False,
+	importer_get_trial: bool = False,
+) -> None:
 	"""Generate CA/leaf material with distinct serving and bootstrap key paths."""
+	if importer_get_trial and not audit_diagnostic:
+		raise ValueError("index-get grant requires the disposable audit experiment")
 	if not HASH_PATTERN.fullmatch(reader_hash) or not HASH_PATTERN.fullmatch(importer_hash):
 		raise ValueError("both unique bcrypt hashes are required")
 	if reader_hash == importer_hash:
@@ -209,9 +218,13 @@ config:
           type: intern
 """,
 	)
+	# The index-get action was observed as a denied TRANSPORT action twice in
+	# disposable run #43087726458. The trial is opt-in, index-scoped and NEVER
+	# enabled in the real Photon/gateway experiment or production templates.
+	importer_get_action = "        - indices:admin/get\n" if importer_get_trial else ""
 	_write(
 		bootstrap / "roles.yml",
-		"""_meta:
+		f"""_meta:
   type: roles
   config_version: 2
 aos_probe_query:
@@ -241,7 +254,7 @@ aos_probe_import:
       allowed_actions:
         - indices:admin/create
         - indices:admin/exists
-        - indices:admin/mapping/put
+{importer_get_action}        - indices:admin/mapping/put
         - indices:admin/mappings/get
         - indices:monitor/settings/get
         - indices:admin/settings/update
@@ -335,6 +348,7 @@ def main() -> int:
 			os.environ["AOS_PROBE_READER_HASH"],
 			os.environ["AOS_PROBE_IMPORT_HASH"],
 			audit_diagnostic=os.environ.get("AOS_SECURITY_PROBE_AUDIT") == "YES",
+			importer_get_trial=os.environ.get("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL") == "YES",
 		)
 	except (OSError, ValueError, RuntimeError, KeyError) as exc:
 		print(f"OpenSearch Security preparation BLOCKED ({type(exc).__name__})", file=sys.stderr)

@@ -350,6 +350,7 @@ def run(stage: str) -> dict:
 			("POST", "/photon/_search"),
 			("DELETE", "/photon"),
 			("PUT", "/other-index"),
+			("HEAD", "/other-index"),
 			("GET", "/_plugins/_security/api/roles"),
 		):
 			_must(
