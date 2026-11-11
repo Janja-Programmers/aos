@@ -242,3 +242,15 @@ Current `AOS User Activity` DocType metadata and `install_activity_indexes` defi
 `aos/api/activity/tests/` covers current architecture and behavior: taxonomy/typed metadata validation; public ID ownership; one-off and coalesced retry identities; DB uniqueness/concurrency boundaries; guest/unknown-field/IDOR rejection; keyset ordering/cursor owner/filter scope; block/account/resource fail-closed behavior; ended-Live behavior; bounded clear/retention; account purge; no public create/follower fan-out/Calls/Chat/Notification duplication; producer savepoint isolation; current index invariants; safe serialization/logging; documentation consolidation and cleanup contracts.
 
 DB-backed tests use `FrappeTestCase` plus `AOSFeatureTestMixin.cleanup_feature_rows()` so Activity and any valid cross-feature fixtures are rolled back/removed. Repository/source validation can run without a site; the complete Frappe suite must still be run on the real staging site.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Activity ingestion/read APIs share APP-01/02; the authoritative Activity records use DB-01, and asynchronous fan-out/Redis work uses QUEUE-01. Activity has no dedicated Cloud server in the eight-host launch.
+
+**Initial failure boundary:** A single database writer and queue backend remain failure boundaries. Losing one app node must not create an alternate Activity store or duplicate producer events; an unavailable queue may delay activity propagation.
+
+**Scaling triggers and path:** Track producer event rate, idempotency conflicts, queue depth/age, fan-out duration and per-viewer query latency. Increase workers and partition independent jobs before changing storage design; preserve bounded pagination and committed-event authority.
+
+**Acceptance evidence:** Prove replay-safe event ingestion under two app replicas, restart/reconciliation of workers and failure-safe event delivery; do not infer million-user throughput from unit tests.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
