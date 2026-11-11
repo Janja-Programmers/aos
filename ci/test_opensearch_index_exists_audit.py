@@ -12,6 +12,7 @@ from unittest.mock import patch
 from classify_opensearch_index_exists_audit import (
 	AuditDiagnosticFailure,
 	main,
+	observe,
 	summarize,
 )
 from prepare_opensearch_security_probe import prepare
@@ -152,6 +153,65 @@ class TestIndexExistsAudit(unittest.TestCase):
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "invalid_seed_evidence"):
 			summarize(self.log, self.seed)
 
+	def test_observation_is_count_only_even_with_private_audit_fields(self) -> None:
+		self.log.write_text(
+			"\n".join(
+				[
+				"private-token=never-disclose",
+				self.denied("indices:admin/get"),
+				self.denied("indices:admin/unknown-sensitive-action"),
+				self.denied("indices:admin/get", user="private-other-user"),
+				'debug {"audit_category":"FAILED_LOGIN","audit_request_layer":"REST","private":"token"}',
+				'not-json {"audit_category":',
+				]
+			),
+			encoding="utf-8",
+		)
+		report = observe(self.log, self.seed)
+		self.assertEqual(
+			report,
+			{
+				"stage": "disposable-audit-shape-observation",
+				"index_exists_before_create_http": 403,
+				"index_exists_after_create_http": 403,
+				"audit_marker_lines": 5,
+				"parseable_json_audit_events": 4,
+				"transport_missing_privileges": 3,
+				"importer_transport_missing_privileges": 2,
+				"importer_missing_privileges_unapproved_action": 1,
+			},
+		)
+		serialized = json.dumps(report, sort_keys=True)
+		for private in (
+			"private-token",
+			"sensitive-fixture-token",
+			"sensitive-header-token",
+			"sensitive-private-address",
+			"private-other-user",
+			"indices:admin/unknown-sensitive-action",
+		):
+			self.assertNotIn(private, serialized)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
+			summarize(self.log, self.seed)
+
+	def test_observation_exposes_missing_sink_without_altering_denial_gate(self) -> None:
+		self.log.write_text("startup only\n", encoding="utf-8")
+		report = observe(self.log, self.seed)
+		self.assertEqual(report["parseable_json_audit_events"], 0)
+		self.assertEqual(report["importer_transport_missing_privileges"], 0)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
+			summarize(self.log, self.seed)
+
+	def test_observation_refuses_invalid_seed_and_oversized_private_log(self) -> None:
+		self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
+		self.write_seed(200, 403)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "invalid_seed_evidence"):
+			observe(self.log, self.seed)
+		self.write_seed(403, 403)
+		self.log.write_text("x" * (4 * 1024 * 1024 + 1), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_or_oversized_private_evidence"):
+			observe(self.log, self.seed)
+
 	def test_oversized_private_logs_fail_closed_without_echo(self) -> None:
 		self.log.write_text("x" * (4 * 1024 * 1024 + 1), encoding="utf-8")
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_or_oversized_private_evidence"):
@@ -172,6 +232,8 @@ class TestIndexExistsAudit(unittest.TestCase):
 			"AOS_SECURITY_PROBE_AUDIT=YES",
 			'AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"',
 			'docker logs "$OPENSEARCH" >"$AUDIT_RAW" 2>&1',
+			'>"$REPORT/audit-observation.json"',
+			'"$ROOT/ci/classify_opensearch_index_exists_audit.py" --observe',
 			'>"$REPORT/index-exists-audit.json"',
 			'rm -f "$AUDIT_RAW"',
 			"classify_opensearch_index_exists_audit.py",
@@ -181,6 +243,8 @@ class TestIndexExistsAudit(unittest.TestCase):
 		self.assertNotIn("classify_opensearch_index_exists_audit.py", real_photon)
 		self.assertNotIn("python /probe/client.py seed", real_photon)
 		self.assertNotIn('cp "$AUDIT_RAW"', standalone)
+		self.assertNotIn('cat "$AUDIT_RAW"', standalone)
+		self.assertIn('fail "sanitized index-exists transport audit unavailable"', standalone)
 
 	def test_generator_enables_audit_only_with_explicit_flag(self) -> None:
 		for active in (False, True):
