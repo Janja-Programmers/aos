@@ -20,12 +20,12 @@ class StartupDiagnosticFailure(ValueError):
 	"""Fixed failure code, never copied from Docker output."""
 
 
-def _private_bytes(path: Path, limit: int, runner_temp: Path) -> bytes:
+def _private_bytes(path: Path, limit: int, runner_temp: Path, *, allow_empty: bool = False) -> bytes:
 	if (
 		path.is_symlink()
 		or not path.is_file()
 		or runner_temp not in path.resolve().parents
-		or not 0 < path.stat().st_size <= limit
+		or not (0 <= path.stat().st_size <= limit if allow_empty else 0 < path.stat().st_size <= limit)
 	):
 		raise StartupDiagnosticFailure("invalid_private_input")
 	try:
@@ -96,7 +96,7 @@ def main() -> int:
 		state_path = Path(sys.argv[3])
 		log_path = Path(sys.argv[4])
 		state = json.loads(_private_bytes(state_path, STATE_LIMIT, runner_temp))
-		log = _private_bytes(log_path, LOG_LIMIT, runner_temp).decode("utf-8", errors="replace")
+		log = _private_bytes(log_path, LOG_LIMIT, runner_temp, allow_empty=True).decode("utf-8", errors="replace")
 		report = classify(state, log, variant=variant, tls_ready=ready)
 	except (StartupDiagnosticFailure, OSError, ValueError, KeyError, TypeError):
 		print("startup_diagnostic_failure=invalid_or_unavailable_evidence", file=sys.stderr)
