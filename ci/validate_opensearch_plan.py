@@ -46,11 +46,7 @@ def required_gates(mode: str) -> tuple[str, ...]:
 
 
 def _valid_objective(value: object, *, zero_allowed: bool) -> bool:
-	return (
-		type(value) is int
-		and value >= (0 if zero_allowed else 1)
-		and value <= 60 * 24 * 365
-	)
+	return type(value) is int and value >= (0 if zero_allowed else 1) and value <= 60 * 24 * 365
 
 
 def check_design(plan: dict) -> list[str]:
