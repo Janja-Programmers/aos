@@ -234,15 +234,21 @@ class TestIndexExistsAudit(unittest.TestCase):
 		first = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
 		second = json.loads(self.denied("indices:admin/exists").split("node-info ", 1)[1])
 		self.log.write_text(
-			"node-debug " + json.dumps(first, indent=2) + "\n"
-			+ "node-debug " + json.dumps({"log_level": "DEBUG", "audit": second}, indent=2),
+			"node-debug "
+			+ json.dumps(first, indent=2)
+			+ "\n"
+			+ "node-debug "
+			+ json.dumps({"log_level": "DEBUG", "audit": second}, indent=2),
 			encoding="utf-8",
 		)
 		result = summarize(self.log, self.seed)
-		self.assertEqual(result["missing_privileges"], [
-			{"action": "indices:admin/exists", "count": 1},
-			{"action": "indices:admin/get", "count": 1},
-		])
+		self.assertEqual(
+			result["missing_privileges"],
+			[
+				{"action": "indices:admin/exists", "count": 1},
+				{"action": "indices:admin/get", "count": 1},
+			],
+		)
 		counts = observe(self.log, self.seed)
 		self.assertEqual(counts["multiline_audit_events"], 2)
 		self.assertEqual(counts["unframed_audit_marker_lines"], 0)
@@ -254,18 +260,20 @@ class TestIndexExistsAudit(unittest.TestCase):
 	def test_multiline_and_single_line_events_are_not_double_counted(self) -> None:
 		first = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
 		self.log.write_text(
-			"node-debug " + json.dumps(first, indent=2) + "\n"
-			+ self.denied("indices:admin/get"),
+			"node-debug " + json.dumps(first, indent=2) + "\n" + self.denied("indices:admin/get"),
 			encoding="utf-8",
 		)
-		self.assertEqual(summarize(self.log, self.seed)["missing_privileges"],
-			[{"action": "indices:admin/get", "count": 2}])
+		self.assertEqual(
+			summarize(self.log, self.seed)["missing_privileges"],
+			[{"action": "indices:admin/get", "count": 2}],
+		)
 		self.assertEqual(observe(self.log, self.seed)["multiline_audit_events"], 1)
 
 	def test_multiline_unknown_action_and_other_user_remain_denied(self) -> None:
 		other = json.loads(self.denied("indices:admin/private-unapproved").split("node-info ", 1)[1])
-		self.log.write_text(json.dumps(other, indent=2) + "\n"
-			+ self.denied("indices:admin/get"), encoding="utf-8")
+		self.log.write_text(
+			json.dumps(other, indent=2) + "\n" + self.denied("indices:admin/get"), encoding="utf-8"
+		)
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
 			summarize(self.log, self.seed)
 		self.assertEqual(observe(self.log, self.seed)["importer_missing_privileges_unapproved_action"], 1)
@@ -291,14 +299,14 @@ class TestIndexExistsAudit(unittest.TestCase):
 					with self.assertRaises(AuditDiagnosticFailure):
 						summarize(self.log, self.seed)
 				else:
-					self.assertEqual(summarize(self.log, self.seed)["missing_privileges"],
-						[{"action": "indices:admin/get", "count": 2}])
+					self.assertEqual(
+						summarize(self.log, self.seed)["missing_privileges"],
+						[{"action": "indices:admin/get", "count": 2}],
+					)
 				self.assertNotIn("sensitive-fixture-token", json.dumps(observe(self.log, self.seed)))
 
 	def test_extra_importer_transport_denial_fails_closed(self) -> None:
-		self.log.write_text(
-			"\n".join([self.denied("indices:admin/get")] * 3), encoding="utf-8"
-		)
+		self.log.write_text("\n".join([self.denied("indices:admin/get")] * 3), encoding="utf-8")
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "unexpected_extra_transport_denial"):
 			summarize(self.log, self.seed)
 
@@ -310,8 +318,14 @@ class TestIndexExistsAudit(unittest.TestCase):
 		oversized = '{\n  "audit_category": "' + ("x" * (64 * 1024)) + '"\n}'
 		for damaged in (json.dumps(too_deep, indent=2), oversized):
 			with self.subTest(len=len(damaged)):
-				self.log.write_text(damaged + "\n" + self.denied("indices:admin/get")
-					+ "\n" + self.denied("indices:admin/get"), encoding="utf-8")
+				self.log.write_text(
+					damaged
+					+ "\n"
+					+ self.denied("indices:admin/get")
+					+ "\n"
+					+ self.denied("indices:admin/get"),
+					encoding="utf-8",
+				)
 				with self.assertRaises(AuditDiagnosticFailure):
 					summarize(self.log, self.seed)
 
