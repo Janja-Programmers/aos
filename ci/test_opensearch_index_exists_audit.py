@@ -475,6 +475,44 @@ class TestIndexExistsAudit(unittest.TestCase):
 		self.assertNotIn('cat "$AUDIT_RAW"', standalone)
 		self.assertIn('fail "sanitized index-exists transport audit unavailable"', standalone)
 
+	def test_disposable_index_get_trial_is_explicit_and_only_importer_scoped(self) -> None:
+		get_action = "\n        - indices:admin/get\n"
+		for active in (False, True):
+			with self.subTest(trial=active):
+				folder = Path(self.tmp.name) / ("trial-get" if active else "baseline-get")
+				prepare(
+					folder,
+					FAKE_READER_HASH,
+					FAKE_IMPORTER_HASH,
+					audit_diagnostic=True,
+					importer_get_trial=active,
+				)
+				roles = (folder / "bootstrap/roles.yml").read_text(encoding="utf-8")
+				query, importer = roles.split("aos_probe_import:", 1)
+				self.assertNotIn(get_action, query)
+				self.assertEqual(get_action in importer, active)
+				self.assertIn("\n        - indices:admin/exists\n", importer)
+				self.assertIn("index_patterns:\n        - photon\n", importer)
+				self.assertNotIn("indices:admin/*", importer)
+				self.assertNotIn("all_access", roles)
+		with self.assertRaisesRegex(ValueError, "disposable audit experiment"):
+			prepare(
+				Path(self.tmp.name) / "forbidden-real-gateway",
+				FAKE_READER_HASH,
+				FAKE_IMPORTER_HASH,
+				importer_get_trial=True,
+			)
+
+	def test_disposable_trial_is_absent_from_real_gateway_runner(self) -> None:
+		root = Path(__file__).resolve().parents[1]
+		standalone = (root / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
+		real_gateway = (root / "ci/run-photon-authenticated-gateway-probe.sh").read_text(encoding="utf-8")
+		client = (root / "ci/opensearch_security_probe_client.py").read_text(encoding="utf-8")
+		self.assertIn("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL=YES", standalone)
+		self.assertNotIn("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL", real_gateway)
+		self.assertIn('("HEAD", "/other-index")', client)
+		self.assertIn('("POST", "/photon/_search")', client)
+
 	def test_generator_enables_audit_only_with_explicit_flag(self) -> None:
 		for active in (False, True):
 			with self.subTest(active=active):
