@@ -95,3 +95,15 @@ Coverage is shared with marketplace-discovery and Saved Search service/contract 
 
 ## Security
 Saved queries belong to the authenticated internal account and are exposed externally through canonical opaque IDs. Writes reject owner/role fields supplied by the client, enforce a per-user quota under the owning service, and reuse Ads/Search Ranking visibility rather than indexing private or ineligible listings independently.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Saved Search APIs live on APP-01/02, with canonical saved-query records in DB-01 and scheduling/notification work on QUEUE-01. Search execution consumes existing Ads/Search Ranking contracts rather than maintaining a separate search engine.
+
+**Initial failure boundary:** DB-01, QUEUE-01 and the ranking/discovery dependency are possible availability limits. An unavailable search service must not expose unauthorized Ads or silently duplicate saved searches.
+
+**Scaling triggers and path:** Watch saved-query scheduling lag, search/query p95, Redis/worker load, DB quota/index pressure and notification retry age. Increase bounded scheduling workers or query/index capacity while preserving per-account quotas and search visibility.
+
+**Acceptance evidence:** Verify deduplication, scheduled evaluation across two app replicas, account-scoped retrieval and recovery after failed jobs.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
