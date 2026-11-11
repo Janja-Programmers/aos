@@ -20,9 +20,9 @@ REQUIRED_SECURITY = (
 	"photon_gateway_required",
 	"gateway_must_be_private",
 )
+# These are evidence gates, not a declaration that any live service is ready.
 REQUIRED_GATES = (
 	"node_inventory_verified",
-	"inter_node_connectivity_verified",
 	"tls_material_verified",
 	"security_roles_verified",
 	"gateway_isolation_verified",
@@ -30,6 +30,23 @@ REQUIRED_GATES = (
 	"snapshot_restore_tested",
 	"production_approval_recorded",
 )
+MODE_GATES = {
+	"single_host_initial": (
+		"private_network_connectivity_verified",
+		"host_loss_recovery_rehearsed",
+		"recovery_objectives_approved",
+		"deployment_template_verified",
+	),
+	"independent_cluster": ("inter_node_connectivity_verified",),
+}
+
+
+def required_gates(mode: str) -> tuple[str, ...]:
+	return (*REQUIRED_GATES, *MODE_GATES.get(mode, ()))
+
+
+def _valid_objective(value: object, *, zero_allowed: bool) -> bool:
+	return type(value) is int and value >= (0 if zero_allowed else 1) and value <= 60 * 24 * 365
 
 
 def check_design(plan: dict) -> list[str]:
@@ -37,6 +54,23 @@ def check_design(plan: dict) -> list[str]:
 	errors = []
 	if plan.get("schema_version") != 1:
 		errors.append("schema_version must equal 1")
+	mode = plan.get("deployment_mode")
+	if not isinstance(mode, str) or mode not in MODE_GATES:
+		errors.append("deployment_mode must be single_host_initial or independent_cluster")
+		mode = None
+	if mode == "single_host_initial":
+		availability = plan.get("availability")
+		availability = availability if isinstance(availability, dict) else {}
+		if availability.get("single_host_outage_accepted") is not True:
+			errors.append("single-host availability risk must be explicitly accepted")
+		if availability.get("scale_out_target") != "three_independent_hosts":
+			errors.append("single-host scale-out target must be three independent hosts")
+		for field, allow_zero in (("rto_minutes", False), ("rpo_minutes", True)):
+			value = availability.get(field)
+			if value is not None and not _valid_objective(value, zero_allowed=allow_zero):
+				errors.append(f"invalid single-host availability objective: {field}")
+		if type(availability.get("degraded_mode_documented")) is not bool:
+			errors.append("single-host degraded-mode flag must be a boolean")
 	if plan.get("cluster_name") != "photon":
 		errors.append("cluster_name must be photon")
 	if plan.get("opensearch_version") != "3.8.0":
@@ -76,8 +110,9 @@ def check_design(plan: dict) -> list[str]:
 			errors.append(f"forbidden security exception: {field}")
 
 	nodes = plan.get("nodes")
-	if not isinstance(nodes, list) or len(nodes) != 3:
-		errors.append("exactly three planned nodes are required")
+	expected_nodes = 1 if mode == "single_host_initial" else 3
+	if not isinstance(nodes, list) or len(nodes) != expected_nodes:
+		errors.append(f"{mode or 'unknown'} requires exactly {expected_nodes} planned nodes")
 		nodes = []
 	names, ips = set(), set()
 	for i, node in enumerate(nodes, start=1):
@@ -108,17 +143,22 @@ def check_design(plan: dict) -> list[str]:
 
 	gates = plan.get("gates")
 	gates = gates if isinstance(gates, dict) else {}
-	for key in REQUIRED_GATES:
-		if not isinstance(gates.get(key), bool):
+	for key in required_gates(mode or ""):
+		if type(gates.get(key)) is not bool:
 			errors.append(f"missing boolean gate: {key}")
+	if mode is not None and set(gates) != set(required_gates(mode)):
+		errors.append("evidence gates differ from the exact requirements for deployment mode")
 	return errors
 
 
 def check_readiness(plan: dict) -> list[str]:
-	"""Inventory assertions only, never proof of live security or approval."""
+	"""Inventory assertions only; still not live attestation or launch approval."""
 	errors = check_design(plan)
+	mode = plan.get("deployment_mode")
+	if not isinstance(mode, str) or mode not in MODE_GATES:
+		return errors
 	nodes = plan.get("nodes")
-	if not isinstance(nodes, list) or len(nodes) != 3:
+	if not isinstance(nodes, list) or len(nodes) != (1 if mode == "single_host_initial" else 3):
 		return errors
 	domains = []
 	for i, node in enumerate(nodes, start=1):
@@ -135,12 +175,20 @@ def check_readiness(plan: dict) -> list[str]:
 			errors.append(f"node {i} has no verified failure domain")
 		else:
 			domains.append(domain)
-	if len(set(domains)) != 3:
+	if mode == "independent_cluster" and len(set(domains)) != 3:
 		errors.append("three independent failure domains have not been demonstrated")
+	if mode == "single_host_initial":
+		availability = plan.get("availability")
+		availability = availability if isinstance(availability, dict) else {}
+		if not _valid_objective(availability.get("rto_minutes"), zero_allowed=False):
+			errors.append("single-host RTO must be explicitly approved and positive")
+		if not _valid_objective(availability.get("rpo_minutes"), zero_allowed=True):
+			errors.append("single-host RPO must be explicitly approved")
+		if availability.get("degraded_mode_documented") is not True:
+			errors.append("single-host degraded-mode behavior must be documented")
 	gates = plan.get("gates", {})
-	if not isinstance(gates, dict):
-		gates = {}
-	for key in REQUIRED_GATES:
+	gates = gates if isinstance(gates, dict) else {}
+	for key in required_gates(mode):
 		if gates.get(key) is not True:
 			errors.append(f"not approved/verified: {key}")
 	return list(dict.fromkeys(errors))
