@@ -248,5 +248,6 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		):
 			self.assertNotIn(forbidden, real_photon)
 
+
 if __name__ == "__main__":
 	unittest.main()
