@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from classify_opensearch_index_exists_audit import (
-    AuditDiagnosticFailure,
-    main,
-    summarize,
+	AuditDiagnosticFailure,
+	main,
+	summarize,
 )
 from prepare_opensearch_security_probe import prepare
 
@@ -21,187 +21,183 @@ FAKE_IMPORTER_HASH = "$2y$12$" + "B" * 53
 
 
 class TestIndexExistsAudit(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.log = Path(self.tmp.name) / "private-node.log"
-        self.seed = Path(self.tmp.name) / "seed.json"
-        self.write_seed(403, 403)
+	def setUp(self) -> None:
+		self.tmp = tempfile.TemporaryDirectory()
+		self.addCleanup(self.tmp.cleanup)
+		self.log = Path(self.tmp.name) / "private-node.log"
+		self.seed = Path(self.tmp.name) / "seed.json"
+		self.write_seed(403, 403)
 
-    def write_seed(self, before: int, after: int) -> None:
-        operations = (
-            ("GET", "/_plugins/_security/authinfo", 200),
-            ("HEAD", "/photon", before),
-            ("PUT", "/photon", 200),
-            ("HEAD", "/photon", after),
-            ("POST", "/_bulk", 200),
-            ("POST", "/photon/_refresh", 200),
-        )
-        self.seed.write_text(
-            json.dumps(
-                {
-                    "stage": "seed",
-                    "importer_role_mapping_verified": True,
-                    "index_exists_before_create_http": before,
-                    "index_exists_after_create_http": after,
-                    "events": [
-                        {
-                            "actor": "importer",
-                            "method": method,
-                            "route": route,
-                            "status": status,
-                        }
-                        for method, route, status in operations
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
+	def write_seed(self, before: int, after: int) -> None:
+		operations = (
+			("GET", "/_plugins/_security/authinfo", 200),
+			("HEAD", "/photon", before),
+			("PUT", "/photon", 200),
+			("HEAD", "/photon", after),
+			("POST", "/_bulk", 200),
+			("POST", "/photon/_refresh", 200),
+		)
+		self.seed.write_text(
+			json.dumps(
+				{
+					"stage": "seed",
+					"importer_role_mapping_verified": True,
+					"index_exists_before_create_http": before,
+					"index_exists_after_create_http": after,
+					"events": [
+						{
+							"actor": "importer",
+							"method": method,
+							"route": route,
+							"status": status,
+						}
+						for method, route, status in operations
+					],
+				}
+			),
+			encoding="utf-8",
+		)
 
-    @staticmethod
-    def denied(action: str, *, user: str = "aos-probe-importer") -> str:
-        # Intentionally contains private marker fields. The sanitizer must
-        # discard everything besides approved role, action and status.
-        return "node-info " + json.dumps(
-            {
-                "audit_category": "MISSING_PRIVILEGES",
-                "audit_request_layer": "TRANSPORT",
-                "audit_request_effective_user": user,
-                "audit_request_privilege": action,
-                "audit_request_body": "sensitive-fixture-token",
-                "audit_transport_headers": "sensitive-header-token",
-                "audit_node_host_address": "sensitive-private-address",
-            }
-        )
+	@staticmethod
+	def denied(action: str, *, user: str = "aos-probe-importer") -> str:
+		# Intentionally contains private marker fields. The sanitizer must
+		# discard everything besides approved role, action and status.
+		return "node-info " + json.dumps(
+			{
+				"audit_category": "MISSING_PRIVILEGES",
+				"audit_request_layer": "TRANSPORT",
+				"audit_request_effective_user": user,
+				"audit_request_privilege": action,
+				"audit_request_body": "sensitive-fixture-token",
+				"audit_transport_headers": "sensitive-header-token",
+				"audit_node_host_address": "sensitive-private-address",
+			}
+		)
 
-    def test_exposes_only_fixed_privilege_and_bounded_count(self) -> None:
-        self.log.write_text(
-            "\n".join(
-                [
-                    "startup not audit JSON",
-                    self.denied("indices:admin/get"),
-                    self.denied("indices:admin/get"),
-                ]
-            ),
-            encoding="utf-8",
-        )
-        report = summarize(self.log, self.seed)
-        self.assertEqual(
-            report,
-            {
-                "stage": "standalone-index-exists-audit",
-                "actor": "importer",
-                "source": "transport_missing_privileges",
-                "importer_role_mapping_verified": True,
-                "index_exists_before_create_http": 403,
-                "index_exists_after_create_http": 403,
-                "missing_privileges": [
-                    {"action": "indices:admin/get", "count": 2}
-                ],
-            },
-        )
-        encoded = json.dumps(report)
-        for secret in ("sensitive-fixture-token", "sensitive-header-token", "sensitive-private-address"):
-            self.assertNotIn(secret, encoded)
+	def test_exposes_only_fixed_privilege_and_bounded_count(self) -> None:
+		self.log.write_text(
+			"\n".join(
+				[
+					"startup not audit JSON",
+					self.denied("indices:admin/get"),
+					self.denied("indices:admin/get"),
+				]
+			),
+			encoding="utf-8",
+		)
+		report = summarize(self.log, self.seed)
+		self.assertEqual(
+			report,
+			{
+				"stage": "standalone-index-exists-audit",
+				"actor": "importer",
+				"source": "transport_missing_privileges",
+				"importer_role_mapping_verified": True,
+				"index_exists_before_create_http": 403,
+				"index_exists_after_create_http": 403,
+				"missing_privileges": [{"action": "indices:admin/get", "count": 2}],
+			},
+		)
+		encoded = json.dumps(report)
+		for secret in ("sensitive-fixture-token", "sensitive-header-token", "sensitive-private-address"):
+			self.assertNotIn(secret, encoded)
 
-    def test_original_exists_action_is_reported_not_assumed(self) -> None:
-        self.log.write_text(
-            self.denied("indices:admin/exists") + "\n" + self.denied("indices:admin/exists"),
-            encoding="utf-8",
-        )
-        self.assertEqual(
-            summarize(self.log, self.seed)["missing_privileges"],
-            [{"action": "indices:admin/exists", "count": 2}],
-        )
+	def test_original_exists_action_is_reported_not_assumed(self) -> None:
+		self.log.write_text(
+			self.denied("indices:admin/exists") + "\n" + self.denied("indices:admin/exists"),
+			encoding="utf-8",
+		)
+		self.assertEqual(
+			summarize(self.log, self.seed)["missing_privileges"],
+			[{"action": "indices:admin/exists", "count": 2}],
+		)
 
-    def test_one_denial_after_creation_is_supported(self) -> None:
-        self.write_seed(404, 403)
-        self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
-        self.assertEqual(
-            summarize(self.log, self.seed)["missing_privileges"],
-            [{"action": "indices:admin/get", "count": 1}],
-        )
+	def test_one_denial_after_creation_is_supported(self) -> None:
+		self.write_seed(404, 403)
+		self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
+		self.assertEqual(
+			summarize(self.log, self.seed)["missing_privileges"],
+			[{"action": "indices:admin/get", "count": 1}],
+		)
 
-    def test_no_denial_on_normal_404_and_200(self) -> None:
-        self.write_seed(404, 200)
-        self.log.write_text("node started\n", encoding="utf-8")
-        self.assertEqual(summarize(self.log, self.seed)["missing_privileges"], [])
+	def test_no_denial_on_normal_404_and_200(self) -> None:
+		self.write_seed(404, 200)
+		self.log.write_text("node started\n", encoding="utf-8")
+		self.assertEqual(summarize(self.log, self.seed)["missing_privileges"], [])
 
-    def test_does_not_attribute_reader_or_other_request_to_importer(self) -> None:
-        self.log.write_text(
-            self.denied("indices:admin/get", user="aos-probe-reader"),
-            encoding="utf-8",
-        )
-        with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
-            summarize(self.log, self.seed)
+	def test_does_not_attribute_reader_or_other_request_to_importer(self) -> None:
+		self.log.write_text(
+			self.denied("indices:admin/get", user="aos-probe-reader"),
+			encoding="utf-8",
+		)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
+			summarize(self.log, self.seed)
 
-    def test_unknown_privilege_and_incomplete_audit_fail_closed(self) -> None:
-        self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
-        with self.assertRaisesRegex(AuditDiagnosticFailure, "incomplete_transport_denial_audit"):
-            summarize(self.log, self.seed)
-        self.log.write_text(
-            self.denied("indices:admin/unknown-sensitive-action") + "\n"
-            + self.denied("indices:admin/get"),
-            encoding="utf-8",
-        )
-        with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
-            summarize(self.log, self.seed)
+	def test_unknown_privilege_and_incomplete_audit_fail_closed(self) -> None:
+		self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "incomplete_transport_denial_audit"):
+			summarize(self.log, self.seed)
+		self.log.write_text(
+			self.denied("indices:admin/unknown-sensitive-action") + "\n" + self.denied("indices:admin/get"),
+			encoding="utf-8",
+		)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
+			summarize(self.log, self.seed)
 
-    def test_untrusted_seed_rejected_before_log_classification(self) -> None:
-        self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
-        parsed = json.loads(self.seed.read_text(encoding="utf-8"))
-        parsed["importer_role_mapping_verified"] = False
-        self.seed.write_text(json.dumps(parsed), encoding="utf-8")
-        with self.assertRaisesRegex(AuditDiagnosticFailure, "invalid_seed_evidence"):
-            summarize(self.log, self.seed)
+	def test_untrusted_seed_rejected_before_log_classification(self) -> None:
+		self.log.write_text(self.denied("indices:admin/get"), encoding="utf-8")
+		parsed = json.loads(self.seed.read_text(encoding="utf-8"))
+		parsed["importer_role_mapping_verified"] = False
+		self.seed.write_text(json.dumps(parsed), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "invalid_seed_evidence"):
+			summarize(self.log, self.seed)
 
-    def test_oversized_private_logs_fail_closed_without_echo(self) -> None:
-        self.log.write_text("x" * (4 * 1024 * 1024 + 1), encoding="utf-8")
-        with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_or_oversized_private_evidence"):
-            summarize(self.log, self.seed)
+	def test_oversized_private_logs_fail_closed_without_echo(self) -> None:
+		self.log.write_text("x" * (4 * 1024 * 1024 + 1), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_or_oversized_private_evidence"):
+			summarize(self.log, self.seed)
 
-    def test_cli_refuses_no_opt_in(self) -> None:
-        with patch.dict(os.environ, {"AOS_SECURITY_PROBE_AUDIT": "NO"}), patch(
-            "sys.argv", ["classifier", str(self.log), str(self.seed)]
-        ):
-            self.assertEqual(main(), 2)
+	def test_cli_refuses_no_opt_in(self) -> None:
+		with (
+			patch.dict(os.environ, {"AOS_SECURITY_PROBE_AUDIT": "NO"}),
+			patch("sys.argv", ["classifier", str(self.log), str(self.seed)]),
+		):
+			self.assertEqual(main(), 2)
 
-    def test_runner_keeps_raw_audit_private_and_real_photon_unmodified(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        standalone = (root / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
-        real_photon = (
-            root / "ci/run-photon-authenticated-gateway-probe.sh"
-        ).read_text(encoding="utf-8")
-        for required in (
-            "AOS_SECURITY_PROBE_AUDIT=YES",
-            'AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"',
-            'docker logs "$OPENSEARCH" >"$AUDIT_RAW" 2>&1',
-            '>"$REPORT/index-exists-audit.json"',
-            'rm -f "$AUDIT_RAW"',
-            "classify_opensearch_index_exists_audit.py",
-        ):
-            self.assertIn(required, standalone)
-        self.assertNotIn("AOS_SECURITY_PROBE_AUDIT=YES", real_photon)
-        self.assertNotIn("classify_opensearch_index_exists_audit.py", real_photon)
-        self.assertNotIn("python /probe/client.py seed", real_photon)
-        self.assertNotIn('cp "$AUDIT_RAW"', standalone)
+	def test_runner_keeps_raw_audit_private_and_real_photon_unmodified(self) -> None:
+		root = Path(__file__).resolve().parents[1]
+		standalone = (root / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
+		real_photon = (root / "ci/run-photon-authenticated-gateway-probe.sh").read_text(encoding="utf-8")
+		for required in (
+			"AOS_SECURITY_PROBE_AUDIT=YES",
+			'AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"',
+			'docker logs "$OPENSEARCH" >"$AUDIT_RAW" 2>&1',
+			'>"$REPORT/index-exists-audit.json"',
+			'rm -f "$AUDIT_RAW"',
+			"classify_opensearch_index_exists_audit.py",
+		):
+			self.assertIn(required, standalone)
+		self.assertNotIn("AOS_SECURITY_PROBE_AUDIT=YES", real_photon)
+		self.assertNotIn("classify_opensearch_index_exists_audit.py", real_photon)
+		self.assertNotIn("python /probe/client.py seed", real_photon)
+		self.assertNotIn('cp "$AUDIT_RAW"', standalone)
 
-    def test_generator_enables_audit_only_with_explicit_flag(self) -> None:
-        for active in (False, True):
-            with self.subTest(active=active):
-                folder = Path(self.tmp.name) / ("enabled" if active else "disabled")
-                prepare(folder, FAKE_READER_HASH, FAKE_IMPORTER_HASH, audit_diagnostic=active)
-                config = (folder / "node/opensearch.yml").read_text(encoding="utf-8")
-                audit_path = folder / "bootstrap/audit.yml"
-                self.assertEqual(audit_path.exists(), active)
-                self.assertEqual("plugins.security.audit.type: debug" in config, active)
-                if active:
-                    audit = audit_path.read_text(encoding="utf-8")
-                    self.assertIn("enable_transport: true", audit)
-                    self.assertIn("log_request_body: false", audit)
-                    self.assertIn("resolve_indices: false", audit)
-                    self.assertIn("enabled: false", audit)
+	def test_generator_enables_audit_only_with_explicit_flag(self) -> None:
+		for active in (False, True):
+			with self.subTest(active=active):
+				folder = Path(self.tmp.name) / ("enabled" if active else "disabled")
+				prepare(folder, FAKE_READER_HASH, FAKE_IMPORTER_HASH, audit_diagnostic=active)
+				config = (folder / "node/opensearch.yml").read_text(encoding="utf-8")
+				audit_path = folder / "bootstrap/audit.yml"
+				self.assertEqual(audit_path.exists(), active)
+				self.assertEqual("plugins.security.audit.type: debug" in config, active)
+				if active:
+					audit = audit_path.read_text(encoding="utf-8")
+					self.assertIn("enable_transport: true", audit)
+					self.assertIn("log_request_body: false", audit)
+					self.assertIn("resolve_indices: false", audit)
+					self.assertIn("enabled: false", audit)
 
 
 if __name__ == "__main__":
-    unittest.main()
+	unittest.main()
