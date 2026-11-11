@@ -160,8 +160,8 @@ plugins.security.restapi.roles_enabled: []
 	if audit_diagnostic:
 		with (node / "opensearch.yml").open("a", encoding="utf-8") as config:
 			config.write(
-				"plugins.security.audit.type: debug\\n"
-				"plugins.security.audit.threadpool.size: 0\\n"
+				"plugins.security.audit.type: debug\n"
+				"plugins.security.audit.threadpool.size: 0\n"
 			)
 		_write(
 			bootstrap / "audit.yml",
