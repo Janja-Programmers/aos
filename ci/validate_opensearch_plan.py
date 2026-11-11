@@ -55,7 +55,7 @@ def check_design(plan: dict) -> list[str]:
 	if plan.get("schema_version") != 1:
 		errors.append("schema_version must equal 1")
 	mode = plan.get("deployment_mode")
-	if mode not in MODE_GATES:
+	if not isinstance(mode, str) or mode not in MODE_GATES:
 		errors.append("deployment_mode must be single_host_initial or independent_cluster")
 		mode = None
 	if mode == "single_host_initial":
@@ -155,7 +155,7 @@ def check_readiness(plan: dict) -> list[str]:
 	"""Inventory assertions only; still not live attestation or launch approval."""
 	errors = check_design(plan)
 	mode = plan.get("deployment_mode")
-	if mode not in MODE_GATES:
+	if not isinstance(mode, str) or mode not in MODE_GATES:
 		return errors
 	nodes = plan.get("nodes")
 	if not isinstance(nodes, list) or len(nodes) != (1 if mode == "single_host_initial" else 3):
