@@ -199,7 +199,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 			"audit_category": "MISSING_PRIVILEGES",
 			"audit_request_layer": "TRANSPORT",
 			"audit_request_effective_user": "aos-probe-importer",
-			"audit_request_privilege": {"secret": "never-disclose"},
+			"audit_request_privilege": {"unapproved_field": "never-disclose"},
 		}
 		self.log.write_text(json.dumps(event), encoding="utf-8")
 		result = observe(self.log, self.seed)
