@@ -500,3 +500,15 @@ Runtime performance must be verified with MariaDB `EXPLAIN` and representative
 large graph fixtures before increasing exploration budgets. The service does
 not inspect private Chat content or claim interest-based signals that do not
 currently exist.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Social graph/follow and suggestion APIs run across APP-01/02 with canonical relationship records in DB-01, cache/worker work through QUEUE-01 and cross-feature notifications through the owning delivery service.
+
+**Initial failure boundary:** DB-01 and QUEUE-01 are single writer/queue boundaries. Following, blocks, privacy and graph counts must not be inferred from cached or partial replica state during failover.
+
+**Scaling triggers and path:** Track follow/unfollow write conflicts, graph query p95, suggestion fan-out, cache invalidation lag and social notification pressure. Add bounded indexed read models and worker capacity only with canonical graph ownership preserved.
+
+**Acceptance evidence:** Verify cross-app block/privacy enforcement, idempotent follow/unfollow races and graph repair/recount after service interruption.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
