@@ -152,7 +152,8 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 		if event.get("audit_request_effective_user") != "aos-probe-importer":
 			continue
 		counts["importer_transport_missing_privileges"] += 1
-		if event.get("audit_request_privilege") not in SAFE_PRIVILEGES:
+		privilege = event.get("audit_request_privilege")
+		if not isinstance(privilege, str) or privilege not in SAFE_PRIVILEGES:
 			counts["importer_missing_privileges_unapproved_action"] += 1
 	return {
 		"stage": "disposable-audit-shape-observation",
