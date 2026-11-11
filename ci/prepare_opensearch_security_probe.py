@@ -76,9 +76,7 @@ def _leaf(root: Path, ca_key: Path, ca_cert: Path, *, name: str, server: bool) -
 	key.chmod(0o600)
 
 
-def prepare(
-	root: Path, reader_hash: str, importer_hash: str, *, audit_diagnostic: bool = False
-) -> None:
+def prepare(root: Path, reader_hash: str, importer_hash: str, *, audit_diagnostic: bool = False) -> None:
 	"""Generate CA/leaf material with distinct serving and bootstrap key paths."""
 	if not HASH_PATTERN.fullmatch(reader_hash) or not HASH_PATTERN.fullmatch(importer_hash):
 		raise ValueError("both unique bcrypt hashes are required")
@@ -159,10 +157,7 @@ plugins.security.restapi.roles_enabled: []
 	# The real Photon/gateway experiment calls prepare() with this flag false.
 	if audit_diagnostic:
 		with (node / "opensearch.yml").open("a", encoding="utf-8") as config:
-			config.write(
-				"plugins.security.audit.type: debug\n"
-				"plugins.security.audit.threadpool.size: 0\n"
-			)
+			config.write("plugins.security.audit.type: debug\nplugins.security.audit.threadpool.size: 0\n")
 		_write(
 			bootstrap / "audit.yml",
 			"""_meta:
