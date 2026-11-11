@@ -119,16 +119,16 @@ start_node() {
 	[[ "$config_file" == "$MATERIAL/node/opensearch-baseline.yml" ||
 	   "$config_file" == "$MATERIAL/node/opensearch.yml" ]] ||
 		fail "unreviewed node configuration"
-	docker run --detach --name "$OPENSEARCH" \\
-		--network "$NETWORK" --network-alias opensearch \\
-		--memory 3g --cpus 2 --pids-limit 512 --ulimit nofile=65536:65536 \\
-		--security-opt no-new-privileges:true \\
-		--env "DISABLE_INSTALL_DEMO_CONFIG=true" \\
-		--env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \\
-		--volume "$config_file:/usr/share/opensearch/config/opensearch.yml:ro" \\
-		--volume "$MATERIAL/node/ca.pem:/usr/share/opensearch/config/ca.pem:ro" \\
-		--volume "$MATERIAL/node/node.pem:/usr/share/opensearch/config/node.pem:ro" \\
-		--volume "$MATERIAL/node/node-key.pem:/usr/share/opensearch/config/node-key.pem:ro" \\
+	docker run --detach --name "$OPENSEARCH" \
+		--network "$NETWORK" --network-alias opensearch \
+		--memory 3g --cpus 2 --pids-limit 512 --ulimit nofile=65536:65536 \
+		--security-opt no-new-privileges:true \
+		--env "DISABLE_INSTALL_DEMO_CONFIG=true" \
+		--env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \
+		--volume "$config_file:/usr/share/opensearch/config/opensearch.yml:ro" \
+		--volume "$MATERIAL/node/ca.pem:/usr/share/opensearch/config/ca.pem:ro" \
+		--volume "$MATERIAL/node/node.pem:/usr/share/opensearch/config/node.pem:ro" \
+		--volume "$MATERIAL/node/node-key.pem:/usr/share/opensearch/config/node-key.pem:ro" \
 		"$OPENSEARCH_IMAGE" >/dev/null
 }
 
@@ -136,9 +136,9 @@ start_node() {
 wait_for_verified_tls() {
 	local attempt
 	for attempt in $(seq 1 90); do
-		if docker run --rm --network "$NETWORK" --entrypoint python \\
-			--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" "$PYTHON_IMAGE" \\
-			-c 'import socket,ssl;c=ssl.create_default_context(cafile="/probe/ca.pem");s=socket.create_connection(("opensearch",9200),3);c.wrap_socket(s,server_hostname="opensearch").close()' \\
+		if docker run --rm --network "$NETWORK" --entrypoint python \
+			--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" "$PYTHON_IMAGE" \
+			-c 'import socket,ssl;c=ssl.create_default_context(cafile="/probe/ca.pem");s=socket.create_connection(("opensearch",9200),3);c.wrap_socket(s,server_hostname="opensearch").close()' \
 			>/dev/null 2>&1; then
 			return 0
 		fi
@@ -166,8 +166,8 @@ startup_evidence() {
 		fail "private Docker state capture failed"
 	docker logs --tail 400 "$OPENSEARCH" >"$private_log" 2>&1 ||
 		fail "private Docker startup log capture failed"
-	AOS_SECURITY_PROBE_STARTUP=YES python3 "$ROOT/ci/classify_opensearch_startup.py" \\
-		"$variant" "$tls" "$private_state" "$private_log" \\
+	AOS_SECURITY_PROBE_STARTUP=YES python3 "$ROOT/ci/classify_opensearch_startup.py" \
+		"$variant" "$tls" "$private_state" "$private_log" \
 		>"$REPORT/startup-$variant.json" ||
 		fail "startup diagnostic evidence incomplete"
 	rm -f "$private_state" "$private_log"
