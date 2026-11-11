@@ -166,6 +166,26 @@ class TestIndexExistsAudit(unittest.TestCase):
         ):
             self.assertEqual(main(), 2)
 
+    def test_runner_keeps_raw_audit_private_and_real_photon_unmodified(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        standalone = (root / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
+        real_photon = (
+            root / "ci/run-photon-authenticated-gateway-probe.sh"
+        ).read_text(encoding="utf-8")
+        for required in (
+            "AOS_SECURITY_PROBE_AUDIT=YES",
+            'AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"',
+            'docker logs "$OPENSEARCH" >"$AUDIT_RAW" 2>&1',
+            '>"$REPORT/index-exists-audit.json"',
+            'rm -f "$AUDIT_RAW"',
+            "classify_opensearch_index_exists_audit.py",
+        ):
+            self.assertIn(required, standalone)
+        self.assertNotIn("AOS_SECURITY_PROBE_AUDIT=YES", real_photon)
+        self.assertNotIn("classify_opensearch_index_exists_audit.py", real_photon)
+        self.assertNotIn("python /probe/client.py seed", real_photon)
+        self.assertNotIn('cp "$AUDIT_RAW"', standalone)
+
     def test_generator_enables_audit_only_with_explicit_flag(self) -> None:
         for active in (False, True):
             with self.subTest(active=active):
