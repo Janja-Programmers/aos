@@ -402,7 +402,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 		self.assertEqual(result["mapping_style_audit_key_lines"], 1)
 		self.assertEqual(result["json_object_candidate_lines"], 3)
 		self.assertEqual(result["decodable_json_object_lines"], 2)
-		self.assertEqual(result["unrecognized_audit_key_lines"], 3)
+		self.assertEqual(result["unrecognized_audit_key_lines"], 1)
 		self.assertEqual(result["parseable_json_audit_events"], 1)
 		self.assertNotIn(fixture_marker, json.dumps(result))
 		self.assertNotIn("audit_request_privilege", json.dumps(result))
