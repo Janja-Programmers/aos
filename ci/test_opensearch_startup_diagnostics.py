@@ -224,19 +224,19 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 			'! -e "$REPORT/startup-baseline.json"',
 			'! -e "$REPORT/startup-audit.json"',
 			'AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"',
-			'classify_opensearch_index_exists_audit.py',
+			"classify_opensearch_index_exists_audit.py",
 		):
 			self.assertIn(required, script)
 		for forbidden in (
-			'opensearch-pool-only.yml',
-			'opensearch-debug-only.yml',
-			'for variant in baseline debug-only pool-only audit',
-			'threadpool.size: 0',
+			"opensearch-pool-only.yml",
+			"opensearch-debug-only.yml",
+			"for variant in baseline debug-only pool-only audit",
+			"threadpool.size: 0",
 			'cp "$private_log"',
 			'cat "$private_log"',
-			'docker push',
-			'--publish',
-			'--network host',
+			"docker push",
+			"--publish",
+			"--network host",
 		):
 			self.assertNotIn(forbidden, script)
 		real_photon = (ROOT / "ci/run-photon-authenticated-gateway-probe.sh").read_text(encoding="utf-8")
