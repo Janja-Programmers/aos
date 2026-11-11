@@ -481,8 +481,11 @@ class TestIndexExistsAudit(unittest.TestCase):
 			with self.subTest(trial=active):
 				folder = Path(self.tmp.name) / ("trial-get" if active else "baseline-get")
 				prepare(
-					folder, FAKE_READER_HASH, FAKE_IMPORTER_HASH,
-					audit_diagnostic=True, importer_get_trial=active,
+					folder,
+					FAKE_READER_HASH,
+					FAKE_IMPORTER_HASH,
+					audit_diagnostic=True,
+					importer_get_trial=active,
 				)
 				roles = (folder / "bootstrap/roles.yml").read_text(encoding="utf-8")
 				query, importer = roles.split("aos_probe_import:", 1)
@@ -495,7 +498,8 @@ class TestIndexExistsAudit(unittest.TestCase):
 		with self.assertRaisesRegex(ValueError, "disposable audit experiment"):
 			prepare(
 				Path(self.tmp.name) / "forbidden-real-gateway",
-				FAKE_READER_HASH, FAKE_IMPORTER_HASH,
+				FAKE_READER_HASH,
+				FAKE_IMPORTER_HASH,
 				importer_get_trial=True,
 			)
 
