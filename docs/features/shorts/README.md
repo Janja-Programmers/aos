@@ -323,3 +323,15 @@ service **were not executed** here. Those require the staging environment.
 The optional `collection=reposted` profile parameter loads relations owned by the **requested account**, not the caller. Guest and authenticated results are filtered to current Published/Approved/Ready content, account availability, audience and block policy. Likes are only visible to the signed-in user through `liked_shorts`; there is no third-party liked-profile collection. Profile reposts use their own signed keyset cursor, ordered by repost creation and relation identity.
 
 A watermarked Video download is stored as private purpose `short_download`, attached to its parent Short. The general Media `get_url` route remains restricted and must not gain public access to these objects. After `download_short` has authorized the caller, `MediaService.get_authorized_short_download_url` independently validates the current Short download policy, exact active rendition, private purpose and attachment, then creates a ten-minute-or-shorter storage-signed URL. Only successful grants increment the unique idempotency-key-based download counter. This fixes non-owner downloads without widening generic Media permissions.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Shorts feeds, interactions and authorization run on APP-01/02 with MariaDB authority on DB-01 and Redis/queues on QUEUE-01. Media masters and renditions belong in approved S3 storage; VIDEO-AI-01 handles bounded processing; Bunny CDN delivers public eligible VOD.
+
+**Initial failure boundary:** VIDEO-AI-01 and QUEUE-01 are initial single points of processing delay, while provider/Moderation failures must not publish unapproved content. Two API nodes do not remove video-transcoding or CDN/provider dependencies.
+
+**Scaling triggers and path:** Track upload throughput, transcoding age, moderation lag, feed p95, object-storage/CDN egress and playback error rates. Add independently scaled processing workers and geographic video delivery only with Media and permission contracts intact.
+
+**Acceptance evidence:** Validate pending/processed state transitions, rendition validity, private signing, feed pagination and failed-worker recovery under representative Shorts load.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
