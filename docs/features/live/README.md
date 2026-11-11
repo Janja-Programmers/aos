@@ -243,3 +243,15 @@ Room tokens and host/co-host grants are derived from the authenticated account a
 
 ## Performance / Scalability
 The bounded feed, event coalescing, Redis counters, partial reconciliation and manual indexes limit SQL-per-viewer/tap pressure. Multi-node LiveKit/TURN routing, cache durability, shared object storage and failover are infrastructure acceptance requirements; static checks do not establish sustained million-user throughput.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Live orchestration/control APIs run on APP-01/02; realtime rooms and TURN live initially on single RTC-01, while video recording/transcoding uses VIDEO-AI-01, storage/CDN use S3/Bunny and durable state uses DB-01/QUEUE-01.
+
+**Initial failure boundary:** One RTC-01 outage disrupts live sessions; one VIDEO-AI-01 outage can interrupt recording or derivative jobs. Extra API replicas are not media-plane failover, and recordings must remain recoverable from durable object storage.
+
+**Scaling triggers and path:** Watch simultaneous rooms, viewers, ICE/TURN relay load, RTP bitrate, recording backlog, video CPU and event fan-out. Scale LiveKit media plane/recorders independently with documented room placement, event idempotence and reconnect behavior.
+
+**Acceptance evidence:** Run external viewer/host network tests, provider event ordering and room cleanup/recording recovery under RTC or worker restart; do not claim seamless live-session failover.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
