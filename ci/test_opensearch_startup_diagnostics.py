@@ -44,9 +44,7 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		audit = (folder / "node/opensearch.yml").read_text(encoding="utf-8")
 		self.assertEqual(
 			audit,
-			baseline
-			+ "plugins.security.audit.type: debug\n"
-			+ "plugins.security.audit.threadpool.size: 0\n",
+			baseline + "plugins.security.audit.type: debug\n" + "plugins.security.audit.threadpool.size: 0\n",
 		)
 		self.assertIn("plugins.security.ssl.http.enabled: true", baseline)
 		self.assertIn("plugins.security.ssl.http.clientauth_mode: OPTIONAL", baseline)
@@ -109,16 +107,12 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 			"container_oom_killed",
 		)
 		self.assertEqual(
-			classify(self.state(code=137), "untrusted", variant="audit", tls_ready=False)[
-				"failure_category"
-			],
+			classify(self.state(code=137), "untrusted", variant="audit", tls_ready=False)["failure_category"],
 			"container_sigkill",
 		)
 
 	def test_still_running_without_tls_does_not_claim_node_crash(self) -> None:
-		result = classify(
-			self.state(running=True, code=0), "", variant="audit", tls_ready=False
-		)
+		result = classify(self.state(running=True, code=0), "", variant="audit", tls_ready=False)
 		self.assertEqual(result["failure_category"], "tls_not_ready_while_running")
 		self.assertIsNone(result["exit_code"])
 
@@ -211,7 +205,7 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		self.assertLess(audit_report, bootstrap)
 		for required in (
 			"AOS_SECURITY_PROBE_STARTUP=YES",
-			'docker inspect --format \'{{json .State}}\'',
+			"docker inspect --format '{{json .State}}'",
 			'docker logs --tail 400 "$OPENSEARCH" >"$private_log" 2>&1',
 			'rm -f "$private_state" "$private_log"',
 			'>"$REPORT/startup-$variant.json"',
@@ -227,9 +221,7 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		self.assertNotIn("docker push", script)
 		self.assertNotIn("--publish", script)
 		self.assertNotIn("--network host", script)
-		real_photon = (ROOT / "ci/run-photon-authenticated-gateway-probe.sh").read_text(
-			encoding="utf-8"
-		)
+		real_photon = (ROOT / "ci/run-photon-authenticated-gateway-probe.sh").read_text(encoding="utf-8")
 		self.assertNotIn("classify_opensearch_startup.py", real_photon)
 		self.assertNotIn("opensearch-baseline.yml", real_photon)
 
