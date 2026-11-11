@@ -53,6 +53,7 @@ done <"${CI_ROOT}/ci/service-matrix.txt"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_security_probe.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_importer_head_control.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_security_failure_evidence.py"
+"${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_index_exists_audit.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_bootstrap_diagnostics.py"
 
 (

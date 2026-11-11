@@ -50,7 +50,8 @@ NETWORK="aos-authz-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 OPENSEARCH="$NETWORK-os"
 REPORT="$RUNNER_TEMP/aos-artifacts/opensearch-security"
 mkdir -p "$REPORT"
-[[ ! -e "$REPORT/seed.json" && ! -e "$REPORT/verify.json" ]] ||
+[[ ! -e "$REPORT/seed.json" && ! -e "$REPORT/verify.json" &&
+   ! -e "$REPORT/index-exists-audit.json" ]] ||
 	fail "prior probe report exists"
 TEMP_ROOT="$(mktemp -d "$RUNNER_TEMP/aos-authz-material.XXXXXXXX")"
 MATERIAL="$TEMP_ROOT/authz-material"
@@ -90,7 +91,7 @@ IMPORT_HASH="$(password_hash "$IMPORT_PASSWORD")"
 [[ -n "$READER_HASH" && -n "$IMPORT_HASH" && "$READER_HASH" != "$IMPORT_HASH" ]] ||
 	fail "hash generation failed"
 
-AOS_SECURITY_PROBE=YES AOS_PROBE_READER_HASH="$READER_HASH" \
+AOS_SECURITY_PROBE=YES AOS_SECURITY_PROBE_AUDIT=YES AOS_PROBE_READER_HASH="$READER_HASH" \
 	AOS_PROBE_IMPORT_HASH="$IMPORT_HASH" \
 	python3 "$ROOT/ci/prepare_opensearch_security_probe.py" "$MATERIAL" >/dev/null
 unset READER_HASH IMPORT_HASH
@@ -146,7 +147,7 @@ openssl verify -CAfile "$MATERIAL/bootstrap/ca.pem" -purpose sslclient \
 if ! docker run --rm --network "$NETWORK" \
 	--volume "$MATERIAL/bootstrap:/probe:ro" \
 	--entrypoint /bin/bash "$OPENSEARCH_IMAGE" -c \
-	'for name in config.yml roles.yml roles_mapping.yml internal_users.yml action_groups.yml tenants.yml nodes_dn.yml ca.pem admin.pem admin-key.pem; do test -r "/probe/$name" || exit 1; done' \
+	'for name in config.yml roles.yml roles_mapping.yml internal_users.yml action_groups.yml tenants.yml nodes_dn.yml audit.yml ca.pem admin.pem admin-key.pem; do test -r "/probe/$name" || exit 1; done' \
 	>/dev/null 2>&1; then
 	fail "bootstrap helper cannot read the mandatory security configuration files"
 fi
@@ -184,6 +185,23 @@ if ! client seed >"$REPORT/seed.json"; then
 	rm -f "$REPORT/seed.json"
 	fail "restricted synthetic import failed"
 fi
+# The debug audit sink is enabled ONLY on this standalone disposable node.
+# Capture OpenSearch raw logs before the negative authorization probes to
+# correlate any importer MISSING_PRIVILEGES with precisely the two HEADs in
+# seed.json. Raw logs stay in the private runner temp directory and are
+# destroyed by cleanup; never send them to GitHub logs or artifact upload.
+umask 077
+AUDIT_RAW="$TEMP_ROOT/opensearch-security-audit-private.log"
+docker logs "$OPENSEARCH" >"$AUDIT_RAW" 2>&1 ||
+	fail "private disposable audit capture failed"
+if ! AOS_SECURITY_PROBE_AUDIT=YES python3 \
+	"$ROOT/ci/classify_opensearch_index_exists_audit.py" \
+	"$AUDIT_RAW" "$REPORT/seed.json" >"$REPORT/index-exists-audit.json"; then
+	rm -f "$REPORT/index-exists-audit.json"
+	fail "sanitized index-exists transport audit unavailable"
+fi
+rm -f "$AUDIT_RAW"
+
 if ! client verify >"$REPORT/verify.json"; then
 	rm -f "$REPORT/verify.json"
 	fail "TLS or authorization assertions failed"
@@ -208,6 +226,19 @@ for stage in ("seed", "verify"):
 assert result["tls_peer_trust_and_hostname"] == "verified"
 assert result["role_separation"] == "verified"
 seed = json.loads((folder / "seed.json").read_text(encoding="utf-8"))
+audit = json.loads((folder / "index-exists-audit.json").read_text(encoding="utf-8"))
+assert set(audit) == {
+    "stage", "actor", "source", "importer_role_mapping_verified",
+    "index_exists_before_create_http", "index_exists_after_create_http",
+    "missing_privileges",
+}
+assert audit["stage"] == "standalone-index-exists-audit"
+assert audit["actor"] == "importer"
+assert audit["source"] == "transport_missing_privileges"
+assert audit["importer_role_mapping_verified"] is True
+assert audit["index_exists_before_create_http"] == seed["index_exists_before_create_http"]
+assert audit["index_exists_after_create_http"] == seed["index_exists_after_create_http"]
+assert isinstance(audit["missing_privileges"], list)
 assert seed["importer_role_mapping_verified"] is True
 before = seed["index_exists_before_create_http"]
 after = seed["index_exists_after_create_http"]

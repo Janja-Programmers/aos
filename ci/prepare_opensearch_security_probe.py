@@ -76,7 +76,7 @@ def _leaf(root: Path, ca_key: Path, ca_cert: Path, *, name: str, server: bool) -
 	key.chmod(0o600)
 
 
-def prepare(root: Path, reader_hash: str, importer_hash: str) -> None:
+def prepare(root: Path, reader_hash: str, importer_hash: str, *, audit_diagnostic: bool = False) -> None:
 	"""Generate CA/leaf material with distinct serving and bootstrap key paths."""
 	if not HASH_PATTERN.fullmatch(reader_hash) or not HASH_PATTERN.fullmatch(importer_hash):
 		raise ValueError("both unique bcrypt hashes are required")
@@ -152,6 +152,37 @@ plugins.security.allow_default_init_securityindex: false
 plugins.security.restapi.roles_enabled: []
 """,
 	)
+
+	# Security-plugin transport audit on exactly one standalone disposable node.
+	# The real Photon/gateway experiment calls prepare() with this flag false.
+	if audit_diagnostic:
+		with (node / "opensearch.yml").open("a", encoding="utf-8") as config:
+			config.write("plugins.security.audit.type: debug\nplugins.security.audit.threadpool.size: 0\n")
+		_write(
+			bootstrap / "audit.yml",
+			"""_meta:
+  type: audit
+  config_version: 2
+config:
+  enabled: true
+  audit:
+    enable_rest: false
+    enable_transport: true
+    log_request_body: false
+    resolve_indices: false
+    resolve_bulk_requests: false
+    exclude_sensitive_headers: true
+    disabled_categories:
+      - AUTHENTICATED
+      - GRANTED_PRIVILEGES
+    disabled_transport_categories:
+      - CLUSTER_SETTINGS_CHANGED
+      - INDEX_SETTINGS_CHANGED
+  compliance:
+    enabled: false
+""",
+		)
+
 	_write(
 		bootstrap / "config.yml",
 		"""_meta:
@@ -296,7 +327,12 @@ def main() -> int:
 		runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
 		if runner_temp not in root.parents or root.name != "authz-material":
 			raise ValueError("material must be inside the disposable GitHub runner directory")
-		prepare(root, os.environ["AOS_PROBE_READER_HASH"], os.environ["AOS_PROBE_IMPORT_HASH"])
+		prepare(
+			root,
+			os.environ["AOS_PROBE_READER_HASH"],
+			os.environ["AOS_PROBE_IMPORT_HASH"],
+			audit_diagnostic=os.environ.get("AOS_SECURITY_PROBE_AUDIT") == "YES",
+		)
 	except (OSError, ValueError, RuntimeError, KeyError) as exc:
 		print(f"OpenSearch Security preparation BLOCKED ({type(exc).__name__})", file=sys.stderr)
 		return 1
