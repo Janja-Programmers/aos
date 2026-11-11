@@ -160,6 +160,10 @@ class TestOpenSearchTLS(unittest.TestCase):
 		plan = copy.deepcopy(self.plan)
 		plan.pop("deployment_mode")
 		self.assertTrue(any("mode" in e for e in check_inventory(self.bundle, plan)))
+		for invalid in ([], {}, 0, None):
+			plan = copy.deepcopy(self.plan)
+			plan["deployment_mode"] = invalid
+			self.assertTrue(any("mode" in e for e in check_inventory(self.bundle, plan)))
 
 	def test_unprovisioned_example_fails_closed(self) -> None:
 		path = ROOT / "infra/maps/opensearch/tls/certificate-inventory.example.json"
