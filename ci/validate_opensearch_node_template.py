@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEMPLATE = ROOT / "infra/maps/opensearch/opensearch.node.yml.template"
+INITIAL_TEMPLATE = ROOT / "infra/maps/opensearch/opensearch.single-host.yml.template"
 TLS_PATHS = (
 	"plugins.security.ssl.transport.pemcert_filepath",
 	"plugins.security.ssl.transport.pemkey_filepath",
@@ -130,12 +131,90 @@ def validate_template(raw: str) -> list[str]:
 	return errors
 
 
+def validate_initial_template(raw: str) -> list[str]:
+	"""Check the explicitly approved single-host *non-deployable* review layout."""
+	try:
+		cfg = yaml.safe_load(raw)
+	except yaml.YAMLError:
+		return ["invalid initial-host YAML"]
+	if not isinstance(cfg, dict):
+		return ["initial-host template must be a mapping"]
+	errors: list[str] = []
+	expected = {
+		"cluster.name",
+		"node.name",
+		"node.roles",
+		"network.bind_host",
+		"network.publish_host",
+		"http.port",
+		"transport.port",
+		"discovery.type",
+		"path.data",
+		"plugins.security.nodes_dn",
+		"plugins.security.authcz.admin_dn",
+		*REQUIRED_TRUE,
+		*REQUIRED_FALSE,
+		*TLS_PATHS,
+	}
+	if set(cfg) != expected:
+		errors.append("single-host settings contain missing or unreviewed fields")
+	for field, value in (
+		("cluster.name", "photon"),
+		("node.name", "__AOS_SINGLE_NODE_NAME__"),
+		("network.bind_host", "__AOS_SINGLE_NODE_PRIVATE_IP__"),
+		("network.publish_host", "__AOS_SINGLE_NODE_PRIVATE_IP__"),
+		("discovery.type", "single-node"),
+		("path.data", "/usr/share/opensearch/data"),
+		("http.port", 9200),
+		("transport.port", 9300),
+	):
+		if cfg.get(field) != value:
+			errors.append(f"unreviewed single-host setting: {field}")
+	if cfg.get("node.roles") != ["cluster_manager", "data", "ingest"]:
+		errors.append("single host requires cluster-manager, data and ingest roles")
+	if cfg.get("plugins.security.nodes_dn") != ["__AOS_SINGLE_NODE_CERT_DN__"]:
+		errors.append("single host needs one exact private node certificate DN")
+	if cfg.get("plugins.security.authcz.admin_dn") != ["__AOS_ADMIN_CERT_DN__"]:
+		errors.append("administrator must have a distinct unresolved certificate DN")
+	for field in REQUIRED_TRUE:
+		if cfg.get(field) is not True:
+			errors.append(f"mandatory setting not enabled: {field}")
+	for field in REQUIRED_FALSE:
+		if cfg.get(field) is not False:
+			errors.append(f"unsafe setting not explicitly disabled: {field}")
+	for field in TLS_PATHS:
+		value = cfg.get(field)
+		if not isinstance(value, str) or not value.startswith("tls/") or ".." in value:
+			errors.append(f"unsafe private TLS asset path: {field}")
+	for kind, expected_file in (
+		("pemcert_filepath", "tls/node.pem"),
+		("pemkey_filepath", "tls/node-key.pem"),
+		("pemtrustedcas_filepath", "tls/ca.pem"),
+	):
+		for layer in ("transport", "http"):
+			field = f"plugins.security.ssl.{layer}.{kind}"
+			if cfg.get(field) != expected_file:
+				errors.append(f"unreviewed TLS asset: {field}")
+	for token in (
+		"__AOS_SINGLE_NODE_NAME__",
+		"__AOS_SINGLE_NODE_PRIVATE_IP__",
+		"__AOS_SINGLE_NODE_CERT_DN__",
+		"__AOS_ADMIN_CERT_DN__",
+	):
+		if token not in raw:
+			errors.append(f"missing non-deployable placeholder: {token}")
+	if "cluster.initial_cluster_manager_nodes" in cfg or "discovery.seed_hosts" in cfg:
+		errors.append("multi-node bootstrap/discovery is forbidden in initial-host template")
+	return errors
+
+
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
 	args = parser.parse_args()
 	try:
 		errors = validate_template(args.template.read_text(encoding="utf-8"))
+		errors.extend(validate_initial_template(INITIAL_TEMPLATE.read_text(encoding="utf-8")))
 	except OSError as exc:
 		print(f"FAIL: cannot read OpenSearch node template: {exc}", file=sys.stderr)
 		return 2
@@ -143,7 +222,7 @@ def main() -> int:
 		for error in errors:
 			print(f"FAIL: {error}", file=sys.stderr)
 		return 1
-	print("OpenSearch template policy: VALID (template intentionally NOT deployable)")
+	print("OpenSearch template policies: VALID (both templates intentionally NOT deployable)")
 	return 0
 
 
