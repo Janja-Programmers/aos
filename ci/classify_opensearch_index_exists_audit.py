@@ -31,6 +31,7 @@ SAFE_PRIVILEGES = frozenset(
 # Debug audit events can be embedded in a log envelope whose first JSON
 # field does not begin with audit_. Read only bounded JSON-object candidates.
 JSON_OBJECT_START = re.compile(r'\{(?=\s*")')
+MAP_STYLE_AUDIT_KEY = re.compile(r"(?<![A-Za-z0-9_])audit_category\s*=")
 MAX_JSON_CANDIDATES_PER_LINE = 24
 HEAD = ("HEAD", "/photon")
 SEED_SEQUENCE = (
@@ -133,6 +134,25 @@ def _audit_events(raw: str) -> list[dict]:
 	return result
 
 
+def _audit_format_flags(line: str) -> tuple[bool, bool]:
+	"""Report bounded syntax evidence, without returning values from node logs."""
+	decoder = json.JSONDecoder()
+	candidate_found = False
+	object_decoded = False
+	for index, candidate in enumerate(JSON_OBJECT_START.finditer(line)):
+		if index >= MAX_JSON_CANDIDATES_PER_LINE:
+			break
+		candidate_found = True
+		try:
+			value, _ = decoder.raw_decode(line[candidate.start() :])
+		except TypeError, ValueError:
+			continue
+		if isinstance(value, dict):
+			object_decoded = True
+			break
+	return candidate_found, object_decoded
+
+
 def observe(private_log: Path, seed_path: Path) -> dict:
 	"""Report bounded audit *shape* counters, never identities or raw actions.
 
@@ -147,12 +167,34 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 		"transport_missing_privileges": 0,
 		"importer_transport_missing_privileges": 0,
 		"importer_missing_privileges_unapproved_action": 0,
+		"audit_key_token_lines": 0,
+		"plain_quoted_audit_key_lines": 0,
+		"escaped_quoted_audit_key_lines": 0,
+		"mapping_style_audit_key_lines": 0,
+		"json_object_candidate_lines": 0,
+		"decodable_json_object_lines": 0,
+		"unrecognized_audit_key_lines": 0,
 	}
 	for line in raw.splitlines():
-		if '"audit_category"' in line:
-			counts["audit_marker_lines"] += 1
+		has_audit_token = "audit_category" in line
+		if has_audit_token:
+			counts["audit_key_token_lines"] += 1
+			if '"audit_category"' in line:
+				counts["audit_marker_lines"] += 1
+				counts["plain_quoted_audit_key_lines"] += 1
+			if '\\"audit_category\\"' in line:
+				counts["escaped_quoted_audit_key_lines"] += 1
+			if MAP_STYLE_AUDIT_KEY.search(line):
+				counts["mapping_style_audit_key_lines"] += 1
+			candidate_found, object_decoded = _audit_format_flags(line)
+			if candidate_found:
+				counts["json_object_candidate_lines"] += 1
+			if object_decoded:
+				counts["decodable_json_object_lines"] += 1
 		event = _extract_audit_event(line)
 		if event is None:
+			if has_audit_token:
+				counts["unrecognized_audit_key_lines"] += 1
 			continue
 		counts["parseable_json_audit_events"] += 1
 		if (

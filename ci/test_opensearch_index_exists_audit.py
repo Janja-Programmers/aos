@@ -256,6 +256,13 @@ class TestIndexExistsAudit(unittest.TestCase):
 				"transport_missing_privileges": 3,
 				"importer_transport_missing_privileges": 2,
 				"importer_missing_privileges_unapproved_action": 1,
+				"audit_key_token_lines": 5,
+				"plain_quoted_audit_key_lines": 5,
+				"escaped_quoted_audit_key_lines": 0,
+				"mapping_style_audit_key_lines": 0,
+				"json_object_candidate_lines": 5,
+				"decodable_json_object_lines": 4,
+				"unrecognized_audit_key_lines": 1,
 			},
 		)
 		serialized = json.dumps(report, sort_keys=True)
@@ -269,6 +276,35 @@ class TestIndexExistsAudit(unittest.TestCase):
 		):
 			self.assertNotIn(private, serialized)
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
+			summarize(self.log, self.seed)
+
+	def test_format_observation_classifies_private_shapes_without_leaking(self) -> None:
+		# Format hints cannot turn JSON wrapped in a string into an audit event.
+		fixture_marker = "sensitive-raw-log-must-not-appear"
+		self.log.write_text(
+			"\n".join(
+				(
+					"debug audit_category=MISSING_PRIVILEGES " + fixture_marker,
+					json.dumps({"message": self.denied("indices:admin/get") + fixture_marker}),
+					'debug {"audit_category":',
+					self.denied("indices:admin/get"),
+				)
+			),
+			encoding="utf-8",
+		)
+		result = observe(self.log, self.seed)
+		self.assertEqual(result["audit_key_token_lines"], 4)
+		self.assertEqual(result["audit_marker_lines"], 2)
+		self.assertEqual(result["plain_quoted_audit_key_lines"], 2)
+		self.assertEqual(result["escaped_quoted_audit_key_lines"], 1)
+		self.assertEqual(result["mapping_style_audit_key_lines"], 1)
+		self.assertEqual(result["json_object_candidate_lines"], 3)
+		self.assertEqual(result["decodable_json_object_lines"], 2)
+		self.assertEqual(result["unrecognized_audit_key_lines"], 3)
+		self.assertEqual(result["parseable_json_audit_events"], 1)
+		self.assertNotIn(fixture_marker, json.dumps(result))
+		self.assertNotIn("audit_request_privilege", json.dumps(result))
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "incomplete_transport_denial_audit"):
 			summarize(self.log, self.seed)
 
 	def test_observation_handles_non_string_action_without_releasing_it(self) -> None:
