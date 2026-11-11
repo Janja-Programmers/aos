@@ -220,3 +220,15 @@ bench --site "$SITE" run-tests --app aos
 
 ## Security
 Review creation, reaction and reporting require server-derived actor identity, owning Ads visibility and Social block/privacy checks. Media attachments are canonical Media IDs; automatic and human Moderation decisions are authoritative, and the public serializer must not leak Frappe identities, reviewer evidence or administrative fields.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Reviews and reactions run on APP-01/02 with canonical records and aggregates in DB-01; image attachments consume Media/S3, and automatic/manual review consumes Moderation, QUEUE-01 and the shared inference pool as configured.
+
+**Initial failure boundary:** DB writer/queue/inference host outages can delay creation, aggregation or approval. App replicas cannot treat cached counts as authoritative, and the replica is not automatic database failover.
+
+**Scaling triggers and path:** Monitor reaction/aggregate write amplification, index/query p95, moderation backlog, media latency and reconciliation lag. Scale async aggregate/review workers and DB capacity while preserving unique reaction and authorization contracts.
+
+**Acceptance evidence:** Test reaction races/idempotence, cross-node aggregate convergence, delayed moderation and Media access under DB or queue restart.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
