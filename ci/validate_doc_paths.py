@@ -37,7 +37,7 @@ def main() -> int:
 				"**Owner-approved initial topology",
 				"**Explicit availability exception accepted by the owner",
 				"**Mandatory before initial production approval",
-				"**Code-policy mismatch",
+				"**Initial deployment implementation checkpoint",
 				"**When and how to scale",
 			)
 			if feature.name == "maps"
