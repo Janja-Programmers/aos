@@ -99,7 +99,7 @@ def _audit_events(raw: str) -> list[dict]:
 			continue
 		try:
 			event, _ = decoder.raw_decode(line[start.start() :])
-		except (ValueError, TypeError):
+		except ValueError, TypeError:
 			continue
 		if not isinstance(event, dict):
 			continue
