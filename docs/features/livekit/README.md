@@ -38,3 +38,15 @@ Provisioning/reconciliation run in bounded queues. HA requires real multi-node L
 
 ## Testing
 `aos/api/live/tests/`, `aos/api/calls/tests/` and global webhook/callback tests cover token grants, room failures, state revalidation and provider event ordering. Acceptance also requires simultaneous hosts/call participants across nodes and failed-node reconnection.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Provider integrations/tokens are issued through APP-01/02 using canonical Calls/Live authorization. The initial LiveKit SFU and TURN allocation is **one** RTC-01 CCX23; no second RTC instance is included in the eight-compute purchase.
+
+**Initial failure boundary:** RTC-01 failure can terminate rooms and media even if APIs and MariaDB remain available. Authentication and durable Call/Live state must fail closed rather than implying room persistence.
+
+**Scaling triggers and path:** Scale when measured participants, rooms, egress, TURN relays, CPU, memory or cross-region latency exceed tested thresholds. A multi-SFU topology requires planned room placement, reliable Redis/provider state, TLS, firewall and capacity tests.
+
+**Acceptance evidence:** Verify public ICE/TURN reachability, token scope, webhook replay, reconnection, room cleanup and degraded-service alerts before listing RTC as ready.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
