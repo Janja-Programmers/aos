@@ -37,25 +37,31 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 			"StartedAt": "private-host-timestamp",
 		}
 
-	def test_baseline_and_audit_configs_differ_only_by_two_explicit_settings(self) -> None:
+	def test_four_configs_differ_only_by_explicit_audit_settings(self) -> None:
 		folder = self.folder / "audit-material"
 		prepare(folder, FAKE_READER_HASH, FAKE_IMPORTER_HASH, audit_diagnostic=True)
 		baseline = (folder / "node/opensearch-baseline.yml").read_text(encoding="utf-8")
+		debug_only = (folder / "node/opensearch-debug-only.yml").read_text(encoding="utf-8")
+		pool_only = (folder / "node/opensearch-pool-only.yml").read_text(encoding="utf-8")
 		audit = (folder / "node/opensearch.yml").read_text(encoding="utf-8")
-		self.assertEqual(
-			audit,
-			baseline + "plugins.security.audit.type: debug\n" + "plugins.security.audit.threadpool.size: 0\n",
-		)
+		debug_setting = "plugins.security.audit.type: debug\\n"
+		pool_setting = "plugins.security.audit.threadpool.size: 0\\n"
+		self.assertEqual(debug_only, baseline + debug_setting)
+		self.assertEqual(pool_only, baseline + pool_setting)
+		self.assertEqual(audit, baseline + debug_setting + pool_setting)
 		self.assertIn("plugins.security.ssl.http.enabled: true", baseline)
 		self.assertIn("plugins.security.ssl.http.clientauth_mode: OPTIONAL", baseline)
 		self.assertNotIn("plugins.security.disabled", audit)
 		self.assertNotIn("plugins.security.audit.type", baseline)
+		self.assertNotIn("plugins.security.audit.threadpool.size", baseline)
 		self.assertTrue((folder / "bootstrap/audit.yml").is_file())
 
 	def test_real_photon_default_does_not_create_baseline_or_audit_config(self) -> None:
 		folder = self.folder / "default-material"
 		prepare(folder, FAKE_READER_HASH, FAKE_IMPORTER_HASH)
 		self.assertFalse((folder / "node/opensearch-baseline.yml").exists())
+		self.assertFalse((folder / "node/opensearch-debug-only.yml").exists())
+		self.assertFalse((folder / "node/opensearch-pool-only.yml").exists())
 		self.assertFalse((folder / "bootstrap/audit.yml").exists())
 		self.assertNotIn(
 			"plugins.security.audit.type",
@@ -63,7 +69,7 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		)
 
 	def test_ready_baseline_and_audit_report_only_boolean_and_fixed_keys(self) -> None:
-		for variant in ("baseline", "audit"):
+		for variant in ("baseline", "debug-only", "pool-only", "audit"):
 			with self.subTest(variant=variant):
 				report = classify(
 					self.state(running=True, code=0),
@@ -185,35 +191,46 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		self.assertEqual(payload["failure_category"], "audit_setting_rejected")
 		self.assertNotIn("plugins.security.audit.type", result.stdout)
 
-	def test_runner_aborts_on_failed_baseline_or_audit_and_never_publishes_raw_logs(self) -> None:
+	def test_runner_collects_all_four_before_fail_gate_and_never_publishes_raw_logs(self) -> None:
 		script_path = ROOT / "ci/run-opensearch-security-probe.sh"
 		script = script_path.read_text(encoding="utf-8")
 		self.assertEqual(
 			subprocess.run(["bash", "-n", str(script_path)], timeout=5, check=False).returncode,
 			0,
 		)
-		begin = script.index('start_node "$MATERIAL/node/opensearch-baseline.yml"')
-		baseline = script.index('startup_evidence baseline "$baseline_tls"')
-		remove = script.index('docker rm --force "$OPENSEARCH"', begin)
-		audit = script.index('start_node "$MATERIAL/node/opensearch.yml"')
-		audit_report = script.index('startup_evidence audit "$audit_tls"')
+		loop = script.index("for variant in baseline debug-only pool-only audit; do")
+		baseline_case = script.index('baseline) node_config="$MATERIAL/node/opensearch-baseline.yml"')
+		debug_case = script.index('debug-only) node_config="$MATERIAL/node/opensearch-debug-only.yml"')
+		pool_case = script.index('pool-only) node_config="$MATERIAL/node/opensearch-pool-only.yml"')
+		combined_case = script.index('audit) node_config="$MATERIAL/node/opensearch.yml"')
+		start_node = script.index('start_node "$node_config"', loop)
+		collect = script.index('startup_evidence "$variant" "$tls_status"', loop)
+		teardown = script.index('docker rm --force "$OPENSEARCH"', collect)
+		gate = script.index('[[ "$startup_matrix_failed" == "0" ]]', teardown)
 		bootstrap = script.index("securityadmin.sh")
-		self.assertLess(begin, baseline)
-		self.assertLess(baseline, remove)
-		self.assertLess(remove, audit)
-		self.assertLess(audit, audit_report)
-		self.assertLess(audit_report, bootstrap)
+		self.assertLess(loop, baseline_case)
+		self.assertLess(baseline_case, debug_case)
+		self.assertLess(debug_case, pool_case)
+		self.assertLess(pool_case, combined_case)
+		self.assertLess(combined_case, start_node)
+		self.assertLess(start_node, collect)
+		self.assertLess(collect, teardown)
+		self.assertLess(teardown, gate)
+		self.assertLess(gate, bootstrap)
 		for required in (
 			"AOS_SECURITY_PROBE_STARTUP=YES",
 			"docker inspect --format '{{json .State}}'",
 			'docker logs --tail 400 "$OPENSEARCH" >"$private_log" 2>&1',
 			'rm -f "$private_state" "$private_log"',
 			'>"$REPORT/startup-$variant.json"',
-			"baseline OpenSearch TLS startup failed",
-			"audit OpenSearch TLS startup failed",
+			"startup_matrix_failed=1",
+			"OpenSearch startup matrix has unverified TLS variants",
+			'if [[ "$variant" != "audit" ]]; then',
 			"docker network create --driver bridge --internal",
 			"DISABLE_INSTALL_DEMO_CONFIG=true",
 			'--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro"',
+			'! -e "$REPORT/startup-debug-only.json"',
+			'! -e "$REPORT/startup-pool-only.json"',
 		):
 			self.assertIn(required, script)
 		self.assertNotIn('cp "$private_log"', script)
@@ -222,9 +239,13 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		self.assertNotIn("--publish", script)
 		self.assertNotIn("--network host", script)
 		real_photon = (ROOT / "ci/run-photon-authenticated-gateway-probe.sh").read_text(encoding="utf-8")
-		self.assertNotIn("classify_opensearch_startup.py", real_photon)
-		self.assertNotIn("opensearch-baseline.yml", real_photon)
-
+		for forbidden in (
+			"classify_opensearch_startup.py",
+			"opensearch-baseline.yml",
+			"opensearch-debug-only.yml",
+			"opensearch-pool-only.yml",
+		):
+			self.assertNotIn(forbidden, real_photon)
 
 if __name__ == "__main__":
 	unittest.main()
