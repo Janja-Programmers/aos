@@ -33,6 +33,12 @@ SAFE_PRIVILEGES = frozenset(
 JSON_OBJECT_START = re.compile(r'\{(?=\s*")')
 MAP_STYLE_AUDIT_KEY = re.compile(r"(?<![A-Za-z0-9_])audit_category\s*=")
 MAX_JSON_CANDIDATES_PER_LINE = 24
+# Only a single syntactically complete JSON object may cross log lines.
+# These hard caps also bound attacker-controlled debug-log input.
+MULTILINE_OBJECT_START = re.compile(r'\{(?=\s*(?:"|$))')
+MAX_MULTILINE_LINES = 64
+MAX_MULTILINE_BYTES = 64 * 1024
+MAX_JSON_DEPTH = 16
 HEAD = ("HEAD", "/photon")
 SEED_SEQUENCE = (
 	("GET", "/_plugins/_security/authinfo"),
@@ -116,12 +122,105 @@ def _extract_audit_event(line: str) -> dict | None:
 	return None
 
 
-def _audit_events(raw: str) -> list[dict]:
-	result = []
-	for line in raw.splitlines():
-		event = _extract_audit_event(line)
-		if event is None:
+def _json_frame_end(text: str, start: int) -> tuple[str, int]:
+	"""Find an entire JSON-like object without treating braces in strings as framing."""
+	stack: list[str] = []
+	quoted = False
+	escaped = False
+	for pos in range(start, len(text)):
+		char = text[pos]
+		if quoted:
+			if escaped:
+				escaped = False
+			elif char == "\\":
+				escaped = True
+			elif char == '"':
+				quoted = False
 			continue
+		if char == '"':
+			quoted = True
+		elif char in "{[":
+			stack.append(char)
+			if len(stack) > MAX_JSON_DEPTH:
+				return "invalid", -1
+		elif char in "}]":
+			if not stack or stack.pop() != ("{" if char == "}" else "["):
+				return "invalid", -1
+			if not stack:
+				return "complete", pos + 1
+	return "incomplete", -1
+
+
+def _collect_audit_records(raw: str) -> tuple[list[dict], int, int, int]:
+	"""Reassemble bounded JSON frames; account for unframed or invalid records.
+
+	Every malformed candidate remains a strict authorization blocker even if a
+	later nested object superficially resembles a valid importer-denial event.
+	No private event body or unknown action is returned by observe().
+	"""
+	lines = raw.splitlines()
+	records: list[dict] = []
+	covered_marker_lines: set[int] = set()
+	multiline_count = 0
+	invalid_frames = 0
+	index = 0
+	while index < len(lines):
+		line = lines[index]
+		event = _extract_audit_event(line)
+		if event is not None:
+			records.append(event)
+			if len(records) > MAX_EVENTS:
+				raise AuditDiagnosticFailure("too_many_audit_records")
+			covered_marker_lines.add(index)
+			index += 1
+			continue
+		end_index = None
+		for candidate in list(MULTILINE_OBJECT_START.finditer(line))[:MAX_JSON_CANDIDATES_PER_LINE]:
+			state, _ = _json_frame_end(line, candidate.start())
+			if state != "incomplete":
+				continue
+			frame = line[candidate.start() :]
+			completed = False
+			damaged = False
+			for next_index in range(index + 1, min(len(lines), index + MAX_MULTILINE_LINES)):
+				frame += "\n" + lines[next_index]
+				if len(frame.encode("utf-8")) > MAX_MULTILINE_BYTES:
+					damaged = True
+					break
+				state, end = _json_frame_end(frame, 0)
+				if state == "invalid":
+					damaged = True
+					break
+				if state == "complete":
+					completed = True
+					if frame[end:].strip():
+						damaged = True
+					else:
+						event = _extract_audit_event(frame[:end])
+						if event is not None:
+							records.append(event)
+							multiline_count += 1
+							covered_marker_lines.update(
+								i for i in range(index, next_index + 1) if '"audit_category"' in lines[i]
+							)
+							end_index = next_index
+					break
+			if not completed:
+				damaged = True
+			if damaged:
+				invalid_frames += 1
+			if end_index is not None or completed:
+				break
+		index = end_index + 1 if end_index is not None else index + 1
+	unframed = sum(
+		1 for i, line in enumerate(lines) if '"audit_category"' in line and i not in covered_marker_lines
+	)
+	return records, multiline_count, unframed, invalid_frames
+
+
+def _audit_events(events: list[dict]) -> list[dict]:
+	result = []
+	for event in events:
 		if (
 			event.get("audit_category") != "MISSING_PRIVILEGES"
 			or event.get("audit_request_layer") != "TRANSPORT"
@@ -161,6 +260,7 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 	"""
 	before, after = _seed_statuses(seed_path)
 	raw = _read_file(private_log, MAX_RAW_BYTES)
+	records, multiline_count, unframed, invalid_frames = _collect_audit_records(raw)
 	counts = {
 		"audit_marker_lines": 0,
 		"parseable_json_audit_events": 0,
@@ -174,6 +274,9 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 		"json_object_candidate_lines": 0,
 		"decodable_json_object_lines": 0,
 		"unrecognized_audit_key_lines": 0,
+		"unframed_audit_marker_lines": min(unframed, MAX_EVENTS),
+		"multiline_audit_events": min(multiline_count, MAX_EVENTS),
+		"invalid_multiline_frames": min(invalid_frames, MAX_EVENTS),
 	}
 	for line in raw.splitlines():
 		has_audit_token = "audit_category" in line
@@ -191,11 +294,8 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 				counts["json_object_candidate_lines"] += 1
 			if object_decoded:
 				counts["decodable_json_object_lines"] += 1
-		event = _extract_audit_event(line)
-		if event is None:
-			if has_audit_token:
-				counts["unrecognized_audit_key_lines"] += 1
-			continue
+	counts["unrecognized_audit_key_lines"] = min(unframed, MAX_EVENTS)
+	for event in records:
 		counts["parseable_json_audit_events"] += 1
 		if (
 			event.get("audit_category") != "MISSING_PRIVILEGES"
@@ -220,7 +320,8 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 
 def summarize(private_log: Path, seed_path: Path) -> dict:
 	before, after = _seed_statuses(seed_path)
-	audit = _audit_events(_read_file(private_log, MAX_RAW_BYTES))
+	all_events, _, unframed, invalid_frames = _collect_audit_records(_read_file(private_log, MAX_RAW_BYTES))
+	audit = _audit_events(all_events)
 	# Only the seed phase has run when the caller captures these logs. The
 	# authenticated importer has exactly two denied HEAD requests; create,
 	# bulk and refresh succeeded, so their permissions are not missing.
@@ -237,6 +338,10 @@ def summarize(private_log: Path, seed_path: Path) -> dict:
 		if not isinstance(privilege, str) or privilege not in SAFE_PRIVILEGES:
 			raise AuditDiagnosticFailure("unapproved_or_missing_denial_action")
 		privileges[privilege] += 1
+	if len(audit) > expected_denials:
+		raise AuditDiagnosticFailure("unexpected_extra_transport_denial")
+	if unframed or invalid_frames:
+		raise AuditDiagnosticFailure("incomplete_or_ambiguous_audit_frame")
 	return {
 		"stage": "standalone-index-exists-audit",
 		"actor": "importer",

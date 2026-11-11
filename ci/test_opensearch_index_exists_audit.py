@@ -230,6 +230,105 @@ class TestIndexExistsAudit(unittest.TestCase):
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "invalid_seed_evidence"):
 			summarize(self.log, self.seed)
 
+	def test_bounded_multiline_audit_frames_share_strict_authorization_gate(self) -> None:
+		first = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
+		second = json.loads(self.denied("indices:admin/exists").split("node-info ", 1)[1])
+		self.log.write_text(
+			"node-debug "
+			+ json.dumps(first, indent=2)
+			+ "\n"
+			+ "node-debug "
+			+ json.dumps({"log_level": "DEBUG", "audit": second}, indent=2),
+			encoding="utf-8",
+		)
+		result = summarize(self.log, self.seed)
+		self.assertEqual(
+			result["missing_privileges"],
+			[
+				{"action": "indices:admin/exists", "count": 1},
+				{"action": "indices:admin/get", "count": 1},
+			],
+		)
+		counts = observe(self.log, self.seed)
+		self.assertEqual(counts["multiline_audit_events"], 2)
+		self.assertEqual(counts["unframed_audit_marker_lines"], 0)
+		self.assertEqual(counts["invalid_multiline_frames"], 0)
+		self.assertEqual(counts["parseable_json_audit_events"], 2)
+		self.assertEqual(counts["importer_transport_missing_privileges"], 2)
+		self.assertNotIn("sensitive-fixture-token", json.dumps(counts))
+
+	def test_multiline_and_single_line_events_are_not_double_counted(self) -> None:
+		first = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
+		self.log.write_text(
+			"node-debug " + json.dumps(first, indent=2) + "\n" + self.denied("indices:admin/get"),
+			encoding="utf-8",
+		)
+		self.assertEqual(
+			summarize(self.log, self.seed)["missing_privileges"],
+			[{"action": "indices:admin/get", "count": 2}],
+		)
+		self.assertEqual(observe(self.log, self.seed)["multiline_audit_events"], 1)
+
+	def test_multiline_unknown_action_and_other_user_remain_denied(self) -> None:
+		other = json.loads(self.denied("indices:admin/private-unapproved").split("node-info ", 1)[1])
+		self.log.write_text(
+			json.dumps(other, indent=2) + "\n" + self.denied("indices:admin/get"), encoding="utf-8"
+		)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
+			summarize(self.log, self.seed)
+		self.assertEqual(observe(self.log, self.seed)["importer_missing_privileges_unapproved_action"], 1)
+		other["audit_request_effective_user"] = "aos-probe-reader"
+		self.log.write_text(json.dumps(other, indent=2), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
+			summarize(self.log, self.seed)
+
+	def test_truncated_interleaved_and_stringified_frames_never_pass(self) -> None:
+		first = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
+		good = self.denied("indices:admin/get") + "\n" + self.denied("indices:admin/get")
+		for damaged in (
+			json.dumps(first, indent=2)[:-3],
+			'{\n  "audit_category": "MISSING_PRIVILEGES",\n'
+			'INFO another event\n  "audit_request_layer": "TRANSPORT"\n}',
+			json.dumps({"debug_message": json.dumps(first)}, indent=2),
+			"{\n" + "\n" * 65 + json.dumps(first, indent=2) + "\n}",
+		):
+			with self.subTest(damaged=damaged[:18]):
+				self.log.write_text(damaged + "\n" + good, encoding="utf-8")
+				# A two-event allowlist cannot override an additional malformed audit marker.
+				if '"audit_category"' in damaged:
+					with self.assertRaises(AuditDiagnosticFailure):
+						summarize(self.log, self.seed)
+				else:
+					self.assertEqual(
+						summarize(self.log, self.seed)["missing_privileges"],
+						[{"action": "indices:admin/get", "count": 2}],
+					)
+				self.assertNotIn("sensitive-fixture-token", json.dumps(observe(self.log, self.seed)))
+
+	def test_extra_importer_transport_denial_fails_closed(self) -> None:
+		self.log.write_text("\n".join([self.denied("indices:admin/get")] * 3), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unexpected_extra_transport_denial"):
+			summarize(self.log, self.seed)
+
+	def test_multiline_depth_and_byte_limits_fail_closed(self) -> None:
+		obj = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
+		too_deep = {"audit": obj}
+		for _ in range(18):
+			too_deep = {"audit": too_deep}
+		oversized = '{\n  "audit_category": "' + ("x" * (64 * 1024)) + '"\n}'
+		for damaged in (json.dumps(too_deep, indent=2), oversized):
+			with self.subTest(len=len(damaged)):
+				self.log.write_text(
+					damaged
+					+ "\n"
+					+ self.denied("indices:admin/get")
+					+ "\n"
+					+ self.denied("indices:admin/get"),
+					encoding="utf-8",
+				)
+				with self.assertRaises(AuditDiagnosticFailure):
+					summarize(self.log, self.seed)
+
 	def test_observation_is_count_only_even_with_private_audit_fields(self) -> None:
 		self.log.write_text(
 			"\n".join(
@@ -263,6 +362,9 @@ class TestIndexExistsAudit(unittest.TestCase):
 				"json_object_candidate_lines": 5,
 				"decodable_json_object_lines": 4,
 				"unrecognized_audit_key_lines": 1,
+				"multiline_audit_events": 0,
+				"unframed_audit_marker_lines": 1,
+				"invalid_multiline_frames": 1,
 			},
 		)
 		serialized = json.dumps(report, sort_keys=True)
@@ -300,7 +402,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 		self.assertEqual(result["mapping_style_audit_key_lines"], 1)
 		self.assertEqual(result["json_object_candidate_lines"], 3)
 		self.assertEqual(result["decodable_json_object_lines"], 2)
-		self.assertEqual(result["unrecognized_audit_key_lines"], 3)
+		self.assertEqual(result["unrecognized_audit_key_lines"], 1)
 		self.assertEqual(result["parseable_json_audit_events"], 1)
 		self.assertNotIn(fixture_marker, json.dumps(result))
 		self.assertNotIn("audit_request_privilege", json.dumps(result))
