@@ -110,3 +110,15 @@ Tests must use rollback or explicit cleanup for every created record/cache key a
 Health: `GET http://127.0.0.1:8170/health`; readiness: `GET http://127.0.0.1:8170/ready`. For a real server smoke test, exercise a normal visible Ad detail request, then verify the resulting `AOS Analytics Ingest Job` progresses `Queued -> Dispatching -> Processing -> Ingested` and that analytics Redis contains `ad_detail_view` counters. Do not create synthetic client events through a public endpoint.
 
 Postman: **NOT APPLICABLE** for Analytics itself. Customer-facing Analytics web: **NOT APPLICABLE**; no seller/creator/customer Analytics dashboard exists in this backend contract.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Analytics producers run inside APP-01/02 feature APIs; ingest and delivery jobs use planned QUEUE-01/Redis and database-backed records on DB-01. No standalone Analytics server is purchased in the eight-host plan.
+
+**Initial failure boundary:** An outage of the single queue host or DB writer can delay event ingestion and aggregation. Async metrics must not block authoritative Ads/Shorts/Activity transactions; lost or repeated delivery must be measured and reconciled.
+
+**Scaling triggers and path:** Track ingest-job age, queue depth, Redis memory, deduplication rates, sampling and retention footprint. Scale consumers and rollups by workload before adding dedicated Analytics storage, with data minimization and bounded retention.
+
+**Acceptance evidence:** Demonstrate retry/idempotence after queue restart, redacted event payloads and reconciliation under realistic peak event rates; dashboards are not evidence of correctness on their own.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
