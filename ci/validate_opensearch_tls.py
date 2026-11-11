@@ -37,13 +37,22 @@ def check_inventory(bundle: dict, plan: dict) -> list[str]:
 		errors.append("TLS inventory cluster differs from production plan")
 	if not _safe_name(bundle.get("ca_cert")):
 		errors.append("CA certificate must be a relative PEM filename")
+	mode = plan.get("deployment_mode")
+	if mode not in {"single_host_initial", "independent_cluster"}:
+		return [*errors, "production deployment mode is missing or unreviewed"]
+	expected = 1 if mode == "single_host_initial" else 3
 	nodes = bundle.get("nodes")
 	planned = plan.get("nodes")
-	if not isinstance(nodes, list) or not isinstance(planned, list) or len(nodes) != 3 or len(planned) != 3:
-		errors.append("exactly three TLS nodes and three production plan nodes required")
+	if (
+		not isinstance(nodes, list)
+		or not isinstance(planned, list)
+		or len(nodes) != expected
+		or len(planned) != expected
+	):
+		errors.append(f"exactly {expected} TLS nodes and production plan nodes required for {mode}")
 		return errors
 	planned_by_name = {n.get("name"): n for n in planned if isinstance(n, dict)}
-	if len(planned_by_name) != 3:
+	if len(planned_by_name) != expected:
 		errors.append("planned nodes have missing or duplicate names")
 	seen_names: set[str] = set()
 	seen_ips: set[str] = set()
@@ -88,7 +97,7 @@ def check_inventory(bundle: dict, plan: dict) -> list[str]:
 			else:
 				seen_files.add(filename)
 	if seen_names != set(planned_by_name):
-		errors.append("TLS inventory does not cover the three verified production nodes")
+		errors.append("TLS inventory does not cover all verified production nodes")
 	admin = bundle.get("admin")
 	if not isinstance(admin, dict):
 		errors.append("missing distinct administrator certificate identity")
