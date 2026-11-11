@@ -246,6 +246,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 		counts = observe(self.log, self.seed)
 		self.assertEqual(counts["multiline_audit_events"], 2)
 		self.assertEqual(counts["unframed_audit_marker_lines"], 0)
+		self.assertEqual(counts["invalid_multiline_frames"], 0)
 		self.assertEqual(counts["parseable_json_audit_events"], 2)
 		self.assertEqual(counts["importer_transport_missing_privileges"], 2)
 		self.assertNotIn("sensitive-fixture-token", json.dumps(counts))
@@ -287,12 +288,19 @@ class TestIndexExistsAudit(unittest.TestCase):
 				self.log.write_text(damaged + "\n" + good, encoding="utf-8")
 				# A two-event allowlist cannot override an additional malformed audit marker.
 				if '"audit_category"' in damaged:
-					with self.assertRaisesRegex(AuditDiagnosticFailure, "incomplete_or_ambiguous_audit_frame"):
+					with self.assertRaises(AuditDiagnosticFailure):
 						summarize(self.log, self.seed)
 				else:
 					self.assertEqual(summarize(self.log, self.seed)["missing_privileges"],
 						[{"action": "indices:admin/get", "count": 2}])
 				self.assertNotIn("sensitive-fixture-token", json.dumps(observe(self.log, self.seed)))
+
+	def test_extra_importer_transport_denial_fails_closed(self) -> None:
+		self.log.write_text(
+			"\n".join([self.denied("indices:admin/get")] * 3), encoding="utf-8"
+		)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unexpected_extra_transport_denial"):
+			summarize(self.log, self.seed)
 
 	def test_multiline_depth_and_byte_limits_fail_closed(self) -> None:
 		obj = json.loads(self.denied("indices:admin/get").split("node-info ", 1)[1])
@@ -304,7 +312,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 			with self.subTest(len=len(damaged)):
 				self.log.write_text(damaged + "\n" + self.denied("indices:admin/get")
 					+ "\n" + self.denied("indices:admin/get"), encoding="utf-8")
-				with self.assertRaisesRegex(AuditDiagnosticFailure, "incomplete_or_ambiguous_audit_frame"):
+				with self.assertRaises(AuditDiagnosticFailure):
 					summarize(self.log, self.seed)
 
 	def test_observation_is_count_only_even_with_private_audit_fields(self) -> None:
@@ -342,6 +350,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 				"unrecognized_audit_key_lines": 1,
 				"multiline_audit_events": 0,
 				"unframed_audit_marker_lines": 1,
+				"invalid_multiline_frames": 1,
 			},
 		)
 		serialized = json.dumps(report, sort_keys=True)

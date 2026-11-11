@@ -151,22 +151,26 @@ def _json_frame_end(text: str, start: int) -> tuple[str, int]:
 	return "incomplete", -1
 
 
-def _collect_audit_records(raw: str) -> tuple[list[dict], int, int]:
-	"""Reassemble bounded JSON frames; account for every unparsed quoted audit key.
+def _collect_audit_records(raw: str) -> tuple[list[dict], int, int, int]:
+	"""Reassemble bounded JSON frames; account for unframed or invalid records.
 
-	Only private runner input is read; no event body or unknown action is emitted.
-	A partial or interleaved frame cannot satisfy the strict importer gate.
+	Every malformed candidate remains a strict authorization blocker even if a
+	later nested object superficially resembles a valid importer-denial event.
+	No private event body or unknown action is returned by observe().
 	"""
 	lines = raw.splitlines()
 	records: list[dict] = []
 	covered_marker_lines: set[int] = set()
 	multiline_count = 0
+	invalid_frames = 0
 	index = 0
 	while index < len(lines):
 		line = lines[index]
 		event = _extract_audit_event(line)
 		if event is not None:
 			records.append(event)
+			if len(records) > MAX_EVENTS:
+				raise AuditDiagnosticFailure("too_many_audit_records")
 			covered_marker_lines.add(index)
 			index += 1
 			continue
@@ -176,15 +180,22 @@ def _collect_audit_records(raw: str) -> tuple[list[dict], int, int]:
 			if state != "incomplete":
 				continue
 			frame = line[candidate.start() :]
+			completed = False
+			damaged = False
 			for next_index in range(index + 1, min(len(lines), index + MAX_MULTILINE_LINES)):
 				frame += "\n" + lines[next_index]
 				if len(frame.encode("utf-8")) > MAX_MULTILINE_BYTES:
+					damaged = True
 					break
 				state, end = _json_frame_end(frame, 0)
 				if state == "invalid":
+					damaged = True
 					break
 				if state == "complete":
-					if not frame[end:].strip():
+					completed = True
+					if frame[end:].strip():
+						damaged = True
+					else:
 						event = _extract_audit_event(frame[:end])
 						if event is not None:
 							records.append(event)
@@ -194,15 +205,17 @@ def _collect_audit_records(raw: str) -> tuple[list[dict], int, int]:
 							)
 							end_index = next_index
 					break
-			if end_index is not None:
+			if not completed:
+				damaged = True
+			if damaged:
+				invalid_frames += 1
+			if end_index is not None or completed:
 				break
 		index = end_index + 1 if end_index is not None else index + 1
-		if len(records) > MAX_EVENTS:
-			raise AuditDiagnosticFailure("too_many_audit_records")
 	unframed = sum(
 		1 for i, line in enumerate(lines) if '"audit_category"' in line and i not in covered_marker_lines
 	)
-	return records, multiline_count, unframed
+	return records, multiline_count, unframed, invalid_frames
 
 
 def _audit_events(events: list[dict]) -> list[dict]:
@@ -247,7 +260,7 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 	"""
 	before, after = _seed_statuses(seed_path)
 	raw = _read_file(private_log, MAX_RAW_BYTES)
-	records, multiline_count, unframed = _collect_audit_records(raw)
+	records, multiline_count, unframed, invalid_frames = _collect_audit_records(raw)
 	counts = {
 		"audit_marker_lines": 0,
 		"parseable_json_audit_events": 0,
@@ -261,9 +274,9 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 		"json_object_candidate_lines": 0,
 		"decodable_json_object_lines": 0,
 		"unrecognized_audit_key_lines": 0,
-		"multiline_audit_events": 0,
 		"unframed_audit_marker_lines": min(unframed, MAX_EVENTS),
 		"multiline_audit_events": min(multiline_count, MAX_EVENTS),
+		"invalid_multiline_frames": min(invalid_frames, MAX_EVENTS),
 	}
 	for line in raw.splitlines():
 		has_audit_token = "audit_category" in line
@@ -307,7 +320,7 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 
 def summarize(private_log: Path, seed_path: Path) -> dict:
 	before, after = _seed_statuses(seed_path)
-	all_events, _, unframed = _collect_audit_records(_read_file(private_log, MAX_RAW_BYTES))
+	all_events, _, unframed, invalid_frames = _collect_audit_records(_read_file(private_log, MAX_RAW_BYTES))
 	audit = _audit_events(all_events)
 	# Only the seed phase has run when the caller captures these logs. The
 	# authenticated importer has exactly two denied HEAD requests; create,
@@ -325,7 +338,9 @@ def summarize(private_log: Path, seed_path: Path) -> dict:
 		if not isinstance(privilege, str) or privilege not in SAFE_PRIVILEGES:
 			raise AuditDiagnosticFailure("unapproved_or_missing_denial_action")
 		privileges[privilege] += 1
-	if unframed:
+	if len(audit) > expected_denials:
+		raise AuditDiagnosticFailure("unexpected_extra_transport_denial")
+	if unframed or invalid_frames:
 		raise AuditDiagnosticFailure("incomplete_or_ambiguous_audit_frame")
 	return {
 		"stage": "standalone-index-exists-audit",
