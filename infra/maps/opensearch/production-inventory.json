@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "purpose": "Offline production-readiness inventory only; not a deployment manifest or authorization.",
+  "purpose": "Offline initial single-host Maps readiness inventory only; owner accepts host-loss availability risk, not security or restore gate exceptions. Not a deployment manifest or authorization.",
   "cluster_name": "photon",
   "opensearch_version": "3.8.0",
   "image": "opensearchproject/opensearch@sha256:bcc1797519726ceb6d651d4a3e60b7c30da91793914a8dfe75fd441d4f641509",
@@ -35,34 +35,27 @@
       "cluster_manager_eligible": true,
       "data_capable": true,
       "data_path": "/srv/aos/maps/opensearch"
-    },
-    {
-      "name": "pending-node-2",
-      "private_ip": null,
-      "failure_domain": null,
-      "status": "not_provisioned",
-      "cluster_manager_eligible": true,
-      "data_capable": true,
-      "data_path": null
-    },
-    {
-      "name": "pending-node-3",
-      "private_ip": null,
-      "failure_domain": null,
-      "status": "not_provisioned",
-      "cluster_manager_eligible": true,
-      "data_capable": true,
-      "data_path": null
     }
   ],
   "gates": {
     "node_inventory_verified": false,
-    "inter_node_connectivity_verified": false,
+    "private_network_connectivity_verified": false,
     "tls_material_verified": false,
     "security_roles_verified": false,
     "gateway_isolation_verified": false,
     "index_import_rehearsed": false,
     "snapshot_restore_tested": false,
+    "host_loss_recovery_rehearsed": false,
+    "recovery_objectives_approved": false,
+    "deployment_template_verified": false,
     "production_approval_recorded": false
+  },
+  "deployment_mode": "single_host_initial",
+  "availability": {
+    "single_host_outage_accepted": true,
+    "rto_minutes": null,
+    "rpo_minutes": null,
+    "degraded_mode_documented": false,
+    "scale_out_target": "three_independent_hosts"
   }
 }
