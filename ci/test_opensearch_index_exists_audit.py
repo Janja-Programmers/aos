@@ -280,12 +280,12 @@ class TestIndexExistsAudit(unittest.TestCase):
 
 	def test_format_observation_classifies_private_shapes_without_leaking(self) -> None:
 		# Format hints cannot turn JSON wrapped in a string into an audit event.
-		secret = "sensitive-raw-log-must-not-appear"
+		fixture_marker = "sensitive-raw-log-must-not-appear"
 		self.log.write_text(
 			"\n".join(
 				(
-					"debug audit_category=MISSING_PRIVILEGES " + secret,
-					json.dumps({"message": self.denied("indices:admin/get") + secret}),
+					"debug audit_category=MISSING_PRIVILEGES " + fixture_marker,
+					json.dumps({"message": self.denied("indices:admin/get") + fixture_marker}),
 					'debug {"audit_category":',
 					self.denied("indices:admin/get"),
 				)
@@ -302,7 +302,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 		self.assertEqual(result["decodable_json_object_lines"], 2)
 		self.assertEqual(result["unrecognized_audit_key_lines"], 3)
 		self.assertEqual(result["parseable_json_audit_events"], 1)
-		self.assertNotIn(secret, json.dumps(result))
+		self.assertNotIn(fixture_marker, json.dumps(result))
 		self.assertNotIn("audit_request_privilege", json.dumps(result))
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "incomplete_transport_denial_audit"):
 			summarize(self.log, self.seed)

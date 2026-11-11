@@ -31,7 +31,7 @@ SAFE_PRIVILEGES = frozenset(
 # Debug audit events can be embedded in a log envelope whose first JSON
 # field does not begin with audit_. Read only bounded JSON-object candidates.
 JSON_OBJECT_START = re.compile(r'\{(?=\s*")')
-MAP_STYLE_AUDIT_KEY = re.compile(r'(?<![A-Za-z0-9_])audit_category\s*=')
+MAP_STYLE_AUDIT_KEY = re.compile(r"(?<![A-Za-z0-9_])audit_category\s*=")
 MAX_JSON_CANDIDATES_PER_LINE = 24
 HEAD = ("HEAD", "/photon")
 SEED_SEQUENCE = (
@@ -145,7 +145,7 @@ def _audit_format_flags(line: str) -> tuple[bool, bool]:
 		candidate_found = True
 		try:
 			value, _ = decoder.raw_decode(line[candidate.start() :])
-		except (TypeError, ValueError):
+		except TypeError, ValueError:
 			continue
 		if isinstance(value, dict):
 			object_decoded = True
