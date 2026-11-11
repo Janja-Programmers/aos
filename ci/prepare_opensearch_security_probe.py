@@ -156,11 +156,15 @@ plugins.security.restapi.roles_enabled: []
 	# Security-plugin transport audit on exactly one standalone disposable node.
 	# The real Photon/gateway experiment calls prepare() with this flag false.
 	if audit_diagnostic:
-		# Identical node identity, CA, TLS and image for the startup A/B
-		# comparison. The sole difference is the two audit sink settings.
-		shutil.copyfile(node / "opensearch.yml", node / "opensearch-baseline.yml")
-		with (node / "opensearch.yml").open("a", encoding="utf-8") as config:
-			config.write("plugins.security.audit.type: debug\nplugins.security.audit.threadpool.size: 0\n")
+		# Four sequential disposable nodes differ only in these two settings.
+		# The baseline and one-setting controls never alter the real gateway.
+		base_config = (node / "opensearch.yml").read_text(encoding="utf-8")
+		debug_setting = "plugins.security.audit.type: debug\n"
+		pool_setting = "plugins.security.audit.threadpool.size: 0\n"
+		_write(node / "opensearch-baseline.yml", base_config)
+		_write(node / "opensearch-debug-only.yml", base_config + debug_setting)
+		_write(node / "opensearch-pool-only.yml", base_config + pool_setting)
+		_write(node / "opensearch.yml", base_config + debug_setting + pool_setting)
 		_write(
 			bootstrap / "audit.yml",
 			"""_meta:
