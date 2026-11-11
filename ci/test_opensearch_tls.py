@@ -46,6 +46,7 @@ class TestOpenSearchTLS(unittest.TestCase):
 		)
 		cls.plan = {
 			"schema_version": 1,
+			"deployment_mode": "independent_cluster",
 			"cluster_name": "photon",
 			"nodes": [
 				{
@@ -138,6 +139,27 @@ class TestOpenSearchTLS(unittest.TestCase):
 
 	def test_genuine_signed_certificate_bundle_passes(self) -> None:
 		self.assertEqual(verify_bundle(self.bundle, self.plan, self.root), [])
+
+	def test_initial_single_host_tls_bundle_requires_one_verified_leaf(self) -> None:
+		plan = copy.deepcopy(self.plan)
+		plan["deployment_mode"] = "single_host_initial"
+		plan["nodes"] = [plan["nodes"][0]]
+		bundle = copy.deepcopy(self.bundle)
+		bundle["nodes"] = [bundle["nodes"][0]]
+		self.assertEqual(verify_bundle(bundle, plan, self.root), [])
+		for bad in (
+			self.bundle,
+			{**bundle, "nodes": []},
+		):
+			self.assertTrue(check_inventory(bad, plan))
+		bad = copy.deepcopy(plan)
+		bad["nodes"][0]["status"] = "host_prepared"
+		self.assertTrue(any("independently verified" in e for e in check_inventory(bundle, bad)))
+
+	def test_tls_preflight_rejects_ambiguous_deployment_mode(self) -> None:
+		plan = copy.deepcopy(self.plan)
+		plan.pop("deployment_mode")
+		self.assertTrue(any("mode" in e for e in check_inventory(self.bundle, plan)))
 
 	def test_unprovisioned_example_fails_closed(self) -> None:
 		path = ROOT / "infra/maps/opensearch/tls/certificate-inventory.example.json"
