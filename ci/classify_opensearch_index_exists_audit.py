@@ -138,7 +138,7 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 			continue
 		try:
 			event, _ = json.JSONDecoder().raw_decode(line[start.start() :])
-		except (TypeError, ValueError):
+		except TypeError, ValueError:
 			continue
 		if not isinstance(event, dict) or "audit_category" not in event:
 			continue
