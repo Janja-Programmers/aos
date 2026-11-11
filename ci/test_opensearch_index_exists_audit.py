@@ -201,7 +201,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 			"audit_request_effective_user": "aos-probe-importer",
 			"audit_request_privilege": {"unapproved_field": "never-disclose"},
 		}
-		self.log.write_text(json.dumps(event), encoding="utf-8")
+		self.log.write_text(json.dumps(event) + "\n" + self.denied("indices:admin/get"), encoding="utf-8")
 		result = observe(self.log, self.seed)
 		self.assertEqual(result["importer_missing_privileges_unapproved_action"], 1)
 		self.assertNotIn("never-disclose", json.dumps(result))
