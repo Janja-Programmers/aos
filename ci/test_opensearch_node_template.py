@@ -51,7 +51,6 @@ class TestOpenSearchNodeTemplate(unittest.TestCase):
 		self.check_rejected({"plugins.security.authcz.admin_dn": []})
 
 
-
 class TestSingleHostReviewTemplate(unittest.TestCase):
 	def setUp(self) -> None:
 		self.raw = Path(INITIAL_TEMPLATE).read_text(encoding="utf-8")
@@ -85,7 +84,6 @@ class TestSingleHostReviewTemplate(unittest.TestCase):
 		self.reject({"plugins.security.authcz.admin_dn": []})
 		self.reject({"discovery.type": "zen"})
 		self.reject({"plugins.security.ssl.http.pemkey_filepath": "/tmp/demo-key.pem"})
-
 
 
 if __name__ == "__main__":
