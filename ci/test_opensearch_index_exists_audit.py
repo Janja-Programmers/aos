@@ -157,12 +157,12 @@ class TestIndexExistsAudit(unittest.TestCase):
 		self.log.write_text(
 			"\n".join(
 				[
-				"private-token=never-disclose",
-				self.denied("indices:admin/get"),
-				self.denied("indices:admin/unknown-sensitive-action"),
-				self.denied("indices:admin/get", user="private-other-user"),
-				'debug {"audit_category":"FAILED_LOGIN","audit_request_layer":"REST","private":"token"}',
-				'not-json {"audit_category":',
+					"private-token=never-disclose",
+					self.denied("indices:admin/get"),
+					self.denied("indices:admin/unknown-sensitive-action"),
+					self.denied("indices:admin/get", user="private-other-user"),
+					'debug {"audit_category":"FAILED_LOGIN","audit_request_layer":"REST","private":"token"}',
+					'not-json {"audit_category":',
 				]
 			),
 			encoding="utf-8",
