@@ -103,6 +103,83 @@ class TestIndexExistsAudit(unittest.TestCase):
 		for secret in ("sensitive-fixture-token", "sensitive-header-token", "sensitive-private-address"):
 			self.assertNotIn(secret, encoded)
 
+	def test_audit_json_after_non_audit_first_key_is_classified(self) -> None:
+		# The disposable debug sink need not put an audit_* key first.
+		first = {
+			"log_level": "DEBUG",
+			"audit_category": "MISSING_PRIVILEGES",
+			"audit_request_layer": "TRANSPORT",
+			"audit_request_effective_user": "aos-probe-importer",
+			"audit_request_privilege": "indices:admin/get",
+			"request_headers": "do-not-emit",
+		}
+		second = {
+			"audit_category": "MISSING_PRIVILEGES",
+			"audit_request_layer": "TRANSPORT",
+			"audit_request_effective_user": "aos-probe-importer",
+			"audit_request_privilege": "indices:admin/get",
+		}
+		self.log.write_text(
+			"node debug " + json.dumps(first) + "\nnode debug " + json.dumps(second),
+			encoding="utf-8",
+		)
+		self.assertEqual(
+			summarize(self.log, self.seed)["missing_privileges"],
+			[{"action": "indices:admin/get", "count": 2}],
+		)
+		shape = observe(self.log, self.seed)
+		self.assertEqual(shape["audit_marker_lines"], 2)
+		self.assertEqual(shape["parseable_json_audit_events"], 2)
+		self.assertEqual(shape["importer_transport_missing_privileges"], 2)
+		self.assertNotIn("do-not-emit", json.dumps(shape))
+
+	def test_nested_audit_object_and_unrelated_prefix_are_bounded(self) -> None:
+		first = {
+			"audit_category": "MISSING_PRIVILEGES",
+			"audit_request_layer": "TRANSPORT",
+			"audit_request_effective_user": "aos-probe-importer",
+			"audit_request_privilege": "indices:admin/exists",
+		}
+		self.log.write_text(
+			'context {"not_audit":"a"} '
+			+ json.dumps({"message": "debug", "audit": first})
+			+ "\ncontext "
+			+ json.dumps({"message": "debug", "audit": first}),
+			encoding="utf-8",
+		)
+		self.assertEqual(
+			summarize(self.log, self.seed)["missing_privileges"],
+			[{"action": "indices:admin/exists", "count": 2}],
+		)
+		self.assertEqual(observe(self.log, self.seed)["parseable_json_audit_events"], 2)
+
+	def test_embedded_json_keeps_unknown_action_and_other_user_fail_closed(self) -> None:
+		unknown = {
+			"log_level": "DEBUG",
+			"audit_category": "MISSING_PRIVILEGES",
+			"audit_request_layer": "TRANSPORT",
+			"audit_request_effective_user": "aos-probe-importer",
+			"audit_request_privilege": "indices:admin/private-unreviewed",
+		}
+		self.log.write_text(
+			"debug " + json.dumps(unknown) + "\n" + self.denied("indices:admin/get"),
+			encoding="utf-8",
+		)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
+			summarize(self.log, self.seed)
+		self.assertEqual(observe(self.log, self.seed)["importer_missing_privileges_unapproved_action"], 1)
+		unknown["audit_request_effective_user"] = "other-user"
+		self.log.write_text("debug " + json.dumps(unknown), encoding="utf-8")
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
+			summarize(self.log, self.seed)
+
+	def test_escaped_json_string_does_not_impersonate_audit_event(self) -> None:
+		embedded = self.denied("indices:admin/get")
+		self.log.write_text(json.dumps({"message": embedded}), encoding="utf-8")
+		self.assertEqual(observe(self.log, self.seed)["parseable_json_audit_events"], 0)
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
+			summarize(self.log, self.seed)
+
 	def test_original_exists_action_is_reported_not_assumed(self) -> None:
 		self.log.write_text(
 			self.denied("indices:admin/exists") + "\n" + self.denied("indices:admin/exists"),

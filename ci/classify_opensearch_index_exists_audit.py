@@ -28,7 +28,10 @@ SAFE_PRIVILEGES = frozenset(
 		"indices:admin/get[s]",
 	}
 )
-JSON_AUDIT_START = re.compile(r'\{\s*"audit_[a-z_]+"[ \t]*:')
+# Debug audit events can be embedded in a log envelope whose first JSON
+# field does not begin with audit_. Read only bounded JSON-object candidates.
+JSON_OBJECT_START = re.compile(r'\{(?=\s*")')
+MAX_JSON_CANDIDATES_PER_LINE = 24
 HEAD = ("HEAD", "/photon")
 SEED_SEQUENCE = (
 	("GET", "/_plugins/_security/authinfo"),
@@ -90,18 +93,33 @@ def _seed_statuses(path: Path) -> tuple[int, int]:
 	return before, after
 
 
+def _extract_audit_event(line: str) -> dict | None:
+	"""Decode an audit JSON object within a log envelope; never return raw text.
+
+	The old parser assumed audit_* was the first JSON key. A debug sink may
+	prepend non-audit fields or wrap audit JSON in an outer object. Check a
+	bounded set of JSON-object starts and take at most one event per log line.
+	"""
+	if '"audit_category"' not in line:
+		return None
+	decoder = json.JSONDecoder()
+	for index, candidate in enumerate(JSON_OBJECT_START.finditer(line)):
+		if index >= MAX_JSON_CANDIDATES_PER_LINE:
+			break
+		try:
+			event, _ = decoder.raw_decode(line[candidate.start() :])
+		except TypeError, ValueError:
+			continue
+		if isinstance(event, dict) and "audit_category" in event:
+			return event
+	return None
+
+
 def _audit_events(raw: str) -> list[dict]:
 	result = []
-	decoder = json.JSONDecoder()
 	for line in raw.splitlines():
-		start = JSON_AUDIT_START.search(line)
-		if start is None:
-			continue
-		try:
-			event, _ = decoder.raw_decode(line[start.start() :])
-		except ValueError, TypeError:
-			continue
-		if not isinstance(event, dict):
+		event = _extract_audit_event(line)
+		if event is None:
 			continue
 		if (
 			event.get("audit_category") != "MISSING_PRIVILEGES"
@@ -133,14 +151,8 @@ def observe(private_log: Path, seed_path: Path) -> dict:
 	for line in raw.splitlines():
 		if '"audit_category"' in line:
 			counts["audit_marker_lines"] += 1
-		start = JSON_AUDIT_START.search(line)
-		if start is None:
-			continue
-		try:
-			event, _ = json.JSONDecoder().raw_decode(line[start.start() :])
-		except TypeError, ValueError:
-			continue
-		if not isinstance(event, dict) or "audit_category" not in event:
+		event = _extract_audit_event(line)
+		if event is None:
 			continue
 		counts["parseable_json_audit_events"] += 1
 		if (
