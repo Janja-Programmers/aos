@@ -194,6 +194,20 @@ class TestIndexExistsAudit(unittest.TestCase):
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
 			summarize(self.log, self.seed)
 
+	def test_observation_handles_non_string_action_without_releasing_it(self) -> None:
+		event = {
+			"audit_category": "MISSING_PRIVILEGES",
+			"audit_request_layer": "TRANSPORT",
+			"audit_request_effective_user": "aos-probe-importer",
+			"audit_request_privilege": {"secret": "never-disclose"},
+		}
+		self.log.write_text(json.dumps(event), encoding="utf-8")
+		result = observe(self.log, self.seed)
+		self.assertEqual(result["importer_missing_privileges_unapproved_action"], 1)
+		self.assertNotIn("never-disclose", json.dumps(result))
+		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
+			summarize(self.log, self.seed)
+
 	def test_observation_exposes_missing_sink_without_altering_denial_gate(self) -> None:
 		self.log.write_text("startup only\n", encoding="utf-8")
 		report = observe(self.log, self.seed)
