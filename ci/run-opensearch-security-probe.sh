@@ -52,7 +52,8 @@ REPORT="$RUNNER_TEMP/aos-artifacts/opensearch-security"
 mkdir -p "$REPORT"
 [[ ! -e "$REPORT/seed.json" && ! -e "$REPORT/verify.json" &&
    ! -e "$REPORT/index-exists-audit.json" &&
-   ! -e "$REPORT/startup-baseline.json" && ! -e "$REPORT/startup-audit.json" ]] ||
+   ! -e "$REPORT/startup-baseline.json" && ! -e "$REPORT/startup-debug-only.json" &&
+   ! -e "$REPORT/startup-pool-only.json" && ! -e "$REPORT/startup-audit.json" ]] ||
 	fail "prior probe report exists"
 TEMP_ROOT="$(mktemp -d "$RUNNER_TEMP/aos-authz-material.XXXXXXXX")"
 MATERIAL="$TEMP_ROOT/authz-material"
@@ -109,14 +110,16 @@ fi
 docker network create --driver bridge --internal \
 	--label "aos.maps.disposable-security=true" "$NETWORK" >/dev/null
 
-# A/B control: start the SAME pinned non-demo Security image using the
-# exact pre-audit TLS configuration, then remove its disposable container and
-# start the audit-enabled variant. Never have both nodes running together.
-# Each node gets fresh ephemeral storage and the same internal-only network,
-# certificates, image digest and CPU/memory limits.
+# Four-way audit startup control: same non-demo Security image, generated
+# CA, DNS name, verified TLS, resource limits and internal Docker network.
+# A separate fresh container is used for each immutable config; remove each
+# control container and its ephemeral writable layer before starting the next.
+# The final audit-enabled container stays only if all variants pass.
 start_node() {
 	local config_file="$1"
 	[[ "$config_file" == "$MATERIAL/node/opensearch-baseline.yml" ||
+	   "$config_file" == "$MATERIAL/node/opensearch-debug-only.yml" ||
+	   "$config_file" == "$MATERIAL/node/opensearch-pool-only.yml" ||
 	   "$config_file" == "$MATERIAL/node/opensearch.yml" ]] ||
 		fail "unreviewed node configuration"
 	docker run --detach --name "$OPENSEARCH" \
@@ -153,7 +156,8 @@ wait_for_verified_tls() {
 
 startup_evidence() {
 	local variant="$1" tls="$2"
-	[[ "$variant" == "baseline" || "$variant" == "audit" ]] ||
+	[[ "$variant" == "baseline" || "$variant" == "debug-only" ||
+	   "$variant" == "pool-only" || "$variant" == "audit" ]] ||
 		fail "unexpected startup variant"
 	[[ "$tls" == "verified" || "$tls" == "failed" ]] ||
 		fail "unexpected TLS state"
@@ -173,21 +177,35 @@ startup_evidence() {
 	rm -f "$private_state" "$private_log"
 }
 
-start_node "$MATERIAL/node/opensearch-baseline.yml"
-baseline_tls="failed"
-if wait_for_verified_tls; then baseline_tls="verified"; fi
-startup_evidence baseline "$baseline_tls"
-[[ "$baseline_tls" == "verified" ]] ||
-	fail "baseline OpenSearch TLS startup failed (sanitized evidence uploaded)"
-docker rm --force "$OPENSEARCH" >/dev/null 2>&1 ||
-	fail "baseline OpenSearch teardown failed"
-
-start_node "$MATERIAL/node/opensearch.yml"
-audit_tls="failed"
-if wait_for_verified_tls; then audit_tls="verified"; fi
-startup_evidence audit "$audit_tls"
-[[ "$audit_tls" == "verified" ]] ||
-	fail "audit OpenSearch TLS startup failed (sanitized evidence uploaded)"
+# Collect every variant's sanitized result, even if one of the earlier
+# experimental variants fails. Nothing may proceed to Security bootstrap
+# unless ALL four CA- and hostname-verified TLS checks succeeded.
+startup_matrix_failed=0
+for variant in baseline debug-only pool-only audit; do
+	case "$variant" in
+		baseline) node_config="$MATERIAL/node/opensearch-baseline.yml" ;;
+		debug-only) node_config="$MATERIAL/node/opensearch-debug-only.yml" ;;
+		pool-only) node_config="$MATERIAL/node/opensearch-pool-only.yml" ;;
+		audit) node_config="$MATERIAL/node/opensearch.yml" ;;
+		*) fail "unexpected startup variant" ;;
+	esac
+	start_node "$node_config"
+	tls_status="failed"
+	if wait_for_verified_tls; then
+		tls_status="verified"
+	else
+		startup_matrix_failed=1
+	fi
+	startup_evidence "$variant" "$tls_status"
+	# Complete teardown includes the writable layer and avoids concurrent
+	# nodes. The final combined-audit node is reserved for Security bootstrap.
+	if [[ "$variant" != "audit" ]]; then
+		docker rm --force "$OPENSEARCH" >/dev/null 2>&1 ||
+			fail "startup control teardown failed"
+	fi
+done
+[[ "$startup_matrix_failed" == "0" ]] ||
+	fail "OpenSearch startup matrix has unverified TLS variants (sanitized evidence uploaded)"
 
 # Preflight cert/key material locally without weakening certificate checks.
 openssl verify -CAfile "$MATERIAL/node/ca.pem" -verify_hostname opensearch \
