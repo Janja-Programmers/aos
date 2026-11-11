@@ -51,7 +51,8 @@ OPENSEARCH="$NETWORK-os"
 REPORT="$RUNNER_TEMP/aos-artifacts/opensearch-security"
 mkdir -p "$REPORT"
 [[ ! -e "$REPORT/seed.json" && ! -e "$REPORT/verify.json" &&
-   ! -e "$REPORT/index-exists-audit.json" ]] ||
+   ! -e "$REPORT/index-exists-audit.json" &&
+   ! -e "$REPORT/startup-baseline.json" && ! -e "$REPORT/startup-audit.json" ]] ||
 	fail "prior probe report exists"
 TEMP_ROOT="$(mktemp -d "$RUNNER_TEMP/aos-authz-material.XXXXXXXX")"
 MATERIAL="$TEMP_ROOT/authz-material"
@@ -108,30 +109,85 @@ fi
 docker network create --driver bridge --internal \
 	--label "aos.maps.disposable-security=true" "$NETWORK" >/dev/null
 
-docker run --detach --name "$OPENSEARCH" \
-	--network "$NETWORK" --network-alias opensearch \
-	--memory 3g --cpus 2 --pids-limit 512 --ulimit nofile=65536:65536 \
-	--security-opt no-new-privileges:true \
-	--env "DISABLE_INSTALL_DEMO_CONFIG=true" \
-	--env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \
-	--volume "$MATERIAL/node/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro" \
-	--volume "$MATERIAL/node/ca.pem:/usr/share/opensearch/config/ca.pem:ro" \
-	--volume "$MATERIAL/node/node.pem:/usr/share/opensearch/config/node.pem:ro" \
-	--volume "$MATERIAL/node/node-key.pem:/usr/share/opensearch/config/node-key.pem:ro" \
-	"$OPENSEARCH_IMAGE" >/dev/null
+# A/B control: start the SAME pinned non-demo Security image using the
+# exact pre-audit TLS configuration, then remove its disposable container and
+# start the audit-enabled variant. Never have both nodes running together.
+# Each node gets fresh ephemeral storage and the same internal-only network,
+# certificates, image digest and CPU/memory limits.
+start_node() {
+	local config_file="$1"
+	[[ "$config_file" == "$MATERIAL/node/opensearch-baseline.yml" ||
+	   "$config_file" == "$MATERIAL/node/opensearch.yml" ]] ||
+		fail "unreviewed node configuration"
+	docker run --detach --name "$OPENSEARCH" \
+		--network "$NETWORK" --network-alias opensearch \
+		--memory 3g --cpus 2 --pids-limit 512 --ulimit nofile=65536:65536 \
+		--security-opt no-new-privileges:true \
+		--env "DISABLE_INSTALL_DEMO_CONFIG=true" \
+		--env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \
+		--volume "$config_file:/usr/share/opensearch/config/opensearch.yml:ro" \
+		--volume "$MATERIAL/node/ca.pem:/usr/share/opensearch/config/ca.pem:ro" \
+		--volume "$MATERIAL/node/node.pem:/usr/share/opensearch/config/node.pem:ro" \
+		--volume "$MATERIAL/node/node-key.pem:/usr/share/opensearch/config/node-key.pem:ro" \
+		"$OPENSEARCH_IMAGE" >/dev/null
+}
 
-tls_ready=0
-for attempt in $(seq 1 90); do
-	if docker run --rm --network "$NETWORK" --entrypoint python \
-		--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" "$PYTHON_IMAGE" \
-		-c 'import socket,ssl;c=ssl.create_default_context(cafile="/probe/ca.pem");s=socket.create_connection(("opensearch",9200),3);c.wrap_socket(s,server_hostname="opensearch").close()' \
-		>/dev/null 2>&1; then
-		tls_ready=1
-		break
-	fi
-	sleep 2
-done
-[[ "$tls_ready" == "1" ]] || fail "disposable TLS endpoint failed"
+# No bypass of CA/hostname validation, even in the baseline control.
+wait_for_verified_tls() {
+	local attempt
+	for attempt in $(seq 1 90); do
+		if docker run --rm --network "$NETWORK" --entrypoint python \
+			--volume "$MATERIAL/node/ca.pem:/probe/ca.pem:ro" "$PYTHON_IMAGE" \
+			-c 'import socket,ssl;c=ssl.create_default_context(cafile="/probe/ca.pem");s=socket.create_connection(("opensearch",9200),3);c.wrap_socket(s,server_hostname="opensearch").close()' \
+			>/dev/null 2>&1; then
+			return 0
+		fi
+		# A node which has exited cannot become TLS-ready; classify it now.
+		if [[ "$(docker inspect --format '{{.State.Running}}' "$OPENSEARCH" 2>/dev/null)" != "true" ]]; then
+			break
+		fi
+		sleep 2
+	done
+	return 1
+}
+
+startup_evidence() {
+	local variant="$1" tls="$2"
+	[[ "$variant" == "baseline" || "$variant" == "audit" ]] ||
+		fail "unexpected startup variant"
+	[[ "$tls" == "verified" || "$tls" == "failed" ]] ||
+		fail "unexpected TLS state"
+	umask 077
+	local private_state="$TEMP_ROOT/$variant-startup-state.json"
+	local private_log="$TEMP_ROOT/$variant-startup.log"
+	# Docker State.Error and node logs are untrusted and potentially sensitive.
+	# Never log them, attach them to artifacts, or print classifier input.
+	docker inspect --format '{{json .State}}' "$OPENSEARCH" >"$private_state" 2>/dev/null ||
+		fail "private Docker state capture failed"
+	docker logs --tail 400 "$OPENSEARCH" >"$private_log" 2>&1 ||
+		fail "private Docker startup log capture failed"
+	AOS_SECURITY_PROBE_STARTUP=YES python3 "$ROOT/ci/classify_opensearch_startup.py" \
+		"$variant" "$tls" "$private_state" "$private_log" \
+		>"$REPORT/startup-$variant.json" ||
+		fail "startup diagnostic evidence incomplete"
+	rm -f "$private_state" "$private_log"
+}
+
+start_node "$MATERIAL/node/opensearch-baseline.yml"
+baseline_tls="failed"
+if wait_for_verified_tls; then baseline_tls="verified"; fi
+startup_evidence baseline "$baseline_tls"
+[[ "$baseline_tls" == "verified" ]] ||
+	fail "baseline OpenSearch TLS startup failed (sanitized evidence uploaded)"
+docker rm --force "$OPENSEARCH" >/dev/null 2>&1 ||
+	fail "baseline OpenSearch teardown failed"
+
+start_node "$MATERIAL/node/opensearch.yml"
+audit_tls="failed"
+if wait_for_verified_tls; then audit_tls="verified"; fi
+startup_evidence audit "$audit_tls"
+[[ "$audit_tls" == "verified" ]] ||
+	fail "audit OpenSearch TLS startup failed (sanitized evidence uploaded)"
 
 # Preflight cert/key material locally without weakening certificate checks.
 openssl verify -CAfile "$MATERIAL/node/ca.pem" -verify_hostname opensearch \
