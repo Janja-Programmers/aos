@@ -103,6 +103,11 @@ class TestOpenSearchPlan(unittest.TestCase):
 		plan = complete()
 		plan["deployment_mode"] = "temporary_debug"
 		self.assertTrue(validator.check_design(plan))
+		for invalid in ([], {}, 0, None):
+			plan = complete()
+			plan["deployment_mode"] = invalid
+			self.assertTrue(validator.check_design(plan))
+			self.assertTrue(validator.check_readiness(plan))
 		plan = complete()
 		plan["nodes"] = plan["nodes"] * 3
 		self.assertTrue(validator.check_design(plan))
