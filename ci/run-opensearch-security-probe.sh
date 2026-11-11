@@ -52,8 +52,7 @@ REPORT="$RUNNER_TEMP/aos-artifacts/opensearch-security"
 mkdir -p "$REPORT"
 [[ ! -e "$REPORT/seed.json" && ! -e "$REPORT/verify.json" &&
    ! -e "$REPORT/index-exists-audit.json" &&
-   ! -e "$REPORT/startup-baseline.json" && ! -e "$REPORT/startup-debug-only.json" &&
-   ! -e "$REPORT/startup-pool-only.json" && ! -e "$REPORT/startup-audit.json" ]] ||
+   ! -e "$REPORT/startup-baseline.json" && ! -e "$REPORT/startup-audit.json" ]] ||
 	fail "prior probe report exists"
 TEMP_ROOT="$(mktemp -d "$RUNNER_TEMP/aos-authz-material.XXXXXXXX")"
 MATERIAL="$TEMP_ROOT/authz-material"
@@ -110,16 +109,14 @@ fi
 docker network create --driver bridge --internal \
 	--label "aos.maps.disposable-security=true" "$NETWORK" >/dev/null
 
-# Four-way audit startup control: same non-demo Security image, generated
-# CA, DNS name, verified TLS, resource limits and internal Docker network.
-# A separate fresh container is used for each immutable config; remove each
-# control container and its ephemeral writable layer before starting the next.
-# The final audit-enabled container stays only if all variants pass.
+# Recover the standalone Security probe using the PR #55 verified TLS-ready
+# configuration: debug audit sink only, no zero-thread audit override.
+# First test the pre-audit TLS baseline on the same pinned image, generated CA,
+# private network and resource limits. Tear it down before the debug-only node.
+# Do not proceed to Security bootstrap unless both TLS checks pass.
 start_node() {
 	local config_file="$1"
 	[[ "$config_file" == "$MATERIAL/node/opensearch-baseline.yml" ||
-	   "$config_file" == "$MATERIAL/node/opensearch-debug-only.yml" ||
-	   "$config_file" == "$MATERIAL/node/opensearch-pool-only.yml" ||
 	   "$config_file" == "$MATERIAL/node/opensearch.yml" ]] ||
 		fail "unreviewed node configuration"
 	docker run --detach --name "$OPENSEARCH" \
@@ -156,8 +153,7 @@ wait_for_verified_tls() {
 
 startup_evidence() {
 	local variant="$1" tls="$2"
-	[[ "$variant" == "baseline" || "$variant" == "debug-only" ||
-	   "$variant" == "pool-only" || "$variant" == "audit" ]] ||
+	[[ "$variant" == "baseline" || "$variant" == "audit" ]] ||
 		fail "unexpected startup variant"
 	[[ "$tls" == "verified" || "$tls" == "failed" ]] ||
 		fail "unexpected TLS state"
@@ -177,15 +173,13 @@ startup_evidence() {
 	rm -f "$private_state" "$private_log"
 }
 
-# Collect every variant's sanitized result, even if one of the earlier
-# experimental variants fails. Nothing may proceed to Security bootstrap
-# unless ALL four CA- and hostname-verified TLS checks succeeded.
-startup_matrix_failed=0
-for variant in baseline debug-only pool-only audit; do
+# Preserve sanitized evidence for BOTH startups even if the baseline fails.
+# Container teardown prevents concurrent nodes; only the successful debug
+# audit node can proceed to Security bootstrap and the authorization probe.
+startup_pair_failed=0
+for variant in baseline audit; do
 	case "$variant" in
 		baseline) node_config="$MATERIAL/node/opensearch-baseline.yml" ;;
-		debug-only) node_config="$MATERIAL/node/opensearch-debug-only.yml" ;;
-		pool-only) node_config="$MATERIAL/node/opensearch-pool-only.yml" ;;
 		audit) node_config="$MATERIAL/node/opensearch.yml" ;;
 		*) fail "unexpected startup variant" ;;
 	esac
@@ -194,18 +188,16 @@ for variant in baseline debug-only pool-only audit; do
 	if wait_for_verified_tls; then
 		tls_status="verified"
 	else
-		startup_matrix_failed=1
+		startup_pair_failed=1
 	fi
 	startup_evidence "$variant" "$tls_status"
-	# Complete teardown includes the writable layer and avoids concurrent
-	# nodes. The final combined-audit node is reserved for Security bootstrap.
-	if [[ "$variant" != "audit" ]]; then
+	if [[ "$variant" == "baseline" ]]; then
 		docker rm --force "$OPENSEARCH" >/dev/null 2>&1 ||
 			fail "startup control teardown failed"
 	fi
 done
-[[ "$startup_matrix_failed" == "0" ]] ||
-	fail "OpenSearch startup matrix has unverified TLS variants (sanitized evidence uploaded)"
+[[ "$startup_pair_failed" == "0" ]] ||
+	fail "OpenSearch debug-audit startup has unverified TLS (sanitized evidence uploaded)"
 
 # Preflight cert/key material locally without weakening certificate checks.
 openssl verify -CAfile "$MATERIAL/node/ca.pem" -verify_hostname opensearch \
