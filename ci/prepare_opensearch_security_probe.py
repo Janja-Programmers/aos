@@ -153,18 +153,14 @@ plugins.security.restapi.roles_enabled: []
 """,
 	)
 
-	# Security-plugin transport audit on exactly one standalone disposable node.
+	# Transport audit is enabled only on the standalone disposable node.
 	# The real Photon/gateway experiment calls prepare() with this flag false.
 	if audit_diagnostic:
-		# Four sequential disposable nodes differ only in these two settings.
-		# The baseline and one-setting controls never alter the real gateway.
+		# PR #55 proved the threadpool-size=0 override prevents verified TLS.
+		# Retain a baseline control and the proven TLS-ready debug-only variant.
 		base_config = (node / "opensearch.yml").read_text(encoding="utf-8")
-		debug_setting = "plugins.security.audit.type: debug\n"
-		pool_setting = "plugins.security.audit.threadpool.size: 0\n"
 		_write(node / "opensearch-baseline.yml", base_config)
-		_write(node / "opensearch-debug-only.yml", base_config + debug_setting)
-		_write(node / "opensearch-pool-only.yml", base_config + pool_setting)
-		_write(node / "opensearch.yml", base_config + debug_setting + pool_setting)
+		_write(node / "opensearch.yml", base_config + "plugins.security.audit.type: debug\n")
 		_write(
 			bootstrap / "audit.yml",
 			"""_meta:
