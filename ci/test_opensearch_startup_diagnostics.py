@@ -44,8 +44,8 @@ class TestDisposableStartupDiagnostics(unittest.TestCase):
 		debug_only = (folder / "node/opensearch-debug-only.yml").read_text(encoding="utf-8")
 		pool_only = (folder / "node/opensearch-pool-only.yml").read_text(encoding="utf-8")
 		audit = (folder / "node/opensearch.yml").read_text(encoding="utf-8")
-		debug_setting = "plugins.security.audit.type: debug\\n"
-		pool_setting = "plugins.security.audit.threadpool.size: 0\\n"
+		debug_setting = "plugins.security.audit.type: debug\n"
+		pool_setting = "plugins.security.audit.threadpool.size: 0\n"
 		self.assertEqual(debug_only, baseline + debug_setting)
 		self.assertEqual(pool_only, baseline + pool_setting)
 		self.assertEqual(audit, baseline + debug_setting + pool_setting)
