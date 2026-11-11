@@ -53,7 +53,10 @@ def _category(raw: str, *, running: bool, oom_killed: bool, exit_code: int) -> s
 		return "private_key_material_failure"
 	if any(token in log for token in ("sslhandshakeexception", "certificate_unknown", "pkix path building")):
 		return "tls_certificate_failure"
-	if "could not create the java virtual machine" in log or "a fatal error has been detected by the java runtime" in log:
+	if (
+		"could not create the java virtual machine" in log
+		or "a fatal error has been detected by the java runtime" in log
+	):
 		return "jvm_startup_failure"
 	return "tls_not_ready_while_running" if running else "container_exited_unclassified"
 
@@ -96,9 +99,11 @@ def main() -> int:
 		state_path = Path(sys.argv[3])
 		log_path = Path(sys.argv[4])
 		state = json.loads(_private_bytes(state_path, STATE_LIMIT, runner_temp))
-		log = _private_bytes(log_path, LOG_LIMIT, runner_temp, allow_empty=True).decode("utf-8", errors="replace")
+		log = _private_bytes(log_path, LOG_LIMIT, runner_temp, allow_empty=True).decode(
+			"utf-8", errors="replace"
+		)
 		report = classify(state, log, variant=variant, tls_ready=ready)
-	except (StartupDiagnosticFailure, OSError, ValueError, KeyError, TypeError):
+	except StartupDiagnosticFailure, OSError, ValueError, KeyError, TypeError:
 		print("startup_diagnostic_failure=invalid_or_unavailable_evidence", file=sys.stderr)
 		return 1
 	print(json.dumps(report, sort_keys=True))
