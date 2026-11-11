@@ -141,8 +141,10 @@ class TestIndexExistsAudit(unittest.TestCase):
 			"audit_request_privilege": "indices:admin/exists",
 		}
 		self.log.write_text(
-			'context {"not_audit":"a"} ' + json.dumps({"message": "debug", "audit": first})
-			+ "\ncontext " + json.dumps({"message": "debug", "audit": first}),
+			'context {"not_audit":"a"} '
+			+ json.dumps({"message": "debug", "audit": first})
+			+ "\ncontext "
+			+ json.dumps({"message": "debug", "audit": first}),
 			encoding="utf-8",
 		)
 		self.assertEqual(
@@ -165,9 +167,7 @@ class TestIndexExistsAudit(unittest.TestCase):
 		)
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "unapproved_or_missing_denial_action"):
 			summarize(self.log, self.seed)
-		self.assertEqual(
-			observe(self.log, self.seed)["importer_missing_privileges_unapproved_action"], 1
-		)
+		self.assertEqual(observe(self.log, self.seed)["importer_missing_privileges_unapproved_action"], 1)
 		unknown["audit_request_effective_user"] = "other-user"
 		self.log.write_text("debug " + json.dumps(unknown), encoding="utf-8")
 		with self.assertRaisesRegex(AuditDiagnosticFailure, "missing_transport_denial_audit"):
