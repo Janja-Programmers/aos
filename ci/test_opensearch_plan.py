@@ -56,9 +56,14 @@ class TestOpenSearchPlan(unittest.TestCase):
 		plan = complete()
 		self.assertEqual(validator.check_design(plan), [])
 		self.assertEqual(validator.check_readiness(plan), [])
-		for flag in ("snapshot_restore_tested", "host_loss_recovery_rehearsed",
-		             "deployment_template_verified", "security_roles_verified",
-		             "production_approval_recorded", "private_network_connectivity_verified"):
+		for flag in (
+			"snapshot_restore_tested",
+			"host_loss_recovery_rehearsed",
+			"deployment_template_verified",
+			"security_roles_verified",
+			"production_approval_recorded",
+			"private_network_connectivity_verified",
+		):
 			bad = copy.deepcopy(plan)
 			bad["gates"][flag] = False
 			self.assertIn(f"not approved/verified: {flag}", validator.check_readiness(bad))
