@@ -38,7 +38,7 @@ def check_inventory(bundle: dict, plan: dict) -> list[str]:
 	if not _safe_name(bundle.get("ca_cert")):
 		errors.append("CA certificate must be a relative PEM filename")
 	mode = plan.get("deployment_mode")
-	if mode not in {"single_host_initial", "independent_cluster"}:
+	if not isinstance(mode, str) or mode not in {"single_host_initial", "independent_cluster"}:
 		return [*errors, "production deployment mode is missing or unreviewed"]
 	expected = 1 if mode == "single_host_initial" else 3
 	nodes = bundle.get("nodes")
