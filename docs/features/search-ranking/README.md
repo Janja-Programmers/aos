@@ -105,3 +105,15 @@ Candidate sets, retries, payloads and page headroom are bounded. Indexing is asy
 ## Testing
 
 Coverage includes callback signing/state conflicts, job idempotency, index generation/recovery, Related Ads fallback/eligibility, discovery architecture contracts, and internal job naming. Focused execution requires a configured Frappe bench; the full release gate is `bench run-tests --app aos`.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Search Ranking APIs and internal indexing jobs run from APP-01/02; durable index-job state uses DB-01 and QUEUE-01. Any vector/semantic index services hosted on MAPS-01 must be verified against the approved Qdrant/OpenSearch integration rather than assumed from the topology drawing.
+
+**Initial failure boundary:** QUEUE-01, DB-01, and a MAPS-01-dependent search provider (where used) are availability limits; ranking and related-Ad fallbacks must preserve authoritative visibility and never treat an unavailable index as current.
+
+**Scaling triggers and path:** Track index freshness, write/rebuild queues, query p95, vector memory/IOPS and fallback rates. Isolate search indexing/read workloads as their growth requires and reroute through canonical Ads eligibility rather than forking listing data.
+
+**Acceptance evidence:** Test replay of index jobs, backfill/reconciliation, related-Ad fallback and private-item suppression under worker/provider loss before capacity claims.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

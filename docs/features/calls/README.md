@@ -108,3 +108,15 @@ For acceptance run the Calls unit/source/LiveKit/database modules, Notifications
 
 ## Architecture
 Calls owns durable Call and participant records, participant-scoped state changes, and the public Call identifier. LiveKit owns provider room/token primitives; Notifications owns durable delivery. Room provisioning runs in bounded workers outside row locks and revalidates committed Call state before recipient fanout. No one web node is the authority for call presence.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Call membership and lifecycle APIs live on APP-01/02 with MariaDB authority; room/media traversal uses the single planned RTC-01 CCX23 (LiveKit/TURN), shared Notifications/Redis and approved object storage when relevant.
+
+**Initial failure boundary:** RTC-01 is a single point of failure for active calls and reconnection. Two app nodes do not make LiveKit/TURN highly available; durable call state remains authoritative rather than provider presence.
+
+**Scaling triggers and path:** Track concurrent participants/rooms, outbound Mbps, CPU, ICE/TURN relay allocation, packet loss, setup p95 and reconnect failures. Add RTC replicas and supported room placement/ICE routing only through tested LiveKit and network changes.
+
+**Acceptance evidence:** Prove outside-network joins, NAT/TURN fallback, failed-RTC reconnection and Call state reconciliation; do not claim seamless failover at initial launch.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

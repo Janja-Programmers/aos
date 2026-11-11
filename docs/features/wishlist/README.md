@@ -178,3 +178,15 @@ The UI may present one heart/save control, but transport calls are explicit: uns
 ### Validation
 
 The backend suite covers authenticated add/remove, guest rejection, owner isolation, duplicate retries, unavailable Ad removal, canonical public identifiers, hidden/moderation-blocked listing behavior, Wishlist-scoped search and filters, all supported sort/cursor paths, query-bound cursor rejection, exact derived counts, ranking side-effect failure safety, schema indexes, and the shared Ads card projection boundary.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Wishlist APIs run across APP-01/02 with canonical user-item relations in DB-01 and shared cache/queues on QUEUE-01 if used. Listing eligibility and counts consume Ads/Search Ranking rather than maintaining a second listings authority.
+
+**Initial failure boundary:** DB-01 remains single writer, while Ads visibility and ranking dependencies may degrade. An unhealthy search/index service must not expose hidden, deleted or moderated Ads in saved lists.
+
+**Scaling triggers and path:** Monitor add/remove idempotence conflicts, list p95, cursor/filter pressure, per-user item counts and eligibility filtering cost. Scale indexed database/query capacity before introducing materialized projections with independent lifecycle rules.
+
+**Acceptance evidence:** Test parallel add/remove requests, deleted-Ad cleanup, cross-app pagination and visibility, and restoring canonical Wishlist relations after database recovery.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

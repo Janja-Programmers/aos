@@ -486,3 +486,15 @@ The Catalog-focused suite lives under `aos/api/catalog/tests`, with Media regres
 
 ## Security
 Only authorized Desk operations may mutate the taxonomy or category attributes. Seller/Ad writes resolve the current Catalog definitions through the owning validation service; public category endpoints project bounded metadata and never grant mutation rights or accept owner/role values from client payloads.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Catalog APIs and taxonomy validation run on APP-01/02, backed by authoritative MariaDB on DB-01, planned DB-02 replica and shared QUEUE-01/Redis for caching and invalidations. Catalog has no new standalone database or host.
+
+**Initial failure boundary:** DB writer loss stops taxonomy mutations; cache/Redis loss must degrade safely to canonical validation, not stale authoritative writes. Replica promotion is not automatic.
+
+**Scaling triggers and path:** Track category/attribute read p95, cache hit rate, DB contention and invalidation delay. Add read capacity and cache optimizations before independently scaling taxonomy ownership; preserve category-attribute dependency contracts.
+
+**Acceptance evidence:** Verify cache invalidation across both app nodes, Desk edits against current taxonomy and database restore/read-replica consistency.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

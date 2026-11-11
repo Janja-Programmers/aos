@@ -682,3 +682,15 @@ bench run-tests --app aos
 
 ## Security
 Country, currency and language IDs are resolved from bounded allowlisted reference data. Preference mutations are scoped to the authenticated account; public localization bundles expose only publishable text and enabled metadata, not private preferences or internal User identifiers. Cache misses use authoritative server-side validation.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Localization endpoints and bundles are served by APP-01/02; authoritative preferences and reference data remain in the shared MariaDB primary with DB-02 planned replica, and approved caches use QUEUE-01/Redis.
+
+**Initial failure boundary:** Single primary DB/Redis are operational limits. A cache miss or one app failure may slow response but must not accept unsupported locale/currency values or duplicate preference authority.
+
+**Scaling triggers and path:** Monitor bundle cache hit rate, locale load p95, preference writes, invalidations and provider/FX refresh age. Replicate immutable bundles through CDN/cache only when versioned correctly; scale API capacity independently.
+
+**Acceptance evidence:** Verify consistent locale/currency outputs and account preference updates across both app replicas, including cache refresh and dependency outages.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

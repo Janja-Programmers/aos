@@ -336,3 +336,15 @@ Accounts owns a separate optional canonical public username (`username`, lowerca
 `AOS Username Reservation` has a unique primary key per normalized handle. Claims insert under the locked profile transaction; former names remain permanently unavailable. Retired reservations are anonymized immediately; the current reservation loses its account association when permanent account purge completes. The reservation name is an append-only authority, while `AOS Profile.username` is its current projection. Claims are case-insensitive and database-race safe. The client-facing availability endpoint is advisory only.
 
 `GET check_username(username)` returns `username`, `available`, and `is_current` for the authenticated caller. `GET resolve_username(username)` uses the same viewer-relative block and visibility enforcement as `get_profile`; it returns the canonical Accounts public-profile payload. Both are authenticated and bounded. `get_profile(account_id)` continues to accept **only** `ACC-*`. Social search matches username prefixes including `@handle`, returning the Accounts-owned username as an optional field. Deactivated/deleted identities must not expose handles in shared identity projections. Web/mobile can adopt the new optional field and routes in their separate release.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Accounts APIs run on the two planned CPX42 application nodes (APP-01/02); authoritative account records remain in MariaDB on DB-01 with DB-02 as the planned replica. Shared Redis/queues live on QUEUE-01. No Accounts-only server or separate profile database is planned.
+
+**Initial failure boundary:** The initial topology has one MariaDB writer and one queue host. A DB-01 or QUEUE-01 outage can interrupt mutations, account workflows, and invalidations even when both API nodes remain healthy. DB-02 does not provide automatic safe writer failover without a separately tested procedure.
+
+**Scaling triggers and path:** Measure account-write p95/p99, MariaDB lock wait/IOPS, Redis cache misses and worker backlog. Scale the owning DB/queue and stateless app capacity independently; keep canonical Accounts authorization and ID contracts, with no duplicate profile authority.
+
+**Acceptance evidence:** Run two-app-node account/session smoke, transactional integrity and replica recovery tests; document RPO/RTO and an independently tested restore before claiming resilience.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

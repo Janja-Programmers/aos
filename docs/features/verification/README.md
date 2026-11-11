@@ -459,3 +459,15 @@ bench --site <site> run-tests --app aos --module aos.api.verification
 ```
 
 Then run regression coverage for production-ready dependencies touched by Verification (`accounts`, `media`, `notifications`) and finally the full AOS suite before promotion.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Verification public/Desk contracts run on APP-01/02; verification records and audit states are authoritative in DB-01. Media evidence uses approved S3 and QUEUE-01 plus the Moderation/inference pipeline when configured.
+
+**Initial failure boundary:** DB-01, single queue and inference/identity providers are availability limits. Provider failure or missing evidence must never approve verification automatically; two API replicas do not replace manual review capacity.
+
+**Scaling triggers and path:** Monitor review backlog, evidence processing age, fraud/identity provider latency, Desk capacity and DB contention. Scale isolated verification jobs and reviewers while keeping manual decisions, audit and canonical identity links authoritative.
+
+**Acceptance evidence:** Prove fail-safe outages, duplicate requests, reviewer permissions, retention/deletion policy and object-storage evidence access across app nodes.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

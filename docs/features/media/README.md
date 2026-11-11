@@ -653,3 +653,15 @@ bench run-tests --app aos
 ```
 
 Compose must additionally pass the repository's pinned `ci/validate-compose.sh`/`docker compose config` validation in an environment with Docker Compose available. A validation must not be reported as passing unless it actually ran.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Media authorization and signed URL APIs run on APP-01/02. Persistent originals/derivatives use the planned S3-compatible Hetzner Object Storage; CDN delivery runs through Cloudflare/Bunny as appropriate. Async rendition/background work uses QUEUE-01 and VIDEO-AI-01, not app-local storage.
+
+**Initial failure boundary:** The initial video/AI worker host and queue are each single failure domains. Object Storage/CDN are external-provider dependencies; loss of one app node must never expose raw buckets or stale signed access. A multi-node app deployment is not video processing HA.
+
+**Scaling triggers and path:** Track upload completion, S3 errors/cost/egress, sign latency, transcode backlog, derivative generation age and CDN error/byte-range rates. Scale workers/buckets/origin/CDN independently with Media as owner of authorization and canonical asset versions.
+
+**Acceptance evidence:** Verify private bucket policies, presigned URL scope and TTL, multipart/byte-range retrieval, provider failover/deletion and encrypted media backup/restore before production sign-off.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

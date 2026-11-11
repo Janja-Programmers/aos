@@ -341,3 +341,15 @@ A Chat message has exactly one primary kind: `text`, `media`, `ad`, `short`, `li
 The one-minute scheduler scrubs coordinates on live-location expiry. Read projections deny location coordinates immediately at expiry, including when the worker is delayed. Group members added after a share cannot retrieve earlier messages; owner departure/removal revokes live shares. Deletion for everyone revokes coordinates. Sharing cannot be forwarded as an active session.
 
 Maps remains provider-neutral: Chat resolves authorized live/static coordinates before calling `maps.calculate_route` with origin/destination coordinates. Route recalculation does not track or update Chat position. Web/mobile GPS permission, battery/background behavior, and position emission are client-runtime responsibilities.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Chat APIs and realtime application gateways run on APP-01/02, with durable message/participant state on DB-01, shared Redis on QUEUE-01, Media on S3 and LiveKit only for separately owned Calls.
+
+**Initial failure boundary:** An outage of DB-01 or QUEUE-01 can interrupt sends, delivery signaling or presence. A single app-node failure must not strand durable messages, leak private conversations or turn ephemeral presence into authority.
+
+**Scaling triggers and path:** Track concurrent sockets, fan-out latency, queue age, DB write throughput and unread reconciliation. Increase stateless gateway/worker capacity and design Redis resilience before assuming horizontal chat scale.
+
+**Acceptance evidence:** Test reconnect/fan-out across two apps, offline delivery, authorization, idempotent retries and state convergence under Redis/worker restarts.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

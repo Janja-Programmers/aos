@@ -182,3 +182,15 @@ Sellers is not marked production-ready until backend CI, client Postman validati
 ### Future-feature boundary
 
 Ads, Reviews, Search Ranking, Wishlist, Shorts, Live, Call, Chat, Activity, Reports and Moderation may consume the opaque Seller identity, lifecycle/capabilities, public profile, or route-destination lookup later. Their business rules do not belong in Seller APIs. Existing aggregate hooks required by current code remain server-controlled, but Seller public contracts do not expose future Chat/Live state.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Seller account/profile and eligibility APIs run on APP-01/02; authoritative data is owned by DB-01 with planned DB-02 replica, and shared caches/workflow queues run on QUEUE-01. Seller location validation consumes Maps while media accesses are mediated by Media/S3.
+
+**Initial failure boundary:** DB-01/QUEUE-01 are single-domain limits; Maps on one AX102 can temporarily interrupt location-based validation/routes. Existing Seller state and permission boundaries must not be reconstructed from Maps availability.
+
+**Scaling triggers and path:** Track Seller onboarding p95, eligibility checks, DB lock contention, notification lag and Maps dependency timeouts. Scale app/queue resources independently; improve Maps/provider resilience before claiming geographically unrestricted throughput.
+
+**Acceptance evidence:** Verify seller approval/idempotence, hidden-account behavior and location contract failures across both app nodes, plus recovery from isolated Maps outages.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

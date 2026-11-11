@@ -38,3 +38,15 @@ Separate video queues from request workers, set encoder/process concurrency, lim
 
 ## Testing
 `infra/video-processing/tests/`, `aos/tests/test_shorts_hardened_contract.py` and Shorts database/callback tests cover replay, stale generation, invalid manifest, retries, worker failure and Media ownership. Validate restart recovery with concurrent real processors and object storage.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** The first video processing and AI worker pool is assigned to **one CPX62 VIDEO-AI-01**, with jobs/events through QUEUE-01 and canonical Media/S3 storage. Application APIs run separately on APP-01/02; never rely on local video scratch as durable media.
+
+**Initial failure boundary:** VIDEO-AI-01 is a single processing failure domain; the Redis queue and object provider remain additional dependencies. A worker crash must not mark incomplete renditions successful or publish unapproved media.
+
+**Scaling triggers and path:** Measure concurrent transcodes, CPU/memory/scratch, codec time, queue age, object-storage throughput and retry/dead-letter rates. Split workload pools onto additional provisioned workers with generation fencing and resource isolation before saturation.
+
+**Acceptance evidence:** Demonstrate durable job replay, worker kill/restart, output integrity, signed callback retries and unfinished processing recovery after full VIDEO-AI-01 loss.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

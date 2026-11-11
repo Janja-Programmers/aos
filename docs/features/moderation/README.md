@@ -138,3 +138,15 @@ docker compose --profile tools run --rm text-safety-model-fetch
 ```
 
 Then build/start `text-safety`, `moderation-api`, and `moderation-worker`. For production-like scaling, place multiple text-safety replicas behind an internal service/load balancer; do not load the model into every orchestration worker.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Frappe moderation orchestration is consumed on APP-01/02; the planned VIDEO-AI-01 provides a bounded AI/text-safety execution pool, with asynchronous jobs and retries via QUEUE-01/Redis and authoritative review state in DB-01.
+
+**Initial failure boundary:** Loss of VIDEO-AI-01, QUEUE-01 or provider evidence must not silently allow unsafe content. Single inference host introduces moderation capacity/availability risk; manual Desk approval does not change fail-safe automated policy.
+
+**Scaling triggers and path:** Track pending review age, queue/retry depth, model inference p95, throughput, GPU/CPU/RAM model contention and manual-review queue. Scale isolated inference pools behind internal routing, not by loading models into every Frappe worker or relaxing policy.
+
+**Acceptance evidence:** Prove missing-evidence fail-safe, reviewer permissions, delayed/replayed callbacks, model restart and content-state reconciliation against production-like media load.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

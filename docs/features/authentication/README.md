@@ -1051,3 +1051,15 @@ bench run-tests --app aos
 ```
 
 Run the focused and full suites against a configured Frappe site with its normal MariaDB and Redis dependencies available. Source-only checks such as Python compilation, JSON parsing, API-documentation validation, and forbidden-pattern scans are useful but are not substitutes for the Frappe/MariaDB/Redis tests above.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Authentication/session endpoints run across APP-01/02; identity/session authority uses the existing Frappe/MariaDB and the centrally provisioned Redis/session services on QUEUE-01. The rollout adds no separate identity service or DB.
+
+**Initial failure boundary:** Single DB writer and Redis host are availability limits. Loss of a node must not weaken session revocation, permission checks or OTP/rate limits; the DB replica cannot silently take over writes.
+
+**Scaling triggers and path:** Measure login/signup p95, failed-auth/rate-limit events, Redis/session saturation and DB locks. Scale stateless HTTP replicas and provision redundant session/queue infrastructure through a reviewed security migration, not duplicated auth state.
+
+**Acceptance evidence:** Validate session affinity assumptions, revocation and replay handling across both app nodes; require fail-closed auth during DB/Redis unavailability and reviewed secrets rotation.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

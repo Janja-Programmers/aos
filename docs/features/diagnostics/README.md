@@ -209,3 +209,15 @@ Also verify the reverse proxy/load balancer uses liveness/readiness rather than 
 
 ## Lifecycle
 Operational signals progress from a bounded readiness/probe observation to redacted diagnostics and, when configured, alerting. Failed dependencies remain unavailable until their authoritative probe recovers; neither a probe nor a dashboard response mutates business records or creates alternative product state. Retention and alert acknowledgement follow the Monitoring/Operations configuration.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Diagnostics endpoints aggregate bounded, redacted health from APP-01/02 and each owning service (DB, queues, video, RTC, Maps, storage) rather than maintaining a competing business-state database. The eight-server plan does not include a dedicated monitoring compute node.
+
+**Initial failure boundary:** Health checks running only on APP-01/02 cannot detect their own complete outage. Monitoring, alert delivery and the single queue/DB/Maps/RTC failure boundaries must be acknowledged; green container status is not production readiness.
+
+**Scaling triggers and path:** Track probe failure, saturation, notification delay, cert expiration, queue lag, replication lag and backup age. Add independent external uptime probes and separate monitoring storage/alerting when failure-domain or retention needs justify it.
+
+**Acceptance evidence:** Verify synthetic checks from outside the app fleet, severity-appropriate alerts, secret redaction, service-down behavior and restore signals. Never turn health output into a write-side authority.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

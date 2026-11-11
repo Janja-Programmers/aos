@@ -250,3 +250,15 @@ Administrative Desk review uses the canonical Ads review endpoint and requires a
 
 ## Security
 Listing mutations require the owning authenticated Seller and server-side eligibility checks. Public projections use opaque listing/account identifiers and apply visibility and Social restrictions; image and video submissions use canonical Media references rather than arbitrary object URLs. Moderation state and audit fields are server-owned.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Ads HTTP endpoints and listing mutations run on APP-01/02, with canonical Ad records in DB-01 and asynchronous indexing/moderation/analytics on QUEUE-01 and the designated internal workers. Media is stored through the approved object-storage contract, not app-node disks.
+
+**Initial failure boundary:** Either DB-01, QUEUE-01 or dependent Moderation/Search services can stop listing writes, review progression or discovery. DB-02 is a replica, not an automatically promoted authoritative writer.
+
+**Scaling triggers and path:** Track listing write/read latency, queue age, moderation lag, search-index staleness, upload throughput and object-storage failures. Scale index/worker pools and API replicas without copying Seller, Catalog, Media or Moderation business rules into Ads.
+
+**Acceptance evidence:** Verify multi-app visibility, duplicate-write safety, reconciliation after failed indexing/moderation and CDN/S3 permissions with production-like data before sign-off.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.

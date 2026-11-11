@@ -278,3 +278,15 @@ Reason listing is bounded and index-backed. Report backlog, target, reporter, an
 ## Testing
 
 Reports regression coverage verifies all four public targets, canonical reason scoping, mass-assignment rejection, active-only duplicate semantics, race reconciliation, opaque IDs, immutable Desk evidence, identical detail bounds, read-only status, manual-action-only transitions, staff authorization, optimistic versioning, terminal lifecycle, migration/index contracts, privacy-safe projections, and absence of automated moderation/notification side effects.
+
+## Initial production placement and scale-out (2026-11-11)
+
+**Planned placement (not runtime attestation):** Reports APIs and authorized Desk review run on APP-01/02 with durable reports/audit state on DB-01, planned DB-02 replica and Redis/queues on QUEUE-01 where required. There is no separate Reports moderation server.
+
+**Initial failure boundary:** DB-01 is the single writer, and human review is an operational capacity limit. Queue or provider outages must not auto-enforce penalties; staff authorization and stored evidence remain canonical.
+
+**Scaling triggers and path:** Watch report ingestion rate, moderation backlog age, DB index/lock pressure and Desk review throughput. Scale staff/process capacity and bounded API/DB reads without duplicating Moderation or Reports ownership.
+
+**Acceptance evidence:** Test scoped evidence isolation, version conflicts, recovery of open queues and transaction/permission semantics across both application replicas.
+
+The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
