@@ -13,7 +13,7 @@ from pathlib import Path
 
 STATE_LIMIT = 16 * 1024
 LOG_LIMIT = 2 * 1024 * 1024
-VARIANTS = frozenset({"baseline", "audit"})
+VARIANTS = frozenset({"baseline", "debug-only", "pool-only", "audit"})
 
 
 class StartupDiagnosticFailure(ValueError):
