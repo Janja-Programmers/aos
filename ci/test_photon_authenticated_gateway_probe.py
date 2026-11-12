@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from photon_authenticated_gateway_probe import (
 	MAX_RESPONSE,
+	PHOTON_SEARCH_QUERIES,
 	SAFE_REJECTION_REASONS,
 	accepted_route,
 	make_handler,
@@ -232,6 +233,81 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		self.assertNotIn(
 			"reject_reason", sanitized_gateway_event("serve", "GET", "__probe_ready", 204, False)
 		)
+
+	def test_pinned_photon_search_query_is_allowed_only_in_serving_phase(self) -> None:
+		# Photon 1.2.0 uses QueryThenFetch, and opensearch-java 3.9.0 emits
+		# typed_keys=true plus search_type=query_then_fetch on _search.
+		# Both literal orders are required because the client uses HashMap.
+		self.assertEqual(
+			PHOTON_SEARCH_QUERIES,
+			{
+				"typed_keys=true&search_type=query_then_fetch",
+				"search_type=query_then_fetch&typed_keys=true",
+			},
+		)
+		body = b'{"query":{"match_all":{}}}'
+		for query in sorted(PHOTON_SEARCH_QUERIES):
+			with self.subTest(query=query):
+				self.recorded.clear()
+				path = "/photon/_search?" + query
+				self.assertEqual(accepted_route("serve", "POST", path), (True, "/photon/_search"))
+				with patch("photon_authenticated_gateway_probe.print", create=True) as log:
+					status, _ = self.request(
+						"POST", path, body=body, headers={"Content-Type": "application/json"}
+					)
+				self.assertEqual(status, 200)
+				self.assertEqual(len(self.recorded), 1)
+				self.assertEqual(self.recorded[0]["target"], path)
+				self.assertEqual(self.recorded[0]["body"], body)
+				self.assertTrue(self.recorded[0]["trusted"])
+				self.assertTrue(self.recorded[0]["hostname"])
+				self.assertNotIn("reject_reason", json.loads(log.call_args.args[0]))
+				self.assertNotIn(query, log.call_args.args[0])
+				self.assertEqual(json.loads(log.call_args.args[0])["route"], "/photon/_search")
+				self.assertEqual(json.loads(log.call_args.args[0])["http_status"], 200)
+		self.assertFalse(accepted_route("import", "POST", "/photon/_search?" + next(iter(PHOTON_SEARCH_QUERIES)))[0])
+		self.assertFalse(accepted_route("serve", "GET", "/photon/_search?" + next(iter(PHOTON_SEARCH_QUERIES)))[0])
+		self.assertFalse(accepted_route("serve", "POST", "/photon/_count?" + next(iter(PHOTON_SEARCH_QUERIES)))[0])
+
+	def test_search_query_exception_fails_closed_for_smuggling_and_other_values(self) -> None:
+		valid = "typed_keys=true&search_type=query_then_fetch"
+		invalid = (
+			"",
+			"typed_keys=true",
+			"search_type=query_then_fetch",
+			"typed_keys=false&search_type=query_then_fetch",
+			"typed_keys=True&search_type=query_then_fetch",
+			"typed_keys=true&search_type=dfs_query_then_fetch",
+			"typed_keys=true&search_type=query_then_fetch&",
+			"&typed_keys=true&search_type=query_then_fetch",
+			valid + "&q=secret-fixture-value",
+			valid + "&typed_keys=true",
+			valid + "&search_type=query_then_fetch",
+			valid.replace("&", ";"),
+			"typed_keys%3dtrue&search_type=query_then_fetch",
+			"typed%5Fkeys=true&search_type=query_then_fetch",
+			"typed_keys=true%26search_type=query_then_fetch",
+			"typed_keys=true&search_type=query_then_fetch%00",
+			"typed_keys=true&search_type=query_then_fetch#fragment",
+			"typed_keys=true&search_type=query_then_fetch&filter_path=hits",
+			"typed_keys=true&search_type=query_then_fetch&wait_for_status=yellow",
+			valid + "?q=secret-fixture-value",
+		)
+		for query in invalid:
+			with self.subTest(query=query):
+				path = "/photon/_search?" + query
+				self.assertEqual(accepted_route("serve", "POST", path)[0], False)
+				self.recorded.clear()
+				with patch("photon_authenticated_gateway_probe.print", create=True) as log:
+					status, _ = self.request("POST", path)
+				self.assertEqual(status, 403)
+				self.assertFalse(self.recorded)
+				self.assertNotIn(query, log.call_args.args[0])
+				event = json.loads(log.call_args.args[0])
+				self.assertFalse(event["forwarded"])
+				self.assertEqual(event["route"], "/photon/_search")
+				self.assertIn(event["reject_reason"], {"unapproved_query", "noncanonical_path"})
+				self.assertNotIn("http_status", event)
 
 	def test_authentication_identity_rotates_with_phase_and_never_comes_from_client(self) -> None:
 		self.switch_phase("import")
