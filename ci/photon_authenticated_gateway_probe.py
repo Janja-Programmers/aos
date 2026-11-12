@@ -137,9 +137,7 @@ def make_handler(
 		def log_message(self, format: str, *args: object) -> None:
 			"""Never log client targets, headers or response bodies."""
 
-		def _event(
-			self, route: str, status: int, forwarded: bool, rejection_reason: str | None
-		) -> None:
+		def _event(self, route: str, status: int, forwarded: bool, rejection_reason: str | None) -> None:
 			print(
 				json.dumps(
 					sanitized_gateway_event(

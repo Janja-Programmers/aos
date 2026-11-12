@@ -167,8 +167,12 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 			("GET", "/photon/_mapping", None, {"Authorization": private_marker}, 400, "blocked_headers"),
 			("POST", "/photon/_search", None, {"Content-Length": "invalid"}, 413, "invalid_framing"),
 			(
-				"POST", "/photon/_search", private_marker.encode(),
-				{"Content-Type": "text/plain"}, 415, "unsupported_content_type",
+				"POST",
+				"/photon/_search",
+				private_marker.encode(),
+				{"Content-Type": "text/plain"},
+				415,
+				"unsupported_content_type",
 			),
 			("GET", "/other-index/_search", None, None, 403, "unapproved_operation"),
 			("GET", "/photon/%5fsearch", None, None, 403, "noncanonical_path"),
@@ -176,8 +180,11 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		for method, target, body, headers, expected_status, reason in cases:
 			with self.subTest(reason=reason):
 				self.recorded.clear()
+				finished = threading.Event()
 				with patch("photon_authenticated_gateway_probe.print", create=True) as output:
+					output.side_effect = lambda *args, **kwargs: finished.set()
 					status, response = self.request(method, target, body=body, headers=headers)
+					self.assertTrue(finished.wait(timeout=3), "sanitized event not emitted")
 				self.assertEqual(status, expected_status)
 				self.assertEqual(response, b"")
 				self.assertEqual(self.recorded, [])
@@ -205,7 +212,11 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		for forwarded in (False, True):
 			with self.subTest(forwarded=forwarded):
 				result = sanitized_gateway_event(
-					"serve", "POST", "/unreviewed/" + private_marker, 403, forwarded,
+					"serve",
+					"POST",
+					"/unreviewed/" + private_marker,
+					403,
+					forwarded,
 					rejection_reason=private_marker,
 				)
 				self.assertNotIn(private_marker, json.dumps(result))
