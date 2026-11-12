@@ -15,6 +15,7 @@ from classify_opensearch_index_exists_audit import (
 	observe,
 	summarize,
 )
+from prepare_opensearch_security_probe import main as prepare_probe_main
 from prepare_opensearch_security_probe import prepare
 
 FAKE_READER_HASH = "$2y$12$" + "A" * 53
@@ -503,6 +504,63 @@ class TestIndexExistsAudit(unittest.TestCase):
 				importer_get_trial=True,
 			)
 
+	def test_real_photon_gateway_trial_is_index_scoped_and_requires_separate_opt_in(self) -> None:
+		folder = Path(self.tmp.name) / "real-photon-trial"
+		prepare(
+			folder,
+			FAKE_READER_HASH,
+			FAKE_IMPORTER_HASH,
+			importer_get_trial=True,
+			photon_gateway_trial=True,
+		)
+		roles = (folder / "bootstrap/roles.yml").read_text(encoding="utf-8")
+		query, importer = roles.split("aos_probe_import:", 1)
+		self.assertNotIn("\n        - indices:admin/get\n", query)
+		self.assertEqual(importer.count("\n        - indices:admin/get\n"), 1)
+		self.assertIn("index_patterns:\n        - photon\n", importer)
+		self.assertNotIn("indices:admin/*", importer)
+		self.assertNotIn("all_access", roles)
+		self.assertFalse((folder / "bootstrap/audit.yml").exists())
+		self.assertNotIn(
+			"plugins.security.audit.type: debug",
+			(folder / "node/opensearch.yml").read_text(encoding="utf-8"),
+		)
+		for kwargs in (
+			{"photon_gateway_trial": True},
+			{"importer_get_trial": True, "photon_gateway_trial": True, "audit_diagnostic": True},
+		):
+			with self.subTest(kwargs=kwargs):
+				with self.assertRaises(ValueError):
+					prepare(
+						Path(self.tmp.name) / "rejected-gateway",
+						FAKE_READER_HASH,
+						FAKE_IMPORTER_HASH,
+						**kwargs,
+					)
+
+	def test_gateway_trial_preparation_rejects_missing_runner_confirmation(self) -> None:
+		root = Path(self.tmp.name) / "authz-material"
+		with (
+			patch.dict(
+				os.environ,
+				{
+					"AOS_SECURITY_PROBE": "YES",
+					"AOS_PHOTON_AUTH_IMPORT_GET_TRIAL": "YES",
+					"AOS_PHOTON_AUTH_GATEWAY_CONFIRM": "NO",
+					"GITHUB_ACTIONS": "true",
+					"CI": "true",
+					"GITHUB_REF": "refs/heads/main",
+					"RUNNER_TEMP": self.tmp.name,
+					"AOS_PROBE_READER_HASH": FAKE_READER_HASH,
+					"AOS_PROBE_IMPORT_HASH": FAKE_IMPORTER_HASH,
+				},
+				clear=True,
+			),
+			patch("sys.argv", ["prepare", str(root)]),
+		):
+			self.assertEqual(prepare_probe_main(), 1)
+		self.assertFalse(root.exists())
+
 	def test_disposable_trial_is_absent_from_real_gateway_runner(self) -> None:
 		root = Path(__file__).resolve().parents[1]
 		standalone = (root / "ci/run-opensearch-security-probe.sh").read_text(encoding="utf-8")
@@ -510,8 +568,12 @@ class TestIndexExistsAudit(unittest.TestCase):
 		client = (root / "ci/opensearch_security_probe_client.py").read_text(encoding="utf-8")
 		self.assertIn("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL=YES", standalone)
 		self.assertNotIn("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL", real_gateway)
+		self.assertIn("AOS_PHOTON_AUTH_IMPORT_GET_TRIAL=YES", real_gateway)
+		self.assertIn("AOS_PHOTON_AUTH_GATEWAY_CONFIRM=YES", real_gateway)
+		self.assertNotIn("AOS_SECURITY_PROBE_AUDIT=YES", real_gateway)
 		self.assertIn('("HEAD", "/other-index")', client)
 		self.assertIn('("POST", "/photon/_search")', client)
+		self.assertIn('("HEAD", "/photon", actor="importer"', client)
 
 	def test_generator_enables_audit_only_with_explicit_flag(self) -> None:
 		for active in (False, True):

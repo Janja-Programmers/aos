@@ -83,10 +83,13 @@ def prepare(
 	*,
 	audit_diagnostic: bool = False,
 	importer_get_trial: bool = False,
+	photon_gateway_trial: bool = False,
 ) -> None:
 	"""Generate CA/leaf material with distinct serving and bootstrap key paths."""
-	if importer_get_trial and not audit_diagnostic:
-		raise ValueError("index-get grant requires the disposable audit experiment")
+	if photon_gateway_trial and (audit_diagnostic or not importer_get_trial):
+		raise ValueError("gateway index-get trial requires isolated non-audit import mode")
+	if importer_get_trial and not (audit_diagnostic or photon_gateway_trial):
+		raise ValueError("index-get grant requires the disposable audit experiment or gateway trial")
 	if not HASH_PATTERN.fullmatch(reader_hash) or not HASH_PATTERN.fullmatch(importer_hash):
 		raise ValueError("both unique bcrypt hashes are required")
 	if reader_hash == importer_hash:
@@ -218,9 +221,11 @@ config:
           type: intern
 """,
 	)
-	# The index-get action was observed as a denied TRANSPORT action twice in
-	# disposable run #43087726458. The trial is opt-in, index-scoped and NEVER
-	# enabled in the real Photon/gateway experiment or production templates.
+	# Run #43087726458 confirmed two importer TRANSPORT denials for
+	# indices:admin/get, and run #43172009993 proved the exact scoped action
+	# enables 404/200 HEAD semantics without weakening negative checks.
+	# Only the independently opted-in synthetic audit or disposable real-Photon
+	# gateway experiment may enable it; production roles are untouched.
 	importer_get_action = "        - indices:admin/get\n" if importer_get_trial else ""
 	_write(
 		bootstrap / "roles.yml",
@@ -343,12 +348,23 @@ def main() -> int:
 		runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
 		if runner_temp not in root.parents or root.name != "authz-material":
 			raise ValueError("material must be inside the disposable GitHub runner directory")
+		security_trial = os.environ.get("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL") == "YES"
+		gateway_trial = os.environ.get("AOS_PHOTON_AUTH_IMPORT_GET_TRIAL") == "YES"
+		if gateway_trial and not (
+			os.environ.get("AOS_PHOTON_AUTH_GATEWAY_CONFIRM") == "YES"
+			and os.environ.get("GITHUB_ACTIONS") == "true"
+			and os.environ.get("CI") == "true"
+			and os.environ.get("GITHUB_REF") == "refs/heads/main"
+			and not security_trial
+		):
+			raise ValueError("gateway trial requires explicit reviewed-main Actions confirmation")
 		prepare(
 			root,
 			os.environ["AOS_PROBE_READER_HASH"],
 			os.environ["AOS_PROBE_IMPORT_HASH"],
 			audit_diagnostic=os.environ.get("AOS_SECURITY_PROBE_AUDIT") == "YES",
-			importer_get_trial=os.environ.get("AOS_SECURITY_PROBE_IMPORT_GET_TRIAL") == "YES",
+			importer_get_trial=security_trial or gateway_trial,
+			photon_gateway_trial=gateway_trial,
 		)
 	except (OSError, ValueError, RuntimeError, KeyError) as exc:
 		print(f"OpenSearch Security preparation BLOCKED ({type(exc).__name__})", file=sys.stderr)

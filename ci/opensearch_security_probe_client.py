@@ -303,6 +303,15 @@ def run(stage: str) -> dict:
 		)
 	elif stage == "verify":
 		_verified_tls_negative_cases()
+		# This shared verify stage runs after synthetic OR real Photon import.
+		# Prove a granted HEAD sees the now-existing scoped index, while the
+		# importer still cannot search, delete, enumerate other indices or
+		# administer Security roles.
+		_must(
+			_request("HEAD", "/photon", actor="importer", password=importer_password),
+			200,
+			"post-create index existence response",
+		)
 		_must(
 			_request("GET", "/_cluster/health", actor="anonymous", password=None),
 			401,
