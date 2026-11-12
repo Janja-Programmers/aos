@@ -101,7 +101,10 @@ IMPORT_HASH="$(password_hash "$IMPORT_PASSWORD")"
 [[ -n "$READER_HASH" && -n "$IMPORT_HASH" && "$READER_HASH" != "$IMPORT_HASH" ]] ||
 	fail "hash generation failed"
 
-AOS_SECURITY_PROBE=YES AOS_PROBE_READER_HASH="$READER_HASH" \
+# The only added permission is the audited, index-scoped importer action.
+# This flag affects this disposable gateway's temporary bootstrap roles only.
+AOS_SECURITY_PROBE=YES AOS_PHOTON_AUTH_IMPORT_GET_TRIAL=YES \
+	AOS_PHOTON_AUTH_GATEWAY_CONFIRM=YES AOS_PROBE_READER_HASH="$READER_HASH" \
 	AOS_PROBE_IMPORT_HASH="$IMPORT_HASH" \
 	python3 "$ROOT/ci/prepare_opensearch_security_probe.py" "$MATERIAL" >/dev/null
 unset READER_HASH IMPORT_HASH
