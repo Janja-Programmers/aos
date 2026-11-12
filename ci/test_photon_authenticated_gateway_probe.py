@@ -268,9 +268,15 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 				self.assertNotIn(query, log.call_args.args[0])
 				self.assertEqual(json.loads(log.call_args.args[0])["route"], "/photon/_search")
 				self.assertEqual(json.loads(log.call_args.args[0])["http_status"], 200)
-		self.assertFalse(accepted_route("import", "POST", "/photon/_search?" + next(iter(PHOTON_SEARCH_QUERIES)))[0])
-		self.assertFalse(accepted_route("serve", "GET", "/photon/_search?" + next(iter(PHOTON_SEARCH_QUERIES)))[0])
-		self.assertFalse(accepted_route("serve", "POST", "/photon/_count?" + next(iter(PHOTON_SEARCH_QUERIES)))[0])
+		self.assertFalse(
+			accepted_route("import", "POST", "/photon/_search?" + next(iter(PHOTON_SEARCH_QUERIES)))[0]
+		)
+		self.assertFalse(
+			accepted_route("serve", "GET", "/photon/_search?" + next(iter(PHOTON_SEARCH_QUERIES)))[0]
+		)
+		self.assertFalse(
+			accepted_route("serve", "POST", "/photon/_count?" + next(iter(PHOTON_SEARCH_QUERIES)))[0]
+		)
 
 	def test_search_query_exception_fails_closed_for_smuggling_and_other_values(self) -> None:
 		valid = "typed_keys=true&search_type=query_then_fetch"
