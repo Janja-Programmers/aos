@@ -321,9 +321,7 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 				self.assertIn(event["reject_reason"], {"unapproved_query", "noncanonical_path"})
 				self.assertEqual(
 					event["route"],
-					"unclassified"
-					if event["reject_reason"] == "noncanonical_path"
-					else "/photon/_search",
+					"unclassified" if event["reject_reason"] == "noncanonical_path" else "/photon/_search",
 				)
 				self.assertNotIn("http_status", event)
 
