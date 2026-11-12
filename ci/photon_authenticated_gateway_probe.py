@@ -46,6 +46,19 @@ SENSITIVE_HEADERS = frozenset(
 )
 BODY_TYPES = frozenset({"application/json", "application/x-ndjson"})
 SAFE_HTTP_ROUTES = frozenset(route for _, route in SERVING | IMPORT)
+# Photon 1.2.0 src/main/.../OpenSearchSearchHandler.java explicitly
+# selects SearchType.QueryThenFetch. Its pinned opensearch-java:3.9.0
+# SearchRequest._ENDPOINT always sets typed_keys=true and adds search_type
+# from that SearchType. Both literal orders are accepted because the Java
+# endpoint builds a HashMap, not a stable ordered query serialization.
+# Strict full-string comparison also rejects duplicates, escaping,
+# unexpected values, parameter smuggling and empty query components.
+PHOTON_SEARCH_QUERIES = frozenset(
+	{
+		"typed_keys=true&search_type=query_then_fetch",
+		"search_type=query_then_fetch&typed_keys=true",
+	}
+)
 # Fixed diagnostic labels: no rejected request content is ever copied here.
 SAFE_REJECTION_REASONS = frozenset(
 	{
@@ -98,8 +111,18 @@ def _route_decision(phase: str, method: str, target: str) -> tuple[bool, str, st
 	allowed = IMPORT if phase == "import" else SERVING
 	if (method, path) not in allowed:
 		return False, safe_route(path), "unapproved_operation"
-	# Keep the existing exact health-only query policy unchanged.
-	if mark and not (path == "/_cluster/health" and query == "wait_for_status=yellow"):
+	# Exactly one pinned upstream Photon/OpenSearch-client search query is
+	# additionally authorized in the disposable serving experiment. Neither
+	# arbitrary queries nor any index/admin write path inherits this exception.
+	if mark and not (
+		(path == "/_cluster/health" and query == "wait_for_status=yellow")
+		or (
+			phase == "serve"
+			and method == "POST"
+			and path == "/photon/_search"
+			and query in PHOTON_SEARCH_QUERIES
+		)
+	):
 		return False, safe_route(path), "unapproved_query"
 	return True, safe_route(path), None
 
