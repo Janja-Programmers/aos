@@ -358,7 +358,17 @@ for phase in ("import", "serve"):
     for raw in (root / f"{phase}.jsonl").read_text(encoding="utf-8").splitlines():
         item = json.loads(raw)
         base_keys = {"phase", "method", "route", "status_class", "forwarded"}
-        assert set(item) in (base_keys, base_keys | {"http_status"})
+        assert set(item) in (base_keys, base_keys | {"http_status"}, base_keys | {"reject_reason"})
+        if "reject_reason" in item:
+            assert item["forwarded"] is False
+            assert item["status_class"] in {"4xx", "5xx"}
+            assert item["reject_reason"] in {
+                "noncanonical_path", "unapproved_operation", "unapproved_query",
+                "blocked_headers", "invalid_framing", "unsupported_content_type",
+                "unclassified",
+            }
+        elif item["forwarded"] is False and item["status_class"] in {"4xx", "5xx"}:
+            raise AssertionError("missing fixed denial reason")
         assert item["phase"] == phase
         assert item["status_class"] in {"2xx", "3xx", "4xx", "5xx"}
         if "http_status" in item:

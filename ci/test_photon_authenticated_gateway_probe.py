@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from photon_authenticated_gateway_probe import (
 	MAX_RESPONSE,
+	SAFE_REJECTION_REASONS,
 	accepted_route,
 	make_handler,
 	sanitized_gateway_event,
@@ -158,6 +159,68 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 		for route, forwarded in (("unclassified", True), ("/photon/_mapping", False)):
 			event = sanitized_gateway_event("serve", "GET", route, 403, forwarded)
 			self.assertNotIn("http_status", event)
+
+	def test_rejection_categories_are_private_and_no_upstream_request_is_sent(self) -> None:
+		private_marker = "AOS-PRIVATE-CANARY-472"
+		cases = (
+			("POST", "/photon/_search?query=" + private_marker, None, None, 403, "unapproved_query"),
+			("GET", "/photon/_mapping", None, {"Authorization": private_marker}, 400, "blocked_headers"),
+			("POST", "/photon/_search", None, {"Content-Length": "invalid"}, 413, "invalid_framing"),
+			(
+				"POST", "/photon/_search", private_marker.encode(),
+				{"Content-Type": "text/plain"}, 415, "unsupported_content_type",
+			),
+			("GET", "/other-index/_search", None, None, 403, "unapproved_operation"),
+			("GET", "/photon/%5fsearch", None, None, 403, "noncanonical_path"),
+		)
+		for method, target, body, headers, expected_status, reason in cases:
+			with self.subTest(reason=reason):
+				self.recorded.clear()
+				with patch("photon_authenticated_gateway_probe.print", create=True) as output:
+					status, response = self.request(method, target, body=body, headers=headers)
+				self.assertEqual(status, expected_status)
+				self.assertEqual(response, b"")
+				self.assertEqual(self.recorded, [])
+				output.assert_called_once()
+				encoded = output.call_args.args[0]
+				for private in (private_marker, "Authorization", "text/plain", "Content-Length"):
+					self.assertNotIn(private, encoded)
+				event = json.loads(encoded)
+				self.assertEqual(event["reject_reason"], reason)
+				self.assertEqual(event["status_class"], f"{status // 100}xx")
+				self.assertFalse(event["forwarded"])
+				self.assertNotIn("http_status", event)
+				self.assertEqual(
+					set(event), {"phase", "method", "route", "status_class", "forwarded", "reject_reason"}
+				)
+
+	def test_only_allowlisted_rejection_reason_and_fixed_routes_are_emitted(self) -> None:
+		private_marker = "AOS-PRIVATE-CANARY-472"
+		for reason in SAFE_REJECTION_REASONS:
+			with self.subTest(reason=reason):
+				result = sanitized_gateway_event(
+					"serve", "POST", "/photon/_search", 403, False, rejection_reason=reason
+				)
+				self.assertEqual(result["reject_reason"], reason)
+		for forwarded in (False, True):
+			with self.subTest(forwarded=forwarded):
+				result = sanitized_gateway_event(
+					"serve", "POST", "/unreviewed/" + private_marker, 403, forwarded,
+					rejection_reason=private_marker,
+				)
+				self.assertNotIn(private_marker, json.dumps(result))
+				self.assertEqual(result["route"], "unclassified")
+				self.assertNotIn("http_status", result)
+				if forwarded:
+					self.assertNotIn("reject_reason", result)
+				else:
+					self.assertEqual(result["reject_reason"], "unclassified")
+		self.assertNotIn(
+			"reject_reason", sanitized_gateway_event("serve", "GET", "/photon/_mapping", 200, True)
+		)
+		self.assertNotIn(
+			"reject_reason", sanitized_gateway_event("serve", "GET", "__probe_ready", 204, False)
+		)
 
 	def test_authentication_identity_rotates_with_phase_and_never_comes_from_client(self) -> None:
 		self.switch_phase("import")

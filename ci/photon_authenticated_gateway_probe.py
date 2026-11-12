@@ -46,41 +46,68 @@ SENSITIVE_HEADERS = frozenset(
 )
 BODY_TYPES = frozenset({"application/json", "application/x-ndjson"})
 SAFE_HTTP_ROUTES = frozenset(route for _, route in SERVING | IMPORT)
+# Fixed diagnostic labels: no rejected request content is ever copied here.
+SAFE_REJECTION_REASONS = frozenset(
+	{
+		"noncanonical_path",
+		"unapproved_operation",
+		"unapproved_query",
+		"blocked_headers",
+		"invalid_framing",
+		"unsupported_content_type",
+	}
+)
 
 
 def sanitized_gateway_event(
-	phase: str, method: str, route: str, status: int, forwarded: bool
+	phase: str,
+	method: str,
+	route: str,
+	status: int,
+	forwarded: bool,
+	*,
+	rejection_reason: str | None = None,
 ) -> dict[str, str | int | bool]:
-	"""Expose exact status only for reviewed forwarded operations; no raw targets."""
+	"""Emit only source-controlled labels, never target/query/header/body data."""
+	fixed_route = route if route in SAFE_HTTP_ROUTES | {"unclassified", "__probe_ready"} else "unclassified"
 	event: dict[str, str | int | bool] = {
-		"phase": phase,
+		"phase": phase if phase in {"import", "serve"} else "unclassified",
 		"method": method if method in {"GET", "POST", "PUT", "DELETE", "HEAD"} else "other",
-		"route": route,
+		"route": fixed_route,
 		"status_class": f"{status // 100}xx",
 		"forwarded": forwarded,
 	}
-	if forwarded and route in SAFE_HTTP_ROUTES and type(status) is int and 100 <= status <= 599:
+	if forwarded and fixed_route in SAFE_HTTP_ROUTES and type(status) is int and 100 <= status <= 599:
 		event["http_status"] = status
+	elif not forwarded and 400 <= status <= 599:
+		event["reject_reason"] = (
+			rejection_reason if rejection_reason in SAFE_REJECTION_REASONS else "unclassified"
+		)
 	return event
 
 
-def accepted_route(phase: str, method: str, target: str) -> tuple[bool, str]:
-	"""Fail closed on non-canonical paths, unobserved methods and ambiguous queries."""
+def _route_decision(phase: str, method: str, target: str) -> tuple[bool, str, str | None]:
+	"""Classify request rejection without returning any raw query or path."""
 	if phase not in {"import", "serve"} or not target.startswith("/") or target.startswith("//"):
-		return False, "unclassified"
+		return False, "unclassified", "noncanonical_path"
 	if any(ch in target for ch in ("#", "\x00", "\\", ";")):
-		return False, "unclassified"
+		return False, "unclassified", "noncanonical_path"
 	path, mark, query = target.partition("?")
 	if "%" in path or "//" in path or any(segment in {".", ".."} for segment in path.split("/")):
-		return False, "unclassified"
+		return False, "unclassified", "noncanonical_path"
 	allowed = IMPORT if phase == "import" else SERVING
 	if (method, path) not in allowed:
-		return False, safe_route(path)
-	# The first wire experiment stripped query strings. Only this exact
-	# source-derived health parameter is preapproved; expand after real trace.
+		return False, safe_route(path), "unapproved_operation"
+	# Keep the existing exact health-only query policy unchanged.
 	if mark and not (path == "/_cluster/health" and query == "wait_for_status=yellow"):
-		return False, safe_route(path)
-	return True, safe_route(path)
+		return False, safe_route(path), "unapproved_query"
+	return True, safe_route(path), None
+
+
+def accepted_route(phase: str, method: str, target: str) -> tuple[bool, str]:
+	"""Preserve the existing two-value authorization API for other callers."""
+	accepted, route, _ = _route_decision(phase, method, target)
+	return accepted, route
 
 
 def make_handler(
@@ -110,16 +137,33 @@ def make_handler(
 		def log_message(self, format: str, *args: object) -> None:
 			"""Never log client targets, headers or response bodies."""
 
-		def _event(self, route: str, status: int, forwarded: bool) -> None:
+		def _event(
+			self, route: str, status: int, forwarded: bool, rejection_reason: str | None
+		) -> None:
 			print(
 				json.dumps(
-					sanitized_gateway_event(phase, self.command, route, status, forwarded),
+					sanitized_gateway_event(
+						phase,
+						self.command,
+						route,
+						status,
+						forwarded,
+						rejection_reason=rejection_reason,
+					),
 					sort_keys=True,
 				),
 				flush=True,
 			)
 
-		def _reply(self, status: int, route: str, *, forwarded: bool, body: bytes = b"") -> None:
+		def _reply(
+			self,
+			status: int,
+			route: str,
+			*,
+			forwarded: bool,
+			body: bytes = b"",
+			rejection_reason: str | None = None,
+		) -> None:
 			self.send_response_only(status)
 			self.send_header("Content-Type", "application/json")
 			self.send_header("Content-Length", str(len(body)))
@@ -128,7 +172,7 @@ def make_handler(
 			if self.command != "HEAD" and body:
 				self.wfile.write(body)
 			self.close_connection = True
-			self._event(route, status, forwarded)
+			self._event(route, status, forwarded, rejection_reason)
 
 		def _handle(self) -> None:
 			if self.command == "GET" and self.path == "/__probe_ready":
@@ -136,11 +180,11 @@ def make_handler(
 				return
 			parts = self.raw_requestline.split(b" ", 2)
 			if len(parts) < 2 or parts[1].startswith(b"//"):
-				self._reply(403, "unclassified", forwarded=False)
+				self._reply(403, "unclassified", forwarded=False, rejection_reason="noncanonical_path")
 				return
-			accepted, route = accepted_route(phase, self.command, self.path)
+			accepted, route, reason = _route_decision(phase, self.command, self.path)
 			if not accepted:
-				self._reply(403, route, forwarded=False)
+				self._reply(403, route, forwarded=False, rejection_reason=reason)
 				return
 			if (
 				any(name.lower() in SENSITIVE_HEADERS for name in self.headers)
@@ -148,12 +192,12 @@ def make_handler(
 				or len(self.headers.get_all("Content-Length", [])) > 1
 				or len(self.headers.get_all("Transfer-Encoding", [])) > 1
 			):
-				self._reply(400, route, forwarded=False)
+				self._reply(400, route, forwarded=False, rejection_reason="blocked_headers")
 				return
 			lengths = self.headers.get_all("Content-Length", [])
 			transfers = self.headers.get_all("Transfer-Encoding", [])
 			if lengths and transfers:
-				self._reply(400, route, forwarded=False)
+				self._reply(400, route, forwarded=False, rejection_reason="invalid_framing")
 				return
 			try:
 				if transfers:
@@ -171,12 +215,12 @@ def make_handler(
 				if len(body) > MAX_REQUEST:
 					raise ValueError("oversized body")
 			except ValueError, OSError:
-				self._reply(413, route, forwarded=False)
+				self._reply(413, route, forwarded=False, rejection_reason="invalid_framing")
 				return
 
 			content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
 			if body and (self.command not in {"POST", "PUT"} or content_type not in BODY_TYPES):
-				self._reply(415, route, forwarded=False)
+				self._reply(415, route, forwarded=False, rejection_reason="unsupported_content_type")
 				return
 			# Never forward a supplied Host, Authorization, Cookie, X-Forwarded,
 			# request-id or hop-by-hop header. Upstream identity stays gateway-only.
