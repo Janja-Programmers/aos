@@ -251,10 +251,13 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 				self.recorded.clear()
 				path = "/photon/_search?" + query
 				self.assertEqual(accepted_route("serve", "POST", path), (True, "/photon/_search"))
+				finished = threading.Event()
 				with patch("photon_authenticated_gateway_probe.print", create=True) as log:
+					log.side_effect = lambda *args, **kwargs: finished.set()
 					status, _ = self.request(
 						"POST", path, body=body, headers={"Content-Type": "application/json"}
 					)
+					self.assertTrue(finished.wait(timeout=3), "gateway event not emitted")
 				self.assertEqual(status, 200)
 				self.assertEqual(len(self.recorded), 1)
 				self.assertEqual(self.recorded[0]["target"], path)
@@ -298,11 +301,15 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 				path = "/photon/_search?" + query
 				self.assertEqual(accepted_route("serve", "POST", path)[0], False)
 				self.recorded.clear()
+				finished = threading.Event()
 				with patch("photon_authenticated_gateway_probe.print", create=True) as log:
+					log.side_effect = lambda *args, **kwargs: finished.set()
 					status, _ = self.request("POST", path)
+					self.assertTrue(finished.wait(timeout=3), "gateway rejection event not emitted")
 				self.assertEqual(status, 403)
 				self.assertFalse(self.recorded)
-				self.assertNotIn(query, log.call_args.args[0])
+				if query:
+					self.assertNotIn(query, log.call_args.args[0])
 				event = json.loads(log.call_args.args[0])
 				self.assertFalse(event["forwarded"])
 				self.assertEqual(event["route"], "/photon/_search")
