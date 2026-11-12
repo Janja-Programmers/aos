@@ -318,8 +318,13 @@ class TestPhotonAuthenticatedGatewayProbe(unittest.TestCase):
 					self.assertNotIn(query, log.call_args.args[0])
 				event = json.loads(log.call_args.args[0])
 				self.assertFalse(event["forwarded"])
-				self.assertEqual(event["route"], "/photon/_search")
 				self.assertIn(event["reject_reason"], {"unapproved_query", "noncanonical_path"})
+				self.assertEqual(
+					event["route"],
+					"unclassified"
+					if event["reject_reason"] == "noncanonical_path"
+					else "/photon/_search",
+				)
 				self.assertNotIn("http_status", event)
 
 	def test_authentication_identity_rotates_with_phase_and_never_comes_from_client(self) -> None:
