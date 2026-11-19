@@ -219,11 +219,11 @@ scheduler_events = {
 		"aos.tasks.sellers.refresh_recent_seller_response_metrics",
 		"aos.tasks.media.cleanup_media_objects",
 		"aos.tasks.search_ranking.refresh_search_indexes",
+		"aos.tasks.fx.update_exchange_rates",
 	],
 	"daily": [
 		"aos.services.translation.maintenance.maintain_translation_cache",
 		"aos.services.translation.maintenance.purge_orphan_translations",
-		"aos.tasks.fx.update_exchange_rates",
 		"aos.tasks.service_hardening.cleanup_external_service_jobs",
 		"aos.tasks.shorts.maintain_short_integrity",
 		"aos.tasks.live.cleanup_live_webhook_events",

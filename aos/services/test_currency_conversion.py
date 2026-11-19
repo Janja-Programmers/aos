@@ -51,3 +51,19 @@ class TestCurrencyConversion(TestCase):
         self.assertNotIn("IFNULL", combined)
         self.assertIn("ELSE (A.PRICE)", combined)
         self.assertIn("BASE_CURRENCY", combined)
+
+    def test_sql_version_is_bound_and_display_rounding_matches_detail(self):
+        expressions = sql_conversion_expressions(
+            amount_sql="a.price", rate_version_param="%(fx_rate_version)s"
+        )
+        combined = " ".join(expressions.values())
+        self.assertIn("er_source.rate_version = %(fx_rate_version)s", combined)
+        self.assertIn("er_target.rate_version = %(fx_rate_version)s", combined)
+        self.assertIn("ROUND(", expressions["amount"])
+
+    def test_non_finite_rates_do_not_produce_a_display_conversion(self):
+        for rate in (float("inf"), float("nan"), float("-inf")):
+            with self.subTest(rate=rate):
+                result = convert_amount(100, "KES", "USD", rate, 1, base_currency="USD")
+                self.assertFalse(result.available)
+                self.assertEqual((result.amount, result.display_currency), (100, "KES"))

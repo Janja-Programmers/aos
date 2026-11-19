@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import frappe
-from frappe.utils import add_to_date, getdate, now_datetime, nowdate
+from frappe.utils import getdate, nowdate
 
 from aos.api.ads.category_filters import resolve_category_filter_values
 from aos.api.shared.auth import require_login
@@ -15,6 +15,7 @@ from aos.api.shared.responses import ok
 from aos.api.shared.sql_safety import safe_like_contains
 from aos.services.ads.api import run_ads_api
 from aos.services.ads.errors import AdsValidationError
+from aos.services.fx_service import get_fx_snapshot
 from aos.services.marketplace_discovery.projection import load_public_ad_items, public_ad_sql_context
 from aos.services.sellers.identity import normalize_public_seller_id
 from aos.services.wishlist.constants import WISHLIST_LIST_LIMIT_PER_MINUTE_PER_USER
@@ -166,15 +167,12 @@ def list_wishlist_impl(**kwargs):
         }
         if needs_fx:
             settings = get_aos_settings_snapshot()
+            fx = get_fx_snapshot()
             values.update(
                 {
                     "display_currency": display_currency,
                     "base_currency": settings.base_currency,
-                    "fx_fresh_after": add_to_date(
-                        now_datetime(),
-                        hours=-settings.fx_max_stale_hours,
-                        as_string=True,
-                    ),
+                    "fx_rate_version": fx.rate_version if fx.fresh else "",
                 }
             )
         conditions = [

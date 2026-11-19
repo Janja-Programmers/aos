@@ -68,11 +68,11 @@ def resolve_market_currency(currency: str | None = None):
 				error="CONFIG_ERROR",
 			)
 
-		return pref["currency"], None
+		return validate_currency(pref["currency"], require_rate=True)
 
 	# Guest → use request param if provided
 	if currency:
-		return validate_currency(currency)
+		return validate_currency(currency, require_rate=True)
 
 	# Fallback → AOS Settings default
 	defaults, error = get_default_preferences()

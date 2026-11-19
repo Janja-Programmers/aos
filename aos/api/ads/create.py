@@ -18,6 +18,7 @@ from aos.services.ads.mutations import apply_ad_values
 from aos.services.ads.observability import ads_log
 from aos.services.ads.validation import normalize_full_ad_payload, normalize_text
 from aos.services.moderation_service import enqueue_ad_moderation
+from aos.services.localization import validate_currency
 from aos.services.localization.preferences import get_user_preference
 from aos.services.sellers.policy import get_or_create_seller
 from aos.utils.aos_settings import get_aos_settings_snapshot
@@ -44,6 +45,9 @@ def create_ad_impl(**kwargs):
         preference = get_user_preference(current_user, use_cache=False)
         if not preference or not preference.get("country") or not preference.get("currency"):
             return fail("User market preference is not configured.", error="CONFIG_ERROR")
+        _currency, currency_error = validate_currency(preference.currency, require_rate=True)
+        if currency_error:
+            return currency_error
         market_country = str(preference.country)
         location_name, location_error = resolve_location(values["location"], country=market_country)
         if location_error:

@@ -166,7 +166,7 @@ def update_user_preference(
         if error:
             return None, error
     if "currency" in supplied:
-        next_currency, error = validate_currency(supplied["currency"])
+        next_currency, error = validate_currency(supplied["currency"], require_rate=True)
         if error:
             return None, error
     if "language" in supplied:

@@ -75,28 +75,25 @@ class TestConversionEndpoints(AOSFeatureTestMixin, FrappeTestCase):
             flash_sale_window_days=7,
             fx_max_stale_hours=24,
         )
+        snapshot = FXSnapshot(
+            base_currency=self.base,
+            rate_version=f"test-{self.prefix}",
+            as_of=now_datetime(),
+            rates={self.base: 1.0},
+            fresh=True,
+        )
         if module == "aos.api.ads.get_ad":
-            fx_boundary = patch(
-                f"{module}.get_fx_snapshot",
-                return_value=FXSnapshot(
-                    base_currency=self.base,
-                    rate_version=f"test-{self.prefix}",
-                    as_of=now_datetime(),
-                    rates={self.base: 1.0},
-                    fresh=True,
-                ),
-            )
-        elif module == "aos.api.wishlist.list":
-            # Wishlist deliberately delegates Ad pricing/projection to the
-            # canonical Marketplace Discovery projection. Patch the owner of
-            # the FX settings rather than adding an unused alternate
-            # import into Wishlist merely for this endpoint regression test.
-            fx_boundary = patch(
-                "aos.services.marketplace_discovery.projection.get_aos_settings_snapshot",
-                return_value=settings,
-            )
+            fx_boundary = patch(f"{module}.get_fx_snapshot", return_value=snapshot)
         else:
-            fx_boundary = patch(f"{module}.get_aos_settings_snapshot", return_value=settings)
+            owner = (
+                "aos.services.marketplace_discovery.projection"
+                if module == "aos.api.wishlist.list" else module
+            )
+            fx_boundary = patch.multiple(
+                owner,
+                get_aos_settings_snapshot=lambda: settings,
+                get_fx_snapshot=lambda: snapshot,
+            )
         return (
             patch(f"{module}.rate_limit", return_value=None),
             patch(f"{module}.resolve_market_context", return_value=(self.country, display_currency, None)),

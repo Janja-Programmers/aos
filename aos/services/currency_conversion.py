@@ -7,6 +7,7 @@ cross-currency conversion cannot be proven from both exchange-rate rows.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 
 MISSING_EXCHANGE_RATE = "MISSING_EXCHANGE_RATE"
@@ -37,7 +38,11 @@ def convert_amount(
         return ConversionResult(amount, source_currency, target_currency, True, False, 1.0, None)
     effective_source_rate = 1.0 if source_currency == base_currency else source_rate
     effective_target_rate = 1.0 if target_currency == base_currency else target_rate
-    if effective_source_rate and effective_target_rate and effective_source_rate > 0 and effective_target_rate > 0:
+    if (
+        effective_source_rate is not None and effective_target_rate is not None
+        and math.isfinite(float(effective_source_rate)) and math.isfinite(float(effective_target_rate))
+        and effective_source_rate > 0 and effective_target_rate > 0
+    ):
         rate = float(effective_target_rate) / float(effective_source_rate)
         return ConversionResult(round(amount * rate, 6), target_currency, target_currency, True, True, rate, None)
     return ConversionResult(amount, source_currency, target_currency, False, False, None, MISSING_EXCHANGE_RATE)
@@ -50,12 +55,14 @@ def sql_conversion_expressions(
     target_param: str = "%(display_currency)s",
     base_param: str = "%(base_currency)s",
     fresh_after_param: str | None = None,
+    rate_version_param: str | None = None,
 ) -> dict[str, str]:
     """Return SQL conversion expressions from one coherent rate snapshot.
 
-    ``fresh_after_param`` should be a bound datetime placeholder on Ads search
-    paths. Same-currency prices never need FX. Cross-currency availability fails
-    closed if either row is stale or belongs to another base snapshot.
+    Marketplace read paths bind ``rate_version_param`` to the latest validated
+    database snapshot. Same-currency prices never need FX; cross-currency
+    conversion fails closed if its rate rows do not match the bound version.
+    ``fresh_after_param`` remains optional for callers needing an age cutoff.
     """
     same = f"{source_currency_sql} = {target_param}"
     source_rate = f"CASE WHEN {source_currency_sql} = {base_param} THEN 1 ELSE er_source.rate_vs_base END"
@@ -69,13 +76,20 @@ def sql_conversion_expressions(
             f"({source_currency_sql} = {base_param} OR er_source.provider_timestamp >= {fresh_after_param}) "
             f"AND ({target_param} = {base_param} OR er_target.provider_timestamp >= {fresh_after_param})"
         )
+    version_match = "1=1"
+    if rate_version_param:
+        version_match = (
+            f"({source_currency_sql} = {base_param} OR er_source.rate_version = {rate_version_param}) "
+            f"AND ({target_param} = {base_param} OR er_target.rate_version = {rate_version_param}) "
+            f"AND {rate_version_param} <> ''"
+        )
     rates = (
         f"({source_rate}) IS NOT NULL AND ({source_rate}) > 0 AND "
         f"({target_rate}) IS NOT NULL AND ({target_rate}) > 0 AND "
-        f"{source_meta} AND {target_meta} AND {same_version} AND ({freshness})"
+        f"{source_meta} AND {target_meta} AND {same_version} AND ({freshness}) AND ({version_match})"
     )
     rate = f"CASE WHEN {same} THEN 1 WHEN {rates} THEN ({target_rate}) / ({source_rate}) ELSE NULL END"
-    amount = f"CASE WHEN {same} THEN ({amount_sql}) WHEN {rates} THEN ({amount_sql}) * (({target_rate}) / ({source_rate})) ELSE ({amount_sql}) END"
+    amount = f"CASE WHEN {same} THEN ({amount_sql}) WHEN {rates} THEN ROUND(({amount_sql}) * (({target_rate}) / ({source_rate})), 6) ELSE ({amount_sql}) END"
     currency = f"CASE WHEN {same} OR ({rates}) THEN {target_param} ELSE {source_currency_sql} END"
     available = f"CASE WHEN {same} OR ({rates}) THEN 1 ELSE 0 END"
     return {"amount": amount, "currency": currency, "available": available, "rate": rate}

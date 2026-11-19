@@ -120,6 +120,11 @@ def list_countries():
 
 
 def list_enabled_currencies():
+	from aos.services.fx_service import market_currency_codes
+
+	quoted = market_currency_codes()
+	if not quoted:
+		return []
 	fields = ["name", "symbol"]
 	filters: dict[str, Any] = {}
 	if has_field("Currency", "currency_name"):
@@ -127,6 +132,7 @@ def list_enabled_currencies():
 	if has_field("Currency", "enabled"):
 		fields.append("enabled")
 		filters["enabled"] = 1
+	filters["name"] = ["in", sorted(quoted)]
 	return _bounded_rows(
 		"Currency",
 		maximum=MAX_CURRENCIES,

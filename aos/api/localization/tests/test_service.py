@@ -84,6 +84,21 @@ class TestLocalizationService(AOSFeatureTestMixin, IntegrationTestCase):
 		_value, error = validate_language(row.language_name)
 		self.assertEqual(error["error"], "INVALID_LANGUAGE")
 
+	def test_currency_bundle_only_lists_market_quoted_currencies(self):
+		from aos.services.localization.repository import list_enabled_currencies
+
+		base = self.preference_defaults()[2]
+		with patch("aos.services.fx_service.market_currency_codes", return_value={base}):
+			rows = list_enabled_currencies()
+		self.assertEqual([row.name for row in rows], [base])
+
+	def test_unquoted_enabled_currency_is_not_selectable(self):
+		base = self.preference_defaults()[2]
+		with patch("aos.services.fx_service.is_market_currency_quoted", return_value=False):
+			value, error = validate_currency(base, require_rate=True)
+		self.assertIsNone(value)
+		self.assertEqual(error["error"], "CURRENCY_RATE_UNAVAILABLE")
+
 	def test_guest_context_keeps_preferences_independent(self):
 		bundle, error = get_locale_bundle_payload(use_cache=False)
 		self.assertIsNone(error)

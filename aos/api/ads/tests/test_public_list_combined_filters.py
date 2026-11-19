@@ -6,6 +6,7 @@ from unittest.mock import patch
 from frappe.tests.utils import FrappeTestCase
 
 from aos.api.ads.list_ads import _primary_order, list_ads_impl
+from aos.services.fx_service import FXSnapshot
 
 
 class TestPublicListCombinedFilters(FrappeTestCase):
@@ -48,8 +49,8 @@ class TestPublicListCombinedFilters(FrappeTestCase):
             captured["as_dict"] = as_dict
             return []
 
-        def fake_conversion(*, amount_sql, fresh_after_param):
-            del fresh_after_param
+        def fake_conversion(*, amount_sql, rate_version_param):
+            del rate_version_param
             amount = "current_price" if "CASE WHEN" in amount_sql else "original_price_converted"
             return {
                 "currency": "%(display_currency)s",
@@ -63,6 +64,10 @@ class TestPublicListCombinedFilters(FrappeTestCase):
             patch("aos.api.ads.list_ads.resolve_market_context", return_value=("Kenya", "KES", None)),
             patch("aos.api.ads.list_ads.current_user", return_value="Guest"),
             patch("aos.api.ads.list_ads.get_aos_settings_snapshot", return_value=settings),
+            patch(
+                "aos.api.ads.list_ads.get_fx_snapshot",
+                return_value=FXSnapshot("KES", "test-version", None, {"KES": 1.0}, True),
+            ),
             patch("aos.api.ads.list_ads.resolve_category_filter_values", return_value=["Cars"]),
             patch("aos.api.ads.list_ads.sql_conversion_expressions", side_effect=fake_conversion),
             patch("aos.api.ads.list_ads.frappe.db.sql", side_effect=fake_sql),

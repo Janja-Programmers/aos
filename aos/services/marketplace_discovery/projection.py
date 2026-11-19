@@ -11,12 +11,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import frappe
-from frappe.utils import add_to_date, getdate, now_datetime, nowdate
+from frappe.utils import getdate, nowdate
 
 from aos.services.ads.constants import MAX_IMAGES
 from aos.api.ads.serializers import serialize_ad_list_item
 from aos.api.shared.utils import get_active_wishlist_ad_ids
 from aos.services.currency_conversion import sql_conversion_expressions
+from aos.services.fx_service import get_fx_snapshot
 from aos.services.marketplace_discovery.geography import stable_geographic_rerank
 from aos.services.media.media_service import MediaService
 from aos.utils.aos_settings import get_aos_settings_snapshot
@@ -84,8 +85,8 @@ def public_ad_sql_context(*, viewer_param: str = "viewer", include_fx: bool = Tr
         joins=tuple(joins),
         conditions=tuple(conditions),
         offer_active=offer_active,
-        original_fx=sql_conversion_expressions(amount_sql="a.price", fresh_after_param="%(fx_fresh_after)s"),
-        current_fx=sql_conversion_expressions(amount_sql=native_current, fresh_after_param="%(fx_fresh_after)s"),
+        original_fx=sql_conversion_expressions(amount_sql="a.price", rate_version_param="%(fx_rate_version)s"),
+        current_fx=sql_conversion_expressions(amount_sql=native_current, rate_version_param="%(fx_rate_version)s"),
     )
 
 
@@ -141,12 +142,13 @@ def load_public_ad_items(
         return []
 
     settings = get_aos_settings_snapshot()
+    fx = get_fx_snapshot()
     today = getdate(nowdate())
     values: dict[str, Any] = {
         "candidate_ids": tuple(ordered_ids),
         "display_currency": currency,
         "base_currency": settings.base_currency,
-        "fx_fresh_after": add_to_date(now_datetime(), hours=-settings.fx_max_stale_hours, as_string=True),
+        "fx_rate_version": fx.rate_version if fx.fresh else "",
         "today": today,
     }
     sql_context = public_ad_sql_context(

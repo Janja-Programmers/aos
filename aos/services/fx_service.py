@@ -7,11 +7,12 @@ silently inventing conversions.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+import math
 from typing import Dict
 
 import frappe
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import get_datetime
 
 from aos.services.currency_conversion import ConversionResult, convert_amount
 from aos.utils.aos_settings import get_aos_settings_snapshot
@@ -25,12 +26,12 @@ class FXSnapshot:
     rate_version: str
     as_of: object | None
     rates: Dict[str, float]
-    fresh: bool
+    fresh: bool  # Valid latest successful snapshot; age alone does not revoke a quote.
 
 
 def _site_key() -> str:
     site = str(getattr(getattr(frappe, "local", None), "site", "") or "default").strip()
-    return f"aos:{site}:fx:snapshot:v2"
+    return f"aos:{site}:fx:snapshot:v3"
 
 
 def clear_fx_cache() -> None:
@@ -50,7 +51,11 @@ def get_fx_snapshot(*, use_cache: bool = True) -> FXSnapshot:
         if isinstance(cached, dict) and cached.get("base_currency") == base:
             try:
                 as_of = get_datetime(cached.get("as_of")) if cached.get("as_of") else None
-                fresh = bool(as_of and now_datetime() - as_of <= timedelta(hours=settings.fx_max_stale_hours))
+                fresh = bool(
+                    cached.get("usable")
+                    and as_of
+                    and as_of <= datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+                )
                 return FXSnapshot(base, str(cached.get("rate_version") or ""), as_of, dict(cached.get("rates") or {}), fresh)
             except Exception:
                 pass
@@ -64,27 +69,36 @@ def get_fx_snapshot(*, use_cache: bool = True) -> FXSnapshot:
     rates: Dict[str, float] = {}
     versions = set()
     bases = set()
-    timestamps = []
+    timestamps: set[datetime] = set()
+    invalid = False
     for row in rows:
-        try:
-            rate = float(row.rate_vs_base)
-        except Exception:
-            continue
-        if rate <= 0:
-            continue
-        rates[str(row.currency)] = rate
         versions.add(str(row.rate_version or ""))
         bases.add(str(row.base_currency or ""))
-        snapshot_time = row.provider_timestamp or row.last_updated
-        if snapshot_time:
-            timestamps.append(get_datetime(snapshot_time))
-    if base:
-        rates[base] = 1.0
-    coherent = bool(base and len(versions) == 1 and "" not in versions and bases == {base})
-    as_of = min(timestamps) if timestamps and coherent else None
+        try:
+            rate = float(row.rate_vs_base)
+            timestamp = get_datetime(row.provider_timestamp) if row.provider_timestamp else None
+        except (TypeError, ValueError, OverflowError):
+            invalid = True
+            continue
+        if not math.isfinite(rate) or rate <= 0 or timestamp is None:
+            invalid = True
+            continue
+        rates[str(row.currency)] = rate
+        timestamps.add(timestamp)
+    coherent = bool(
+        base and rows and not invalid and len(versions) == 1 and "" not in versions
+        and bases == {base} and len(timestamps) == 1
+    )
+    as_of = next(iter(timestamps)) if coherent else None
     version = next(iter(versions)) if coherent else ""
-    fresh = bool(as_of and now_datetime() - as_of <= timedelta(hours=settings.fx_max_stale_hours))
-    payload = {"base_currency": base, "rate_version": version, "as_of": str(as_of or ""), "rates": rates}
+    fresh = bool(
+        as_of and as_of <= datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    )
+    if fresh:
+        rates[base] = 1.0
+    else:
+        rates.clear()
+    payload = {"base_currency": base, "rate_version": version, "as_of": str(as_of or ""), "rates": rates, "usable": fresh}
     cache.set_value(key, payload, expires_in_sec=CACHE_TTL)
     return FXSnapshot(base, version, as_of, rates, fresh)
 
@@ -113,3 +127,27 @@ def convert(amount: float, from_currency: str, to_currency: str) -> float:
     if not result.available:
         raise RuntimeError("FX_RATE_UNAVAILABLE")
     return result.amount
+
+
+def is_market_currency_quoted(currency: str) -> bool:
+    """Only offer a currency when a coherent FX quote can price it.
+
+    The configured base needs no database quote: its conversion rate is 1.
+    A clean site can therefore initialize its base preference before its first
+    provider fetch without inventing prices for foreign currencies.
+    """
+    code = str(currency or "").strip().upper()
+    snapshot = get_fx_snapshot()
+    return bool(code and snapshot.base_currency and (
+        code == snapshot.base_currency or (snapshot.fresh and code in snapshot.rates)
+    ))
+
+
+def market_currency_codes() -> set[str]:
+    """Current rate-covered codes for the public Localization selector."""
+    snapshot = get_fx_snapshot()
+    if not snapshot.base_currency:
+        return set()
+    if snapshot.fresh:
+        return set(snapshot.rates)
+    return {snapshot.base_currency}

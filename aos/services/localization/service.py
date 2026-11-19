@@ -27,6 +27,10 @@ from .serializers import country_code_to_flag
 from .validators import resolve_accept_language, validate_country, validate_currency, validate_language
 
 
+def _validate_market_currency(value):
+    return validate_currency(value, require_rate=True)
+
+
 def get_default_preferences(*, use_cache: bool = True):
 	if use_cache:
 		cached = cache_get(LOCALIZATION_DEFAULTS_CACHE_KEY)
@@ -40,7 +44,7 @@ def get_default_preferences(*, use_cache: bool = True):
 	}
 	validators = {
 		"country": validate_country,
-		"currency": validate_currency,
+		"currency": _validate_market_currency,
 		"language": validate_language,
 	}
 	resolved: dict[str, str] = {}
@@ -70,7 +74,7 @@ def resolve_guest_context(
 	sources: dict[str, str] = {}
 	validators: tuple[tuple[str, Any, Callable[..., Any]], ...] = (
 		("country", country, validate_country),
-		("currency", currency, validate_currency),
+		("currency", currency, _validate_market_currency),
 		("language", language, validate_language),
 	)
 	for field, value, validator in validators:

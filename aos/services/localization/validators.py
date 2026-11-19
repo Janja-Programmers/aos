@@ -67,7 +67,7 @@ def validate_location(value: Any, *, country: str | None = None, required: bool 
 		)
 	return str(row.name), None
 
-def validate_currency(value: Any, *, required: bool = True):
+def validate_currency(value: Any, *, required: bool = True, require_rate: bool = False):
 	value = clean_text(value, max_length=MAX_CURRENCY_INPUT_LENGTH).upper()
 	if not value:
 		if required:
@@ -78,6 +78,14 @@ def validate_currency(value: Any, *, required: bool = True):
 		return None, fail("Invalid currency.", error="INVALID_CURRENCY", data={"field": "currency"})
 	if "enabled" in row and not int(row.enabled or 0):
 		return None, fail("Currency is disabled.", error="DISABLED_CURRENCY", data={"field": "currency"})
+	if require_rate:
+		from aos.services.fx_service import is_market_currency_quoted
+
+		if not is_market_currency_quoted(str(row.name)):
+			return None, fail(
+				"Currency has no supported exchange-rate quote.",
+				error="CURRENCY_RATE_UNAVAILABLE", data={"field": "currency"},
+			)
 	return str(row.name), None
 
 

@@ -135,7 +135,7 @@ def _validate_reference_filters(result: dict[str, Any]) -> None:
             raise AdsValidationError("Invalid search country.", code="SEARCH_INVALID_FILTERS")
         result["country"]=resolved
     if currency:
-        resolved,error=validate_currency(currency)
+        resolved,error=validate_currency(currency, require_rate=True)
         if error or not resolved:
             raise AdsValidationError("Invalid search currency.", code="SEARCH_INVALID_FILTERS")
         result["currency"]=resolved

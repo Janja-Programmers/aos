@@ -40,7 +40,7 @@ def resolve_currency(value: str | None):
     """Resolve a currency input to Currency.name."""
 
     from aos.services.localization import validate_currency
-    return validate_currency(value, required=False)
+    return validate_currency(value, required=False, require_rate=True)
 
 
 # LOCATION

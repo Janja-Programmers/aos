@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 import frappe
-from frappe.utils import add_days, add_to_date, getdate, now_datetime, nowdate
+from frappe.utils import add_days, getdate, nowdate
 
 from aos.api.shared.auth import current_user
 from aos.api.shared.market_context import resolve_market_context
@@ -22,6 +22,7 @@ from aos.services.ads.constants import MAX_IMAGES
 from aos.services.ads.errors import AdsValidationError
 from aos.services.ads.validation import decode_recent_cursor, encode_recent_cursor, normalize_public_list_filters
 from aos.services.currency_conversion import sql_conversion_expressions
+from aos.services.fx_service import get_fx_snapshot
 from aos.services.marketplace_discovery.geography import sql_geographic_bucket
 from aos.services.media.media_service import MediaService
 from aos.services.search_ranking_service import search_ad_candidates
@@ -116,13 +117,14 @@ def list_ads_impl(**kwargs):
         viewer = current_user()
         today = getdate(nowdate())
         settings = get_aos_settings_snapshot()
+        fx = get_fx_snapshot()
         limit, offset = filters["limit"], filters["offset"]
         geo_bucket = sql_geographic_bucket(table_alias="a")
 
         values: Dict[str, Any] = {
             "country": country or "", "location": location, "today": today,
             "display_currency": display_currency, "base_currency": settings.base_currency,
-            "fx_fresh_after": add_to_date(now_datetime(), hours=-settings.fx_max_stale_hours, as_string=True),
+            "fx_rate_version": fx.rate_version if fx.fresh else "",
             "limit": limit, "offset": offset,
         }
         conditions = [
@@ -184,8 +186,8 @@ def list_ads_impl(**kwargs):
             AND (a.offer_start_date IS NULL OR a.offer_start_date <= %(today)s)
             AND (a.offer_end_date IS NULL OR a.offer_end_date >= %(today)s)"""
         native_current = f"CASE WHEN {offer_active} THEN a.offer_price ELSE a.price END"
-        original_fx = sql_conversion_expressions(amount_sql="a.price", fresh_after_param="%(fx_fresh_after)s")
-        current_fx = sql_conversion_expressions(amount_sql=native_current, fresh_after_param="%(fx_fresh_after)s")
+        original_fx = sql_conversion_expressions(amount_sql="a.price", rate_version_param="%(fx_rate_version)s")
+        current_fx = sql_conversion_expressions(amount_sql=native_current, rate_version_param="%(fx_rate_version)s")
         if filters["promotion_type"] in {"offer", "flash_sale", "deal"}:
             conditions.append(f"({offer_active})")
         if filters["promotion_type"] == "flash_sale":
