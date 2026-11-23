@@ -40,6 +40,49 @@ class TestFXService(TestCase):
             snapshot = get_fx_snapshot(use_cache=False)
         return snapshot
 
+    def test_snapshot_uses_database_if_redis_connection_fails(self):
+        rows = [_row("USD", 1.0), _row("KES", 129.5)]
+        settings = SimpleNamespace(base_currency="USD", fx_max_stale_hours=24)
+        with (
+            patch("aos.services.fx_service.get_aos_settings_snapshot", return_value=settings),
+            patch("aos.services.fx_service.frappe.get_all", return_value=rows) as db_read,
+            patch("aos.services.fx_service.frappe.cache", side_effect=RuntimeError("redis down")),
+        ):
+            snapshot = get_fx_snapshot(use_cache=True)
+        self.assertTrue(snapshot.fresh)
+        self.assertEqual(snapshot.rates["KES"], 129.5)
+        db_read.assert_called_once()
+
+    def test_snapshot_uses_database_if_redis_read_fails(self):
+        rows = [_row("USD", 1.0), _row("KES", 129.5)]
+        settings = SimpleNamespace(base_currency="USD", fx_max_stale_hours=24)
+        cache = MagicMock()
+        cache.get_value.side_effect = RuntimeError("redis read down")
+        with (
+            patch("aos.services.fx_service.get_aos_settings_snapshot", return_value=settings),
+            patch("aos.services.fx_service.frappe.get_all", return_value=rows),
+            patch("aos.services.fx_service.frappe.cache", return_value=cache),
+        ):
+            snapshot = get_fx_snapshot(use_cache=True)
+        self.assertTrue(snapshot.fresh)
+        self.assertEqual(snapshot.rates["KES"], 129.5)
+        cache.set_value.assert_called_once()
+
+    def test_snapshot_survives_redis_write_failure(self):
+        rows = [_row("USD", 1.0), _row("KES", 129.5)]
+        settings = SimpleNamespace(base_currency="USD", fx_max_stale_hours=24)
+        cache = MagicMock()
+        cache.set_value.side_effect = RuntimeError("redis write down")
+        with (
+            patch("aos.services.fx_service.get_aos_settings_snapshot", return_value=settings),
+            patch("aos.services.fx_service.frappe.get_all", return_value=rows),
+            patch("aos.services.fx_service.frappe.cache", return_value=cache),
+        ):
+            snapshot = get_fx_snapshot(use_cache=False)
+        self.assertTrue(snapshot.fresh)
+        self.assertEqual(snapshot.rates["USD"], 1.0)
+        self.assertEqual(snapshot.rates["KES"], 129.5)
+
     def test_last_successful_snapshot_remains_usable_when_older_than_day(self):
         snapshot = self._snapshot([_row("USD", 1.0), _row("KES", 129.5)])
         self.assertTrue(snapshot.fresh)

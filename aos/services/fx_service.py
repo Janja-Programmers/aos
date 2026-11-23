@@ -44,12 +44,18 @@ def clear_fx_cache() -> None:
 def get_fx_snapshot(*, use_cache: bool = True) -> FXSnapshot:
     settings = get_aos_settings_snapshot()
     base = str(settings.base_currency or "").strip()
-    cache = frappe.cache()
+    # FX pricing must remain database-backed when Redis is unavailable, just
+    # like Settings and Localization. Cache is an optimization, not an authority.
+    cache = None
+    try:
+        cache = frappe.cache()
+    except Exception:
+        pass
     key = _site_key()
-    if use_cache:
-        cached = cache.get_value(key)
-        if isinstance(cached, dict) and cached.get("base_currency") == base:
-            try:
+    if use_cache and cache is not None:
+        try:
+            cached = cache.get_value(key)
+            if isinstance(cached, dict) and cached.get("base_currency") == base:
                 as_of = get_datetime(cached.get("as_of")) if cached.get("as_of") else None
                 fresh = bool(
                     cached.get("usable")
@@ -57,8 +63,8 @@ def get_fx_snapshot(*, use_cache: bool = True) -> FXSnapshot:
                     and as_of <= datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
                 )
                 return FXSnapshot(base, str(cached.get("rate_version") or ""), as_of, dict(cached.get("rates") or {}), fresh)
-            except Exception:
-                pass
+        except Exception:
+            pass
 
     rows = frappe.get_all(
         "AOS Exchange Rate",
@@ -99,7 +105,12 @@ def get_fx_snapshot(*, use_cache: bool = True) -> FXSnapshot:
     else:
         rates.clear()
     payload = {"base_currency": base, "rate_version": version, "as_of": str(as_of or ""), "rates": rates, "usable": fresh}
-    cache.set_value(key, payload, expires_in_sec=CACHE_TTL)
+    if cache is not None:
+        try:
+            cache.set_value(key, payload, expires_in_sec=CACHE_TTL)
+        except Exception:
+            # A failed cache write cannot invalidate a coherent DB snapshot.
+            pass
     return FXSnapshot(base, version, as_of, rates, fresh)
 
 
