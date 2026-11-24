@@ -57,8 +57,14 @@ while IFS= read -r service; do
     else
         runtime=(--python "${python_executable}")
     fi
+    # Image-search uses PyTorch with Linux-only CUDA dependencies.
+    # Resolve its production lock for Ubuntu x86-64, even on macOS.
+    production_runtime=("${runtime[@]}")
+    if [[ "${service}" == "image-search" ]]; then
+        production_runtime+=(--python-platform x86_64-manylinux_2_28)
+    fi
     compile_lock "infra/${service}/requirements.lock" "${security_floors}" \
-        "${runtime[@]}" "${CI_ROOT}/infra/${service}/requirements.txt"
+        "${production_runtime[@]}" "${CI_ROOT}/infra/${service}/requirements.txt"
     compile_lock "infra/${service}/requirements-test.lock" "${security_floors}" \
         "${runtime[@]}" "${CI_ROOT}/infra/${service}/requirements-test.txt"
 done <"${CI_ROOT}/ci/service-matrix.txt"
