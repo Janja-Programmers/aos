@@ -9,7 +9,7 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     # HTTP
-    "requests==2.33.1",
+    "requests==2.34.2",
 
     # STORAGE
     "minio==7.2.20",
