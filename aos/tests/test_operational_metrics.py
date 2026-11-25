@@ -158,7 +158,12 @@ class TestOperationalMetrics(FrappeTestCase):
 				continue
 			label_block = line.split("{", 1)[1].split("}", 1)[0]
 			for pair in label_block.split(","):
-				self.assertIn(pair.split("=", 1)[0], allowed_label_names)
+				name, value = pair.split("=", 1)
+				if name == "purpose":
+					self.assertIn(line.split("{", 1)[0], {"aos_media_events_total", "aos_media_bytes_total"})
+					self.assertIn(value.strip('"'), metrics._ALLOWED_MEDIA_PURPOSES)
+				else:
+					self.assertIn(name, allowed_label_names)
 
 
 	def test_dependency_metrics_never_run_deep_operational_health(self):
@@ -269,3 +274,26 @@ class TestOperationalMetrics(FrappeTestCase):
 		cache.hgetall.assert_not_called()
 		cache.execute_command.return_value = {}
 		self.assertEqual(metrics._read_metric_hash(cache, metrics._REDIS_KEYS["requests"]), {})
+
+	def test_media_metric_purpose_values_are_bounded(self):
+		from unittest.mock import Mock
+
+		cache = Mock()
+		purpose = next(iter(metrics.MEDIA_PURPOSES))
+		hashes = {
+			metrics._REDIS_KEYS["media_events"]: {
+				f"upload_completed|{purpose}|success": 2,
+				"upload_completed|unknown|rejected": 1,
+				"upload_completed|unregistered-purpose|success": 99,
+			},
+			metrics._REDIS_KEYS["media_bytes"]: {purpose: 128, "unregistered-purpose": 999},
+		}
+		cache.execute_command.side_effect = lambda command, key: hashes.get(key, {})
+		lines: list[str] = []
+		with patch.object(metrics, "_redis_cache", return_value=cache):
+			metrics._safe_media_metrics(lines)
+		output = "\n".join(lines)
+		self.assertIn(f'purpose="{purpose}"', output)
+		self.assertIn('purpose="unknown"', output)
+		self.assertNotIn("unregistered-purpose", output)
+		self.assertIn(f'aos_media_bytes_total{{purpose="{purpose}"}} 128', output)
