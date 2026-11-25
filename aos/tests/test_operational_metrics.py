@@ -224,7 +224,13 @@ class TestOperationalMetrics(FrappeTestCase):
 				self.hashes.setdefault(key, {})[field] = int(self.hashes.setdefault(key, {}).get(field, 0)) + int(amount)
 			def hincrbyfloat(self, key, field, amount):
 				self.hashes.setdefault(key, {})[field] = float(self.hashes.setdefault(key, {}).get(field, 0)) + float(amount)
-			def hgetall(self, key): return dict(self.hashes.get(key, {}))
+			def hgetall(self, key):
+				raise AssertionError("pickle wrapper must not read numeric metrics")
+
+			def execute_command(self, command, key):
+				if command != "HGETALL":
+					raise AssertionError(command)
+				return {str(k).encode(): str(v).encode() for k, v in self.hashes.get(key, {}).items()}
 
 		redis = FakeRedis()
 		with patch.dict("os.environ", {"AOS_ENVIRONMENT": "production", "AOS_METRICS_ALLOW_PROCESS_FALLBACK": "false"}, clear=False):
@@ -249,3 +255,17 @@ class TestOperationalMetrics(FrappeTestCase):
 				requests, _counts, _sums, _buckets, _errors, _limits, ready = metrics._http_snapshot()
 		self.assertEqual(ready, 0)
 		self.assertEqual(requests, {})
+
+	def test_raw_metric_hash_reader_preserves_existing_keys_and_numeric_values(self):
+		from unittest.mock import Mock
+
+		cache = Mock()
+		cache.hgetall.side_effect = AssertionError("pickle wrapper must not be used")
+		cache.execute_command.return_value = {b"integer": b"3", b"fraction": b"1.25", b"bad": b"invalid"}
+		for key in metrics._REDIS_KEYS.values():
+			with self.subTest(key=key):
+				self.assertEqual(metrics._read_metric_hash(cache, key), {"integer": 3.0, "fraction": 1.25})
+				cache.execute_command.assert_called_with("HGETALL", key)
+		cache.hgetall.assert_not_called()
+		cache.execute_command.return_value = {}
+		self.assertEqual(metrics._read_metric_hash(cache, metrics._REDIS_KEYS["requests"]), {})
