@@ -80,6 +80,11 @@ def _decode_hash(raw: Any) -> dict[str, float]:
 	return result
 
 
+def _read_metric_hash(cache: Any, key: str) -> dict[str, float]:
+	# Metrics use raw numeric hashes, not RedisWrapper's site-prefixed pickle hashes.
+	return _decode_hash(cache.execute_command("HGETALL", key))
+
+
 def _redis_increment(key: str, field: str, amount: float = 1) -> bool:
 	try:
 		cache = _redis_cache()
@@ -138,7 +143,7 @@ def record_account_event(*, event: str, outcome: str = "success", amount: int = 
 
 def _safe_account_metrics(lines: list[str]) -> None:
     try:
-        raw = _decode_hash(_redis_cache().hgetall(_REDIS_KEYS["account_events"]))
+        raw = _read_metric_hash(_redis_cache(), _REDIS_KEYS["account_events"])
     except Exception:
         with _LOCK:
             raw = {"|".join(key): value for key, value in _ACCOUNT_EVENTS.items()}
@@ -181,7 +186,7 @@ def record_call_event(*, event: str, outcome: str = "success", amount: int = 1) 
 
 def _safe_call_metrics(lines: list[str]) -> None:
     try:
-        raw = _decode_hash(_redis_cache().hgetall(_REDIS_KEYS["call_events"]))
+        raw = _read_metric_hash(_redis_cache(), _REDIS_KEYS["call_events"])
     except Exception:
         with _LOCK:
             raw = {"|".join(key): value for key, value in _CALL_EVENTS.items()}
@@ -225,7 +230,7 @@ def record_catalog_event(*, event: str, outcome: str = "success", amount: int = 
 
 def _safe_catalog_metrics(lines: list[str]) -> None:
     try:
-        raw = _decode_hash(_redis_cache().hgetall(_REDIS_KEYS["catalog_events"]))
+        raw = _read_metric_hash(_redis_cache(), _REDIS_KEYS["catalog_events"])
     except Exception:
         with _LOCK:
             raw = {"|".join(key): value for key, value in _CATALOG_EVENTS.items()}
@@ -301,10 +306,10 @@ def record_media_event(
 def _safe_media_metrics(lines: list[str]) -> None:
 	try:
 		cache = _redis_cache()
-		raw_events = _decode_hash(cache.hgetall(_REDIS_KEYS["media_events"]))
-		raw_bytes = _decode_hash(cache.hgetall(_REDIS_KEYS["media_bytes"]))
-		raw_counts = _decode_hash(cache.hgetall(_REDIS_KEYS["media_duration_count"]))
-		raw_sums = _decode_hash(cache.hgetall(_REDIS_KEYS["media_duration_sum"]))
+		raw_events = _read_metric_hash(cache, _REDIS_KEYS["media_events"])
+		raw_bytes = _read_metric_hash(cache, _REDIS_KEYS["media_bytes"])
+		raw_counts = _read_metric_hash(cache, _REDIS_KEYS["media_duration_count"])
+		raw_sums = _read_metric_hash(cache, _REDIS_KEYS["media_duration_sum"])
 	except Exception:
 		with _LOCK:
 			raw_events = {"|".join(key): value for key, value in _MEDIA_EVENTS.items()}
@@ -585,7 +590,7 @@ def _safe_outbox_metrics(lines: list[str]) -> None:
 			)
 
 	try:
-		raw_events = _decode_hash(_redis_cache().hgetall(_REDIS_KEYS["outbox_events"]))
+		raw_events = _read_metric_hash(_redis_cache(), _REDIS_KEYS["outbox_events"])
 	except Exception:
 		raw_events = {}
 	lines.extend([
@@ -689,12 +694,12 @@ def _safe_config_metrics(lines: list[str]) -> None:
 def _http_snapshot() -> tuple[dict, dict, dict, dict, dict, dict, int]:
 	try:
 		cache = _redis_cache()
-		raw_requests = _decode_hash(cache.hgetall(_REDIS_KEYS["requests"]))
-		raw_counts = _decode_hash(cache.hgetall(_REDIS_KEYS["duration_count"]))
-		raw_sums = _decode_hash(cache.hgetall(_REDIS_KEYS["duration_sum"]))
-		raw_buckets = _decode_hash(cache.hgetall(_REDIS_KEYS["duration_buckets"]))
-		raw_exceptions = _decode_hash(cache.hgetall(_REDIS_KEYS["exceptions"]))
-		raw_limits = _decode_hash(cache.hgetall(_REDIS_KEYS["rate_limits"]))
+		raw_requests = _read_metric_hash(cache, _REDIS_KEYS["requests"])
+		raw_counts = _read_metric_hash(cache, _REDIS_KEYS["duration_count"])
+		raw_sums = _read_metric_hash(cache, _REDIS_KEYS["duration_sum"])
+		raw_buckets = _read_metric_hash(cache, _REDIS_KEYS["duration_buckets"])
+		raw_exceptions = _read_metric_hash(cache, _REDIS_KEYS["exceptions"])
+		raw_limits = _read_metric_hash(cache, _REDIS_KEYS["rate_limits"])
 		requests = {tuple(k.split("|", 2)): int(v) for k, v in raw_requests.items() if len(k.split("|", 2)) == 3}
 		counts = {tuple(k.split("|", 1)): int(v) for k, v in raw_counts.items() if len(k.split("|", 1)) == 2}
 		sums = {tuple(k.split("|", 1)): float(v) for k, v in raw_sums.items() if len(k.split("|", 1)) == 2}
