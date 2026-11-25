@@ -454,9 +454,22 @@ def _monitored_queues(env: Mapping[str, Any] | None) -> list[str]:
 	return queues
 
 
+def _resolve_monitored_queue_name(queue_name: str, generate_qname: Callable[[str], str]) -> str:
+	prefix = generate_qname("")
+	if not prefix.endswith(":") or not prefix[:-1]:
+		raise ValueError("Invalid bench queue namespace")
+	if ":" not in queue_name:
+		if not queue_name:
+			raise ValueError("Empty queue name")
+		return generate_qname(queue_name)
+	if not queue_name.startswith(prefix) or not queue_name[len(prefix):] or ":" in queue_name[len(prefix):]:
+		raise ValueError("Invalid monitored queue namespace")
+	return queue_name
+
+
 def _collect_queue_stats(*, env: Mapping[str, Any] | None) -> list[dict[str, Any]]:
 	try:
-		from frappe.utils.background_jobs import get_redis_conn
+		from frappe.utils.background_jobs import generate_qname, get_redis_conn
 		from rq import Queue
 		from rq.registry import (
 			DeferredJobRegistry,
@@ -471,10 +484,10 @@ def _collect_queue_stats(*, env: Mapping[str, Any] | None) -> list[dict[str, Any
 
 	def registry_count(registry_cls: Any, queue: Any) -> tuple[int, bool]:
 		try:
-			return len(registry_cls(queue=queue)), False
+			return registry_cls(queue=queue).get_job_count(cleanup=False), False
 		except TypeError:
 			try:
-				return len(registry_cls(queue.name, connection=conn)), False
+				return registry_cls(queue.name, connection=conn).get_job_count(cleanup=False), False
 			except Exception:
 				return 0, True
 		except Exception:
@@ -483,7 +496,7 @@ def _collect_queue_stats(*, env: Mapping[str, Any] | None) -> list[dict[str, Any
 	rows: list[dict[str, Any]] = []
 	for queue_name in _monitored_queues(env):
 		try:
-			queue = Queue(queue_name, connection=conn)
+			queue = Queue(_resolve_monitored_queue_name(queue_name, generate_qname), connection=conn)
 			failed, failed_error = registry_count(FailedJobRegistry, queue)
 			started, started_error = registry_count(StartedJobRegistry, queue)
 			scheduled, scheduled_error = registry_count(ScheduledJobRegistry, queue)
