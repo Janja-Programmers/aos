@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 
+from unittest.mock import Mock, patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from aos.utils.job_monitoring import validate_job_monitoring
+from aos.utils.job_monitoring import (
+    _collect_queue_stats,
+    _resolve_monitored_queue_name,
+    validate_job_monitoring,
+)
 
 
 class TestJobMonitoring(FrappeTestCase):
@@ -279,3 +285,42 @@ class TestJobMonitoring(FrappeTestCase):
         self.assertEqual(statuses["frappe_workers"], "unhealthy")
         self.assertEqual(statuses["frappe_scheduler"], "unhealthy")
 
+
+    def test_monitored_queue_namespace(self):
+        def qualify(name):
+            return f"testbench:{name}"
+
+        self.assertEqual(_resolve_monitored_queue_name("short", qualify), "testbench:short")
+        self.assertEqual(_resolve_monitored_queue_name("testbench:short", qualify), "testbench:short")
+        for name in ("", "foreign:short", "testbench:", "testbench:foreign:short"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                _resolve_monitored_queue_name(name, qualify)
+
+    def test_queue_monitor_counts_without_registry_cleanup(self):
+        from rq.registry import DeferredJobRegistry, FailedJobRegistry, ScheduledJobRegistry, StartedJobRegistry
+
+        connection = Mock()
+        connection.llen.return_value = 7
+        connection.zcard.return_value = 2
+        with (
+            patch("frappe.utils.background_jobs.get_redis_conn", return_value=connection),
+            patch("frappe.utils.background_jobs.generate_qname", side_effect=lambda name: f"testbench:{name}"),
+            patch("aos.utils.job_monitoring._monitored_queues", return_value=["short", "foreign:short"]),
+            patch.object(FailedJobRegistry, "cleanup", side_effect=AssertionError("cleanup forbidden")),
+            patch.object(StartedJobRegistry, "cleanup", side_effect=AssertionError("cleanup forbidden")),
+            patch.object(ScheduledJobRegistry, "cleanup", side_effect=AssertionError("cleanup forbidden")),
+            patch.object(DeferredJobRegistry, "cleanup", side_effect=AssertionError("cleanup forbidden")),
+        ):
+            rows = _collect_queue_stats(env={})
+        self.assertEqual(rows[0]["queue"], "short")
+        self.assertEqual(rows[0]["queued_count"], 7)
+        self.assertFalse(rows[0]["inspection_failed"])
+        for field in ("failed_count", "started_count", "scheduled_count", "deferred_count"):
+            self.assertEqual(rows[0][field], 2)
+        connection.llen.assert_called_once_with("rq:queue:testbench:short")
+        self.assertEqual(connection.zcard.call_count, 4)
+        self.assertEqual(rows[1]["status"], "unhealthy")
+
+    def test_queue_monitor_redis_failure_is_unhealthy(self):
+        with patch("frappe.utils.background_jobs.get_redis_conn", side_effect=RuntimeError("unavailable")):
+            self.assertEqual(_collect_queue_stats(env={}), [{"queue": "all", "status": "unhealthy"}])
