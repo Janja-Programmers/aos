@@ -376,7 +376,7 @@ invalidate the processing generation and release stale derived video assets;
 resubmit the updated draft for processing. Already published playback assets
 are unchanged. FFmpeg mixes the two gains without automatic normalization and
 uses a limiter without automatic makeup gain, so a muted track cannot reduce
-the other track's gain. The new mix can be louder than legacy normalized
+the other track's gain. The new mix can be louder than the previous normalized
 mixing when both tracks are active. A muted original-only video retains a
 silent AAC stream for HLS but does not generate a new reusable Original Sound.
 The watermark download path consumes already mixed playback.
@@ -389,7 +389,7 @@ versions. Quiesce new Short submissions and drain/reconcile active video jobs
 before the rollout, to avoid mixed-version payloads and retry identities.
 Back up the database and source before applying the overlay. Run `bench
 --site <site> migrate` to install the `AOS Short.original_sound_volume` Float
-field (default 1). Verify legacy rows have the intended default before enabling
+field (default 1). Verify existing rows have the intended default before enabling
 new writes; do not blanket-reset zero gains after the feature is in use.
 Restart/rebuild the applicable Frappe and video-processing services according
 to the environment's deployment procedure. Do not deploy to production without
