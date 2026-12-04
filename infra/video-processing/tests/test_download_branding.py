@@ -3,17 +3,31 @@ from __future__ import annotations
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from app import worker
 from app.download_branding import FONT_PATH, OUTRO_SECONDS, render_branding
 from PIL import Image, ImageChops
-from tests.test_worker import settings
 
 pytestmark = pytest.mark.skipif(
 	not shutil.which("ffmpeg") or not shutil.which("ffprobe") or not Path(FONT_PATH).is_file(),
 	reason="FFmpeg and packaged DejaVu font required for real render tests",
 )
+
+
+def _worker_settings():
+	return SimpleNamespace(
+		max_width=4096,
+		max_height=4096,
+		max_pixels=16777216,
+		min_aspect_ratio=0.25,
+		max_aspect_ratio=4.0,
+		allowed_video_codecs=("h264", "hevc", "vp8", "vp9", "av1", "mpeg4"),
+		ffprobe_timeout_seconds=30,
+		ffmpeg_timeout_seconds=1800,
+		ffmpeg_threads=2,
+	)
 
 
 def _frame(path, time, dest):
@@ -67,7 +81,7 @@ def test_branding_assets_use_transparency_and_bound_hostile_label(tmp_path):
 
 @pytest.mark.parametrize("width,height,with_audio,duration", [(320, 480, True, 11.3), (480, 320, False, 1.7)])
 def test_branded_download_real_ffmpeg(monkeypatch, tmp_path, width, height, with_audio, duration):
-	monkeypatch.setattr(worker, "get_settings", settings)
+	monkeypatch.setattr(worker, "get_settings", _worker_settings)
 	source = tmp_path / "source.mp4"
 	output = tmp_path / "download.mp4"
 	cmd = ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x435c72:s={width}x{height}:r=30"]
