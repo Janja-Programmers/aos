@@ -5,10 +5,9 @@ import shutil
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageChops
-
 from app import worker
 from app.download_branding import FONT_PATH, OUTRO_SECONDS, render_branding
+from PIL import Image, ImageChops
 from tests.test_worker import settings
 
 pytestmark = pytest.mark.skipif(
