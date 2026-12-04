@@ -40,7 +40,7 @@ class SoundInput(ObjectInput):
     sound_id: str | None = Field(default=None, max_length=140)
     start_ms: int = Field(default=0, ge=0)
     duration_ms: int = Field(default=0, ge=0)
-    volume: float = Field(default=1.0, ge=0.0, le=1.0)
+    volume: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
 
 
 class OutputConfig(StrictModel):
@@ -80,6 +80,7 @@ class VideoJobRequest(StrictModel):
     operation: str = Field(pattern=r"^(Process|Download|Side By Side|Segment)$")
     callback_url: str = Field(min_length=1, max_length=2048)
     raw_video: ObjectInput
+    original_sound_volume: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     sound: SoundInput | None = None
     source_video: ObjectInput | None = None
     source_start_ms: int = Field(default=0, ge=0)

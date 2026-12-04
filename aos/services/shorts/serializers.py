@@ -58,7 +58,7 @@ def serialize_short_rows(rows:list[dict[str,Any]],*,viewer:str|None)->list[dict[
         photo_payload=[{'media_id':str(p.media),'url':media_urls.get(str(p.media)),'position':int(p.position or 0)} for p in photos.get(sid,[]) if media_urls.get(str(p.media))]
         sr=sounds.get(sid); sound=None
         if sr:
-            sound={'id':str(sr.sound),'title':str(sr.title or ''),'artist':str(sr.artist or ''),'source_type':str(sr.source_type or ''),'available':str(sr.status)=='active','reuse_allowed':bool(str(sr.status)=='active' and int(sr.reuse_allowed or 0)),'url':media_urls.get(str(sr.sound_media or '')),'start_ms':int(sr.start_ms or 0),'duration_ms':int(sr.duration_ms or 0),'volume':float(sr.volume or 1),'is_original':bool(int(sr.is_original_audio or 0))}
+            sound={'id':str(sr.sound),'title':str(sr.title or ''),'artist':str(sr.artist or ''),'source_type':str(sr.source_type or ''),'available':str(sr.status)=='active','reuse_allowed':bool(str(sr.status)=='active' and int(sr.reuse_allowed or 0)),'url':media_urls.get(str(sr.sound_media or '')),'start_ms':int(sr.start_ms or 0),'duration_ms':int(sr.duration_ms or 0),'volume':float(sr.volume if sr.volume is not None else 1.0),'is_original':bool(int(sr.is_original_audio or 0))}
         payload={
             'id':sid,'content_type':r.get('content_type'),'caption':str(r.get('caption') or ''),'audience':r.get('audience'),
             'posted_on':r.get('posted_on'),'duration_seconds':float(r.get('duration_seconds') or 0),
@@ -88,6 +88,9 @@ def serialize_owner_short(doc, *, viewer: str) -> dict[str, Any]:
         "revision": int(doc.revision or 0),
     })
     if doc.content_type == "Video":
+        public["original_sound_volume"] = float(doc.original_sound_volume if doc.original_sound_volume is not None else 1.0)
+        sound = public.get("sound")
+        public["added_sound_volume"] = sound["volume"] if sound and not sound["is_original"] else None
         media_id = str(doc.raw_video_media or "")
         public["raw_video_media"] = media_id or None
         public["raw_video_preview_url"] = None

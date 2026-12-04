@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -237,7 +238,20 @@ def _extract_original_audio(input_path: str, output_path: str, duration: float) 
 	_run(cmd, "Original audio extraction failed")
 
 
-def _generate_mp4_original(input_path: str, output_path: str, duration: float) -> None:
+def _audio_gain(value: Any) -> float:
+	if value is None:
+		return 1.0
+	try:
+		gain = float(value)
+	except (TypeError, ValueError, OverflowError) as exc:
+		raise VideoProcessingError("Invalid audio volume") from exc
+	if not math.isfinite(gain) or not 0 <= gain <= 1:
+		raise VideoProcessingError("Invalid audio volume")
+	return gain
+
+
+def _generate_mp4_original(input_path: str, output_path: str, duration: float, original_volume: float = 1.0) -> None:
+	original_volume = _audio_gain(original_volume)
 	if _has_audio(input_path):
 		cmd = [
 			"ffmpeg",
@@ -248,6 +262,8 @@ def _generate_mp4_original(input_path: str, output_path: str, duration: float) -
 			"0:v:0",
 			"-map",
 			"0:a:0?",
+			"-af",
+			f"volume={original_volume},apad",
 			"-c:v",
 			"libx264",
 			"-preset",
@@ -290,7 +306,8 @@ def _generate_mp4_original(input_path: str, output_path: str, duration: float) -
 
 
 def _generate_mp4_with_sound(
-	input_path: str, sound_path: str, output_path: str, duration: float, sound: dict[str, Any]
+	input_path: str, sound_path: str, output_path: str, duration: float, sound: dict[str, Any],
+	original_volume: float = 1.0,
 ) -> None:
 	"""Mix selected sound with original video audio when present.
 
@@ -301,20 +318,17 @@ def _generate_mp4_with_sound(
 	selected_duration = float(sound.get("duration_ms") or 0) / 1000.0
 	trim_duration = selected_duration if selected_duration > 0 else float(duration)
 	trim_duration = max(trim_duration, 0.1)
-	try:
-		volume = float(sound.get("volume") if sound.get("volume") is not None else 1.0)
-	except Exception:
-		volume = 1.0
-	volume = min(max(volume, 0.0), 1.0)
+	volume = _audio_gain(sound.get("volume"))
+	original_volume = _audio_gain(original_volume)
 
 	if _has_audio(input_path):
 		audio_filter = (
-			f"[0:a]aresample=async=1:first_pts=0,apad,"
+			f"[0:a]volume={original_volume},aresample=async=1:first_pts=0,apad,"
 			f"atrim=0:{float(duration):.3f}[original];"
 			f"[1:a]volume={volume},atrim=0:{trim_duration:.3f},"
 			f"asetpts=PTS-STARTPTS,apad,atrim=0:{float(duration):.3f}[music];"
 			"[original][music]amix=inputs=2:duration=longest:"
-			f"dropout_transition=2:normalize=1,atrim=0:{float(duration):.3f}[aout]"
+			f"dropout_transition=0:normalize=0,alimiter=limit=0.95:level=0:latency=1,atrim=0:{float(duration):.3f}[aout]"
 		)
 	else:
 		audio_filter = (
@@ -619,6 +633,7 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 		callback_url = str(payload.get("callback_url") or "").strip()
 		raw_video = dict(payload.get("raw_video") or {})
 		sound = payload.get("sound")
+		original_volume = _audio_gain(payload.get("original_sound_volume"))
 		output = dict(payload.get("output") or {})
 		if not short_id.startswith("SHR-") or not job_id or not callback_url or operation not in {"Process", "Download", "Side By Side", "Segment"}:
 			raise VideoProcessingError("Invalid video job payload")
@@ -680,9 +695,9 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 
 			final_path = os.path.join(work_dir, "final.mp4")
 			if sound_path:
-				_generate_mp4_with_sound(working_source, sound_path, final_path, duration, sound or {})
+				_generate_mp4_with_sound(working_source, sound_path, final_path, duration, sound or {}, original_volume)
 			else:
-				_generate_mp4_original(working_source, final_path, duration)
+				_generate_mp4_original(working_source, final_path, duration, original_volume)
 			final_meta = _probe_video(final_path)
 			duration = float(final_meta["duration"])
 
@@ -722,7 +737,7 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 			sbm.update({"filename": f"{short_id}_storyboard.json"})
 			outputs["storyboard_manifest"] = sbm
 
-			if not sound_path and _has_audio(working_source):
+			if not sound_path and original_volume > 0 and _has_audio(working_source):
 				audio_path = os.path.join(work_dir, "original.m4a")
 				_extract_original_audio(final_path, audio_path, duration)
 				audio_key = f"{str(output['sound_base_path']).strip('/')}/{short_id}/{version}/original.m4a"

@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Africa Online Stores and contributors
 from __future__ import annotations
 
+import math
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import now_datetime
@@ -30,6 +32,9 @@ class AOSShort(Document):
             self.processing_status = "Not Required"
 
     def validate(self):
+        self.original_sound_volume = float(self.original_sound_volume if self.original_sound_volume is not None else 1.0)
+        if not math.isfinite(self.original_sound_volume) or not 0 <= self.original_sound_volume <= 1:
+            frappe.throw("Original sound volume must be between 0 and 1")
         if self.content_type not in _CONTENT_TYPES: frappe.throw("Invalid Short content type")
         if self.lifecycle_status not in _LIFECYCLE: frappe.throw("Invalid Short lifecycle status")
         if self.processing_status not in _PROCESSING: frappe.throw("Invalid Short processing status")

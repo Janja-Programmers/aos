@@ -1,6 +1,6 @@
 """Strict public Shorts request validation."""
 from __future__ import annotations
-import json, re
+import json, math, re
 from dataclasses import dataclass
 from typing import Any, Mapping
 from aos.services.media.identifiers import MEDIA_ID_RE
@@ -43,3 +43,17 @@ def parse_bool(value:Any,default:bool=False)->bool:
     if clean in {"1","true","yes","on"}: return True
     if clean in {"0","false","no","off"}: return False
     raise ShortsError("Invalid boolean value.",code="SHORTS_INVALID_REQUEST")
+
+
+def parse_volume(value: Any, *, field: str) -> float:
+    """Accept finite linear gain in [0, 1], including exact zero."""
+    try:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError
+        gain = float(value)
+        if not math.isfinite(gain) or not 0 <= gain <= 1:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ShortsError(f"Invalid {field}; expected a number between 0 and 1.",
+                          data={"field": field}) from exc
+    return gain

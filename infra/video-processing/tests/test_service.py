@@ -408,3 +408,13 @@ def test_video_job_request_accepts_reuse_operations():
 	assert request.operation == "Segment"
 	assert request.source_start_ms == 1000
 	assert request.source_end_ms == 5000
+
+
+def test_video_job_volume_contract_preserves_zero_and_defaults(monkeypatch):
+	monkeypatch.setattr(main, 'get_settings', lambda: settings())
+	data = payload()
+	assert main.VideoJobRequest.model_validate(data).original_sound_volume == 1.0
+	data['original_sound_volume'] = 0.0
+	data['sound'] = {'bucket': 'synthetic', 'object_key': 'music.m4a', 'volume': 0.0}
+	parsed = main.VideoJobRequest.model_validate(data).model_dump()
+	assert parsed['original_sound_volume'] == parsed['sound']['volume'] == 0.0

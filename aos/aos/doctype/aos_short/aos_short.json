@@ -21,6 +21,7 @@
   "storyboard_media",
   "storyboard_manifest_media",
   "duration_seconds",
+  "original_sound_volume",
   "caption",
   "audience",
   "allow_comments",
@@ -184,6 +185,13 @@
    "fieldtype": "Float",
    "label": "Duration Seconds",
    "read_only": 1
+  },
+  {
+   "fieldname": "original_sound_volume",
+   "fieldtype": "Float",
+   "label": "Original Sound Volume",
+   "default": "1",
+   "precision": "6"
   },
   {
    "fieldname": "caption",
