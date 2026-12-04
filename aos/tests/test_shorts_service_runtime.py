@@ -248,16 +248,42 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
                     short_id=short.name, user=viewer,
                 )
 
+    def test_outdated_download_rendition_queues_refresh_without_grant(self):
+        from types import SimpleNamespace
+
+        owner, short = self._published_short("download-refresh-owner")
+        rendition = self.make_media(
+            owner=owner, purpose="short_download", filename="AOS.mp4",
+            content_type="video/mp4", visibility="Private",
+        )
+        short.download_media = rendition.name
+        short.save(ignore_permissions=True)
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch("aos.services.shorts.processing.enqueue_processing_job", return_value=SimpleNamespace(name="job-refresh")) as enqueue,
+            patch("aos.services.shorts.service._record_download_grant") as grant,
+            patch("aos.services.media.media_service.MediaService.get_authorized_short_download_url") as signer,
+        ):
+            result = service.download_short(short_id=short.name, idempotency_key="qa-refresh")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["data"]["status"], "Processing")
+        enqueue.assert_called_once()
+        grant.assert_not_called()
+        signer.assert_not_called()
+        self.assertEqual(frappe.db.get_value("AOS Short", short.name, "download_media"), rendition.name)
+
     def test_non_owner_download_grant_is_idempotent_after_scoped_authorization(self):
         owner, short = self._published_short("download-owner")
         viewer = self.make_user("download-viewer")
         # Simulates a finished private rendition. URL signing is tested
         # separately against the Media owner's permission boundary.
         short.allow_downloads = 1
-        short.download_media = self.make_media(
+        rendition = self.make_media(
             owner=owner, purpose="short_download", filename="AOS.mp4",
             content_type="video/mp4", visibility="Private",
-        ).name
+        )
+        frappe.db.set_value("AOS Media Object", rendition.name, "object_key", f"shorts/downloads/{short.name}/brand-v2/test/AOS.mp4")
+        short.download_media = rendition.name
         short.save(ignore_permissions=True)
         frappe.set_user(viewer)
         with (
