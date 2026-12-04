@@ -317,7 +317,7 @@ def _sound_input(short_id: str) -> dict[str, Any] | None:
             "sound_id": str(row.sound),
             "start_ms": int(row.start_ms or 0),
             "duration_ms": int(row.duration_ms or 0),
-            "volume": float(row.volume or 1.0),
+            "volume": float(row.volume if row.volume is not None else 1.0),
         }
     )
     return base
@@ -327,7 +327,7 @@ def build_video_job_payload(job) -> dict[str, Any]:
     short = frappe.db.get_value(
         "AOS Short",
         job.short,
-        ["name", "owner", "source_short", "source_start_ms", "source_end_ms", "playback_media"],
+        ["name", "owner", "source_short", "source_start_ms", "source_end_ms", "playback_media", "original_sound_volume"],
         as_dict=True,
     )
     if not short:
@@ -360,6 +360,7 @@ def build_video_job_payload(job) -> dict[str, Any]:
         "operation": str(job.operation),
         "callback_url": get_video_processing_config().callback_url,
         "raw_video": _media_input(str(job.raw_video_media)),
+        "original_sound_volume": 1.0 if str(job.operation) == "Download" else float(short.original_sound_volume if short.original_sound_volume is not None else 1.0),
         "sound": None if str(job.operation) == "Download" else _sound_input(job.short),
         "source_video": source_video,
         "source_start_ms": int(short.source_start_ms or 0),

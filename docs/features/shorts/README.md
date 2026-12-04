@@ -335,3 +335,70 @@ A watermarked Video download is stored as private purpose `short_download`, atta
 **Acceptance evidence:** Validate pending/processed state transitions, rendition validity, private signing, feed pagination and failed-worker recovery under representative Shorts load.
 
 The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
+
+## Independent Video Short audio volumes
+
+`create_short` and `update_short` accept optional `original_sound_volume` and
+`added_sound_volume` values as finite linear gains from `0.0` (mute) to `1.0`
+(full gain). Both default to `1.0` when a new track is configured. A missing
+update field preserves its existing value; replacing a selected Sound without
+an explicit added gain starts that Sound at `1.0`. `added_sound_volume` requires
+an effective selected `sound_id`; omit it when there is no added sound or when
+removing the selected sound. Explicit `null`, booleans, non-finite values and
+out-of-range values are rejected. Photo Shorts do not accept these fields.
+
+Example Video Short creation (raw video must contain the unmodified source
+sound, not a local render of the added Sound):
+
+```json
+{
+  "content_type": "Video",
+  "raw_video_media": "<media_id>",
+  "sound_id": "<sound_id>",
+  "original_sound_volume": 0.8,
+  "added_sound_volume": 0.25
+}
+```
+
+Owner Video Short projections (including `get_short` and `my_shorts`) expose
+`original_sound_volume` and `added_sound_volume` (`null` when no added Sound
+is attached). The nested `sound.volume` continues to reflect the Sound
+relation's gain, preserving zero. For an automatically extracted Original
+Sound it is not the original-track slider value. Restore sliders from the
+owner-level fields. Reuse drafts can be configured via `update_short`; the
+original gain applies to the composed video's audio, not independent source
+and creator tracks. Frontend preview should implement the same linear gain
+settings; ordinary playback of the processed video must not mix the selected
+Sound a second time.
+
+Video audio settings can be changed only in Draft or Failed state. Changes
+invalidate the processing generation and release stale derived video assets;
+resubmit the updated draft for processing. Already published playback assets
+are unchanged. FFmpeg mixes the two gains without automatic normalization and
+uses a limiter without automatic makeup gain, so a muted track cannot reduce
+the other track's gain. The new mix can be louder than the previous normalized
+mixing when both tracks are active. A muted original-only video retains a
+silent AAC stream for HLS but does not generate a new reusable Original Sound.
+The watermark download path consumes already mixed playback.
+
+### Deployment and verification
+
+Deploy the updated video-processing API and workers together with the Frappe
+backend; the new internal request field is not accepted by older companion
+versions. Quiesce new Short submissions and drain/reconcile active video jobs
+before the rollout, to avoid mixed-version payloads and retry identities.
+Back up the database and source before applying the overlay. Run `bench
+--site <site> migrate` to install the `AOS Short.original_sound_volume` Float
+field (default 1). Verify existing rows have the intended default before enabling
+new writes; do not blanket-reset zero gains after the feature is in use.
+Restart/rebuild the applicable Frappe and video-processing services according
+to the environment's deployment procedure. Do not deploy to production without
+staging acceptance.
+
+Tests: `bench --site <test-site> run-tests --module aos.tests.test_shorts_audio_volume`;
+run the existing Shorts runtime/hardened suites and the video-processing pytest
+suite from `infra/video-processing` in its own dependency environment.
+The standalone `scripts/verify_shorts_audio_volume.py` checks the exact gain
+validation and FFmpeg functions from source with synthetic two-tone fixtures
+and no network or production storage. It is not a substitute for the Frappe,
+Redis/outbox, callback, migration or end-to-end integration suites.

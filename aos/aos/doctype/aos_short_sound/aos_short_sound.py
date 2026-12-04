@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Africa Online Stores and contributors
 # For license information, please see license.txt
 
+import math
+
 import frappe
 from frappe.model.document import Document
 
@@ -65,7 +67,7 @@ class AOSShortSound(Document):
         if self.duration_ms < 0:
             frappe.throw("Duration cannot be negative")
 
-        if self.volume < 0 or self.volume > 1:
+        if not math.isfinite(self.volume) or not 0 <= self.volume <= 1:
             frappe.throw("Volume must be between 0 and 1")
 
         self.is_original_audio = 1 if int(self.is_original_audio or 0) else 0
