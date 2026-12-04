@@ -20,6 +20,7 @@ from minio import Minio
 from PIL import Image
 
 from app.config import get_settings
+from app.download_branding import OUTRO_SECONDS, RENDITION_VERSION, render_branding
 from app.durable_lifecycle import deliver_callback, execute_work_job
 from app.queue import get_callback_queue, get_queue, get_redis
 from app.security import build_signature
@@ -456,13 +457,45 @@ def _compose_segment(source_path: str, creator_path: str, output_path: str, star
 	_run(["ffmpeg", "-y", "-f", "concat", "-safe", "1", "-i", concat_file, "-c", "copy", "-t", f"{float(max_duration):.3f}", output_path], "Segment composition failed")
 
 
-def _generate_watermarked_download(input_path: str, output_path: str, max_duration: float) -> None:
-	_run([
-		"ffmpeg", "-y", "-i", input_path,
-		"-vf", "drawtext=text=AOS:fontcolor=white@0.85:fontsize=32:box=1:boxcolor=black@0.35:boxborderw=10:x=w-tw-24:y=h-th-24",
-		"-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-movflags", "+faststart",
-		"-t", f"{float(max_duration):.3f}", output_path,
-	], "Watermarked download generation failed")
+def _generate_watermarked_download(
+	input_path: str, output_path: str, max_duration: float, creator_label: str = "AOS Creator",
+) -> None:
+	meta = _probe_video(input_path)
+	# MP4/H.264 needs even dimensions; never crop source pixels.
+	width = int(meta["width"]) + int(meta["width"]) % 2
+	height = int(meta["height"]) + int(meta["height"]) % 2
+	# Use a frame-aligned timeline, with at most one frame of rounding.
+	content_duration = math.ceil(min(float(meta["duration"]), float(max_duration)) * 30) / 30
+	if content_duration <= 0:
+		raise VideoProcessingError("Invalid download duration")
+	total = content_duration + OUTRO_SECONDS
+	has_audio = _has_audio(input_path)
+	audio_input = 0 if has_audio else 3
+	with tempfile.TemporaryDirectory(prefix="branding_", dir=Path(output_path).parent) as directory:
+		mark, outro, margin = render_branding(Path(directory), width, height, creator_label)
+		# Periodic alpha fade applies to the raster overlay only. The text never
+		# becomes part of an FFmpeg expression or a shell command.
+		graph = (
+			f"[0:v]setpts=PTS-STARTPTS,fps=30,pad={width}:{height}:0:0:black,setsar=1,"
+			f"tpad=stop_mode=clone:stop_duration=0.1,trim=duration={content_duration:.6f}[base];"
+			"[1:v]format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+			"a='alpha(X,Y)*min(1,min(mod(T,5)/0.2,(5-mod(T,5))/0.2))'[brand];"
+			f"[base][brand]overlay=x='if(lt(mod(t,10),5),{margin},W-w-{margin})':"
+			f"y='if(lt(mod(t,10),5),{margin},H-h-{margin})':shortest=1,format=yuv420p[v0];"
+			f"[2:v]trim=duration={OUTRO_SECONDS},setpts=PTS-STARTPTS,setsar=1,"
+			"fade=t=in:st=0:d=0.25,format=yuv420p[v1];"
+			"[v0][v1]concat=n=2:v=1:a=0[v];"
+			f"[{audio_input}:a]aresample=async=1:first_pts=0,atrim=duration={content_duration:.6f},"
+			f"apad,atrim=duration={total:.6f}[a]"
+		)
+		cmd = ["ffmpeg", "-y", "-i", input_path, "-loop", "1", "-framerate", "30", "-i", str(mark),
+			"-loop", "1", "-framerate", "30", "-i", str(outro)]
+		if not has_audio:
+			cmd.extend(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"])
+		cmd.extend(["-filter_complex_threads", "1", "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k",
+			"-movflags", "+faststart", "-t", f"{total:.6f}", output_path])
+		_run(cmd, "Watermarked download generation failed")
 
 
 def _generate_classification_frames(
@@ -658,12 +691,12 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 
 		if operation == "Download":
 			download_path = os.path.join(work_dir, "download.mp4")
-			_generate_watermarked_download(input_path, download_path, min(float(input_meta["duration"]), float(max_duration)))
-			key = f"{str(output['download_base_path']).strip('/')}/{short_id}/{version}/AOS.mp4"
+			_generate_watermarked_download(input_path, download_path, min(float(input_meta["duration"]), float(max_duration)), str(payload.get("creator_label") or "AOS Creator"))
+			key = f"{str(output['download_base_path']).strip('/')}/{short_id}/{RENDITION_VERSION}/{version}/AOS.mp4"
 			meta = _upload_file(client, bucket=str(output["download_bucket"]), object_key=key, file_path=download_path, content_type="video/mp4")
 			meta.update({"filename": f"{short_id}_AOS.mp4"})
 			outputs["download"] = meta
-			duration = float(input_meta["duration"])
+			duration = float(_probe_video(download_path)["duration"])
 		else:
 			working_source = input_path
 			if operation in {"Side By Side", "Segment"}:

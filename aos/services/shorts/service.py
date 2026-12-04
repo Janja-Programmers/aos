@@ -30,6 +30,7 @@ from .classification import classify_short
 from .constants import (
     CAPTION_MAX_LENGTH,
     CONTENT_MODES,
+    DOWNLOAD_RENDITION_VERSION,
     MAX_HASHTAGS,
     MAX_PHOTOS,
     REUSE_SEGMENT,
@@ -1460,7 +1461,10 @@ def download_short(**kwargs):
         _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
         return ok("Photo download ready.", {"type": "photo", "status": "Ready", "urls": urls})
 
-    if short.download_media:
+    # Version the worker-owned object key, without a new database field. A
+    # previously cached rendition remains attached until the replacement is ready.
+    cached_key = frappe.db.get_value("AOS Media Object", short.download_media, "object_key") if short.download_media else None
+    if cached_key and str(cached_key).split("/")[-3:-2] == [DOWNLOAD_RENDITION_VERSION]:
         url = media_service.get_authorized_short_download_url(
             short_id=short_id, user=user, expiry_minutes=10,
         )

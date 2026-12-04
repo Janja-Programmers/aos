@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -350,7 +351,9 @@ def build_video_job_payload(job) -> dict[str, Any]:
             raise VideoProcessingError("Reusable source Short is not ready")
         source_video = _media_input(str(source_playback))
 
-    profile = frappe.db.get_value("AOS Profile", {"user": short.owner}, ["display_name"], as_dict=True)
+    profile = frappe.db.get_value("AOS Profile", {"user": short.owner}, ["display_name", "username"], as_dict=True) or {}
+    username = str(profile.get("username") or "").strip()
+    creator_label = f"@{username}" if username else str(profile.get("display_name") or "AOS Creator")
     return {
         **outbox_dispatch_context(job_doctype="AOS Video Processing Job", job_name=job.name),
         "job_id": job.name,
@@ -365,7 +368,7 @@ def build_video_job_payload(job) -> dict[str, Any]:
         "source_video": source_video,
         "source_start_ms": int(short.source_start_ms or 0),
         "source_end_ms": int(short.source_end_ms or 0),
-        "creator_label": str((profile or {}).get("display_name") or "Creator")[:140],
+        "creator_label": creator_label[:140],
         "output": {
             "playback_bucket": playback_bucket,
             "playback_base_path": playback_prefix,
@@ -902,7 +905,9 @@ def handle_video_processing_callback(payload: dict[str, Any]):
         raise VideoProcessingError("Invalid video processing callback status")
 
     duration = float(payload.get("duration_seconds") or short.duration_seconds or 0)
-    if duration < 0 or duration > get_max_short_duration_seconds():
+    # Only download renditions may include the 2.4-second branded closing card.
+    duration_limit = get_max_short_duration_seconds() + (3 if str(job.operation) == "Download" else 0)
+    if not math.isfinite(duration) or duration < 0 or duration > duration_limit:
         raise VideoProcessingError("Invalid processed duration")
     outputs = payload.get("outputs") if isinstance(payload.get("outputs"), dict) else {}
 

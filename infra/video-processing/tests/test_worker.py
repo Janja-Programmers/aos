@@ -196,15 +196,26 @@ def test_original_audio_is_returned_as_canonical_output(monkeypatch, tmp_path):
 
 def test_download_operation_only_returns_private_download_output(monkeypatch, tmp_path):
 	work_dir, _uploads = configure_boundaries(monkeypatch, tmp_path)
+	labels = []
+
+	def generate(_source, destination, _duration, creator_label):
+		labels.append(creator_label)
+		Path(destination).write_bytes(b"watermarked")
+
+	monkeypatch.setattr(worker, "_generate_watermarked_download", generate)
 	monkeypatch.setattr(
 		worker,
-		"_generate_watermarked_download",
-		lambda _source, destination, _duration: Path(destination).write_bytes(b"watermarked"),
+		"_probe_video",
+		lambda path: {"duration": 4.9 if Path(path).name == "download.mp4" else 2.5},
 	)
-	result = worker._perform_video_work(payload(operation="Download"))
+	request = payload(operation="Download")
+	request["creator_label"] = "@sample_creator"
+	result = worker._perform_video_work(request)
 	assert set(result["outputs"]) == {"download"}
 	assert result["outputs"]["download"]["bucket"] == "aos-private"
-	assert result["outputs"]["download"]["object_key"].endswith("/AOS.mp4")
+	assert result["outputs"]["download"]["object_key"].endswith("/brand-v2/fixed-version/AOS.mp4")
+	assert result["duration_seconds"] == 4.9
+	assert labels == ["@sample_creator"]
 	assert "classification" not in result
 	assert not work_dir.exists()
 

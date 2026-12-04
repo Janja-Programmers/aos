@@ -433,3 +433,33 @@ Deploy the updated Frappe API and video-processing workers together after
 reconciling active jobs. Exercise the trim validation, draft update, Sound
 relation, worker filter and synthetic audio verification tests before staging
 acceptance.
+
+### Branded downloadable Video Shorts
+
+The private `Download` worker uses the already-mixed canonical playback MP4.
+It overlays the bundled full-colour AOS logo and public `@username` (display
+name fallback, then `AOS Creator`) at a resolution-relative margin, alternating
+top-left and bottom-right every five seconds with 0.2-second fades. A silent
+2.4-second black closing card includes the logo and a search-style creator
+label. Portrait and landscape dimensions are retained for normal even-sized
+square-pixel playback inputs; odd dimensions are padded by one pixel. Download
+renditions use H.264/AAC at 30 fps. The content audio is not remixed. The feed,
+Short duration, moderation and Photo Short download behavior are unchanged.
+
+Only the cached private rendition changes: new objects use the `brand-v2`
+path segment. A request for an earlier rendition queues a replacement using
+the existing Download job/outbox flow and retains the current attachment until
+replacement succeeds. Existing signed URL grants expire normally; already
+saved copies cannot be changed. Creator attribution is captured when the job
+is dispatched; cached results retain that attribution until regenerated.
+No public endpoint, client request field, or DocType schema change is needed.
+The callback allows up to three extra seconds for Download output only; the
+existing maximum content duration remains unchanged.
+
+The worker renders untrusted creator labels into raster assets, rather than
+passing text into FFmpeg filter syntax. The logo is shipped in the worker
+image and the DejaVu font is installed by its Dockerfile. Quiesce download
+submissions, drain active Download jobs, and deploy the Frappe backend and
+Video Processing API/workers together. Validate private signed grants, stale
+cache replacement, portrait/landscape rendering, silent outro, audio trim
+preservation and worst-case encode time/storage size on staging before release.
