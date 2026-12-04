@@ -49,7 +49,7 @@ from .policy import (
     filter_viewable_rows,
 )
 from .serializers import PUBLIC_FIELDS, serialize_owner_short, serialize_short_rows
-from .validation import parse_bool, parse_json_list, parse_volume
+from .validation import parse_bool, parse_json_list, parse_volume, parse_sound_trim
 
 _HASHTAG_RE=re.compile(r"^[\w]{1,64}$",re.UNICODE)
 
@@ -170,18 +170,44 @@ def _replace_ads(short_id:str,ads:list[tuple[str,str]]):
         else: frappe.get_doc({'doctype':'AOS Short Ad','short':short_id,'ad':name,'position':pos}).insert(ignore_permissions=True)
 
 
-def _replace_sound(short_id: str, sound_id: str | None, *, volume: float | None = None):
+def _validate_selected_trim(sound_id: str | None, trim: tuple[int, int] | None) -> tuple[int, int] | None:
+    if trim is None:
+        return None
+    if not sound_id:
+        raise ShortsError('Sound trimming requires a selected sound.')
+    _validate_sound(sound_id)
+    start, end = trim
+    if (start, end) == (0, 0):
+        return (0, 0)
+    seconds = frappe.db.get_value('AOS Sound', sound_id, 'duration_seconds')
+    try:
+        available = float(seconds)
+        if not math.isfinite(available) or available <= 0 or end > math.floor(available * 1000 + 1e-7):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ShortsError('Sound trim exceeds the available Sound duration.', data={'field': 'sound_end_ms'}) from exc
+    return start, end - start
+
+
+def _replace_sound(short_id: str, sound_id: str | None, *, volume: float | None = None,
+                   timing: tuple[int, int] | None = None):
     existing = frappe.db.get_value('AOS Short Sound', {'short': short_id},
                                    ['name', 'sound', 'is_original_audio'], as_dict=True)
     if existing and str(existing.sound) == str(sound_id or '') and not int(existing.is_original_audio or 0):
+        updates = {}
         if volume is not None:
-            frappe.db.set_value('AOS Short Sound', existing.name, 'volume', volume)
+            updates['volume'] = volume
+        if timing is not None:
+            updates['start_ms'], updates['duration_ms'] = timing
+        if updates:
+            frappe.db.set_value('AOS Short Sound', existing.name, updates)
         return
     if existing:
         frappe.delete_doc('AOS Short Sound', existing.name, ignore_permissions=True)
     if sound_id:
         frappe.get_doc({'doctype': 'AOS Short Sound', 'short': short_id, 'sound': sound_id,
-                        'start_ms': 0, 'duration_ms': 0, 'volume': volume if volume is not None else 1.0,
+                        'start_ms': timing[0] if timing else 0, 'duration_ms': timing[1] if timing else 0,
+                        'volume': volume if volume is not None else 1.0,
                         'is_original_audio': 0}).insert(ignore_permissions=True)
 
 
@@ -194,25 +220,32 @@ def _requested_audio_volumes(kwargs, content_type):
 
 def _update_audio_settings(doc, user, kwargs):
     original, added = _requested_audio_volumes(kwargs, doc.content_type)
-    if not any(field in kwargs for field in ('sound_id', 'original_sound_volume', 'added_sound_volume')):
+    trim = parse_sound_trim(kwargs)
+    if not any(field in kwargs for field in ('sound_id', 'original_sound_volume', 'added_sound_volume', 'sound_start_ms', 'sound_end_ms')):
         return False
     if doc.content_type == 'Video' and doc.lifecycle_status not in {'Draft', 'Failed'}:
         raise ShortsConflictError('Audio can only change before resubmission.', code='SHORTS_INVALID_STATE')
     existing = frappe.db.get_value('AOS Short Sound', {'short': doc.name},
-                                   ['name', 'sound', 'volume', 'is_original_audio'], as_dict=True)
+                                   ['name', 'sound', 'volume', 'is_original_audio', 'start_ms', 'duration_ms'], as_dict=True)
     before = str(existing.sound) if existing and not int(existing.is_original_audio or 0) else None
     after = _validate_sound(kwargs['sound_id']) if 'sound_id' in kwargs else before
     if added is not None and not after:
         raise ShortsError('added_sound_volume requires a selected sound.')
+    timing = _validate_selected_trim(after, trim)
+    old_timing = (int(getattr(existing, 'start_ms', 0) or 0), int(getattr(existing, 'duration_ms', 0) or 0)) if before else None
+    timing_changed = timing is not None and timing != old_timing
     old_added = float(existing.volume if existing.volume is not None else 1.0) if before else None
     sound_changed = 'sound_id' in kwargs and before != after
     volume_changed = added is not None and added != old_added
     old_original = float(doc.original_sound_volume if doc.original_sound_volume is not None else 1.0)
     original_changed = original is not None and original != old_original
-    if not (sound_changed or volume_changed or original_changed):
+    if not (sound_changed or volume_changed or original_changed or timing_changed):
         return False
-    if sound_changed or volume_changed:
-        _replace_sound(doc.name, after, volume=added)
+    if sound_changed or volume_changed or timing_changed:
+        if timing is None:
+            _replace_sound(doc.name, after, volume=added)
+        else:
+            _replace_sound(doc.name, after, volume=added, timing=timing)
     if original_changed:
         doc.original_sound_volume = original
         # A muted video must not advertise an extracted original Sound.
@@ -302,6 +335,7 @@ def create_short(**kwargs):
     caption=_normalize_caption(kwargs.get('caption')); tags=_normalize_hashtags(kwargs.get('hashtags')); mentions=_account_ids(kwargs.get('mention_account_ids')); ads=_public_ad_names(kwargs.get('ad_ids'),user); sound=_validate_sound(kwargs.get('sound_id'))
     original, added = _requested_audio_volumes(kwargs, content_type)
     if added is not None and not sound: raise ShortsError('added_sound_volume requires a selected sound.')
+    timing = _validate_selected_trim(sound, parse_sound_trim(kwargs))
     doc=frappe.get_doc({'doctype':'AOS Short','original_sound_volume':original if original is not None else 1.0,'content_type':content_type,'lifecycle_status':'Draft','processing_status':'Queued' if content_type=='Video' else 'Not Required','moderation_status':'Draft','caption':caption,'audience':str(kwargs.get('audience') or 'everyone').strip().lower(),'allow_comments':1 if parse_bool(kwargs.get('allow_comments'),True) else 0,'allow_downloads':1 if parse_bool(kwargs.get('allow_downloads'),False) else 0,'allow_reuse':1 if parse_bool(kwargs.get('allow_reuse'),True) else 0,'allow_side_by_side':1 if parse_bool(kwargs.get('allow_side_by_side'),True) else 0,'allow_segment_reuse':1 if parse_bool(kwargs.get('allow_segment_reuse'),True) else 0})
     doc.insert(ignore_permissions=True)
     if content_type=='Video':
@@ -309,7 +343,7 @@ def create_short(**kwargs):
         if not raw: raise ShortsError('Video Short requires raw video Media.',code='SHORTS_INVALID_REQUEST')
         _attach_video(doc,user,raw)
     else: _replace_photos(doc,user,[str(x) for x in parse_json_list(kwargs.get('photo_media_ids'),field='photo_media_ids',max_items=MAX_PHOTOS)])
-    _replace_hashtags(doc.name,tags); _replace_mentions(doc.name,mentions,user); _replace_ads(doc.name,ads); _replace_sound(doc.name,sound,volume=added)
+    _replace_hashtags(doc.name,tags); _replace_mentions(doc.name,mentions,user); _replace_ads(doc.name,ads); _replace_sound(doc.name,sound,volume=added,timing=timing)
     doc.save(ignore_permissions=True); classify_short(doc.name,source='combined')
     return ok('Short draft created.',serialize_owner_short(doc,viewer=user))
 

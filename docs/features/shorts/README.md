@@ -402,3 +402,34 @@ The standalone `scripts/verify_shorts_audio_volume.py` checks the exact gain
 validation and FFmpeg functions from source with synthetic two-tone fixtures
 and no network or production storage. It is not a substitute for the Frappe,
 Redis/outbox, callback, migration or end-to-end integration suites.
+
+## Selected Sound trimming (Video and Photo)
+
+`create_short` and `update_short` accept `sound_start_ms` and `sound_end_ms`
+as a pair of integer millisecond offsets in the selected Sound. Start is
+inclusive and end is exclusive. An explicit range must satisfy
+`0 <= start < end <= Sound duration` and the 600000 ms Sound ceiling.
+Both fields must be supplied together; `0, 0` clears an existing range.
+Omitting both preserves timing for the same Sound; replacing/removing the
+Sound resets timing unless a range is supplied for the replacement. A range
+requires an available, reusable selected Sound with known duration (except
+reset, which requires only an available Sound). Original video audio is not
+trimmed. The existing Video-only volume API is unchanged.
+
+Example: `{"sound_id":"<sound_id>","sound_start_ms":5000,"sound_end_ms":15000}`.
+The relation stores `start_ms=5000` and `duration_ms=10000`; all Short
+projections with a Sound expose `sound.start_ms`, `sound.duration_ms`, and
+`sound.end_ms` (0 when no explicit range). No schema migration is needed.
+
+Video trim changes follow the existing Draft/Failed audio policy and invalidate
+the processing generation; the worker plays the selected range once from the
+start of the output, pads silence if it ends before the video, and cuts it at
+the video endpoint if longer. Untrimmed Sounds retain looping behavior. Photo
+Shorts remain image carousels: the client seeks to the start, stops at the end,
+and honors the same one-pass explicit segment policy without video processing.
+Photo audio edits follow the existing Sound-change moderation lifecycle.
+
+Deploy the updated Frappe API and video-processing workers together after
+reconciling active jobs. Exercise the trim validation, draft update, Sound
+relation, worker filter and synthetic audio verification tests before staging
+acceptance.

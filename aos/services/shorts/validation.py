@@ -57,3 +57,26 @@ def parse_volume(value: Any, *, field: str) -> float:
         raise ShortsError(f"Invalid {field}; expected a number between 0 and 1.",
                           data={"field": field}) from exc
     return gain
+
+
+def parse_sound_trim(kwargs: Mapping[str, Any]) -> tuple[int, int] | None:
+    """Both endpoints are required; (0, 0) explicitly clears a selection."""
+    fields = ('sound_start_ms', 'sound_end_ms')
+    if not any(field in kwargs for field in fields):
+        return None
+    values = []
+    for field in fields:
+        value = kwargs.get(field)
+        if type(value) is int:
+            parsed = value
+        elif isinstance(value, str) and re.fullmatch(r'[0-9]{1,6}', value):
+            parsed = int(value)
+        else:
+            raise ShortsError(f'Invalid {field}; expected integer milliseconds.', data={'field': field})
+        if not 0 <= parsed <= 600000:
+            raise ShortsError(f'Invalid {field}; expected 0–600000 milliseconds.', data={'field': field})
+        values.append(parsed)
+    start, end = values
+    if (start, end) != (0, 0) and end <= start:
+        raise ShortsError('Sound end must be greater than its start.')
+    return start, end
