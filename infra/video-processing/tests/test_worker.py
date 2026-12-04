@@ -310,28 +310,28 @@ def test_hls_854p_filter_keeps_portrait_dimensions_even():
 	assert target_height % 2 == 0
 
 
-@pytest.mark.parametrize(('original', 'added'), [(0.0, 0.0), (0.0, 1.0), (0.75, 0.0), (0.75, 0.25)])
+@pytest.mark.parametrize(("original", "added"), [(0.0, 0.0), (0.0, 1.0), (0.75, 0.0), (0.75, 0.25)])
 def test_independent_audio_gain_filters(monkeypatch, original, added):
 	captured = {}
-	monkeypatch.setattr(worker, '_has_audio', lambda _: True)
-	monkeypatch.setattr(worker, '_run', lambda cmd, _message: captured.update(cmd=cmd))
-	worker._generate_mp4_with_sound('input.mp4', 'music.m4a', 'output.mp4', 3, {'volume': added}, original)
-	graph = captured['cmd'][captured['cmd'].index('-filter_complex') + 1]
-	assert f'[0:a]volume={original}' in graph
-	assert f'[1:a]volume={added}' in graph
-	assert 'normalize=0' in graph
-	assert 'level=0' in graph
+	monkeypatch.setattr(worker, "_has_audio", lambda _: True)
+	monkeypatch.setattr(worker, "_run", lambda cmd, _message: captured.update(cmd=cmd))
+	worker._generate_mp4_with_sound("input.mp4", "music.m4a", "output.mp4", 3, {"volume": added}, original)
+	graph = captured["cmd"][captured["cmd"].index("-filter_complex") + 1]
+	assert f"[0:a]volume={original}" in graph
+	assert f"[1:a]volume={added}" in graph
+	assert "normalize=0" in graph
+	assert "level=0" in graph
 
 
 def test_original_only_zero_gain_preserves_audio_stream(monkeypatch):
 	captured = {}
-	monkeypatch.setattr(worker, '_has_audio', lambda _: True)
-	monkeypatch.setattr(worker, '_run', lambda cmd, _message: captured.update(cmd=cmd))
-	worker._generate_mp4_original('input.mp4', 'output.mp4', 3, 0)
-	assert captured['cmd'][captured['cmd'].index('-af') + 1] == 'volume=0.0,apad'
+	monkeypatch.setattr(worker, "_has_audio", lambda _: True)
+	monkeypatch.setattr(worker, "_run", lambda cmd, _message: captured.update(cmd=cmd))
+	worker._generate_mp4_original("input.mp4", "output.mp4", 3, 0)
+	assert captured["cmd"][captured["cmd"].index("-af") + 1] == "volume=0.0,apad"
 
 
-@pytest.mark.parametrize('bad', [-0.1, 1.1, float('nan'), float('inf'), 'invalid'])
+@pytest.mark.parametrize("bad", [-0.1, 1.1, float("nan"), float("inf"), "invalid"])
 def test_worker_rejects_invalid_audio_gain(bad):
 	with pytest.raises(worker.VideoProcessingError):
 		worker._audio_gain(bad)
@@ -340,15 +340,17 @@ def test_worker_rejects_invalid_audio_gain(bad):
 def test_process_forwards_original_gain_and_skips_muted_original_extraction(monkeypatch, tmp_path):
 	_, uploads = configure_boundaries(monkeypatch, tmp_path)
 	captured = {}
-	monkeypatch.setattr(worker, '_has_audio', lambda _: True)
+	monkeypatch.setattr(worker, "_has_audio", lambda _: True)
+
 	def generate(_source, destination, _duration, original_volume):
-		captured['original'] = original_volume
-		Path(destination).write_bytes(b'mp4')
-	monkeypatch.setattr(worker, '_generate_mp4_original', generate)
+		captured["original"] = original_volume
+		Path(destination).write_bytes(b"mp4")
+
+	monkeypatch.setattr(worker, "_generate_mp4_original", generate)
 	data = payload()
-	data['original_sound_volume'] = 0.0
+	data["original_sound_volume"] = 0.0
 	result = worker._perform_video_work(data)
-	assert result['status'] == 'ready'
-	assert captured['original'] == 0.0
-	assert 'original_audio' not in result['outputs']
-	assert not any('/original.m4a' in item['object_key'] for item in uploads)
+	assert result["status"] == "ready"
+	assert captured["original"] == 0.0
+	assert "original_audio" not in result["outputs"]
+	assert not any("/original.m4a" in item["object_key"] for item in uploads)

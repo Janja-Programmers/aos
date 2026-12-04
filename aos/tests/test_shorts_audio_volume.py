@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aos.services.shorts import service
 from aos.services.shorts.endpoints import ENDPOINT_SPECS
@@ -26,7 +26,7 @@ class TestShortsAudioVolume(TestCase):
                               processing_status='Queued', processing_generation=3,
                               original_sound_volume=0.8, processing_error=None)
         relation = SimpleNamespace(name='relation', sound='sound', volume=0.4, is_original_audio=0)
-        with patch.object(service.frappe, 'db') as db, patch.object(service, '_replace_sound') as replace:
+        with patch.object(service.frappe, 'db', new_callable=MagicMock) as db, patch.object(service, '_replace_sound') as replace:
             db.get_value.return_value = relation
             self.assertTrue(service._update_audio_settings(doc, 'owner', {'added_sound_volume': 0}))
             replace.assert_called_once_with('short', 'sound', volume=0.0)
@@ -44,7 +44,7 @@ class TestShortsAudioVolume(TestCase):
         with self.assertRaises(ShortsConflictError):
             service._update_audio_settings(doc, 'owner', {'original_sound_volume': 0})
         doc.lifecycle_status = 'Draft'
-        with patch.object(service.frappe, 'db') as db:
+        with patch.object(service.frappe, 'db', new_callable=MagicMock) as db:
             db.get_value.return_value = None
             with self.assertRaises(ShortsError):
                 service._update_audio_settings(doc, 'owner', {'added_sound_volume': 0})
@@ -54,6 +54,6 @@ class TestShortsAudioVolume(TestCase):
     def test_processing_sound_input_keeps_zero(self):
         row = SimpleNamespace(sound='sound', start_ms=0, duration_ms=0, volume=0.0,
                               is_original_audio=0, sound_media='media', status='active', reuse_allowed=1)
-        with patch.object(video_processing_service.frappe, 'db') as db, patch.object(video_processing_service, '_media_input', return_value={}):
+        with patch.object(video_processing_service.frappe, 'db', new_callable=MagicMock) as db, patch.object(video_processing_service, '_media_input', return_value={}):
             db.sql.return_value = [row]
             self.assertEqual(video_processing_service._sound_input('short')['volume'], 0.0)
