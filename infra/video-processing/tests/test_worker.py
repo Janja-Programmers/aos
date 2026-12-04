@@ -354,3 +354,33 @@ def test_process_forwards_original_gain_and_skips_muted_original_extraction(monk
 	assert captured["original"] == 0.0
 	assert "original_audio" not in result["outputs"]
 	assert not any("/original.m4a" in item["object_key"] for item in uploads)
+
+
+@pytest.mark.parametrize(
+	("start", "duration", "loop", "trim"),
+	[
+		(0, 0, True, "3.000"),
+		(1000, 500, False, "0.500"),
+		(0, 50, False, "0.050"),
+		(1000, 5000, False, "3.000"),
+	],
+)
+def test_selected_sound_trim_is_bounded(monkeypatch, start, duration, loop, trim):
+	captured = {}
+	monkeypatch.setattr(worker, "_has_audio", lambda _: True)
+	monkeypatch.setattr(worker, "_run", lambda cmd, _message: captured.update(cmd=cmd))
+	worker._generate_mp4_with_sound(
+		"input.mp4", "sound.m4a", "output.mp4", 3, {"start_ms": start, "duration_ms": duration}
+	)
+	cmd = captured["cmd"]
+	assert ("-stream_loop" in cmd) is loop
+	assert cmd[cmd.index("-ss") + 1] == f"{start / 1000:.3f}"
+	assert f"[1:a]volume=1.0,atrim=0:{trim}" in cmd[cmd.index("-filter_complex") + 1]
+
+
+@pytest.mark.parametrize(("start", "duration"), [(1, 0), (-1, 1), (0, -1), (600000, 1), (True, 1), (0, 1.5)])
+def test_invalid_trim_fails_before_ffmpeg(start, duration):
+	with pytest.raises(worker.VideoProcessingError, match="Invalid selected Sound trim"):
+		worker._generate_mp4_with_sound(
+			"input.mp4", "sound.m4a", "output.mp4", 3, {"start_ms": start, "duration_ms": duration}
+		)

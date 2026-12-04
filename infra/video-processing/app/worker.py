@@ -311,13 +311,17 @@ def _generate_mp4_with_sound(
 ) -> None:
 	"""Mix selected sound with original video audio when present.
 
-	The selected sound is looped and trimmed to the Short duration. Videos with
-	no original audio still receive the selected sound as their only audio track.
+	An untrimmed Sound loops to the Short duration. An explicit segment plays
+	once, then silence; no audio beyond the selected endpoint is mixed.
 	"""
-	start_seconds = max(float(sound.get("start_ms") or 0) / 1000.0, 0.0)
-	selected_duration = float(sound.get("duration_ms") or 0) / 1000.0
-	trim_duration = selected_duration if selected_duration > 0 else float(duration)
-	trim_duration = max(trim_duration, 0.1)
+	start_ms = sound.get("start_ms", 0)
+	duration_ms = sound.get("duration_ms", 0)
+	if (type(start_ms) is not int or type(duration_ms) is not int
+		or start_ms < 0 or duration_ms < 0 or start_ms + duration_ms > 600000
+		or (start_ms > 0 and duration_ms == 0)):
+		raise VideoProcessingError("Invalid selected Sound trim")
+	start_seconds = start_ms / 1000.0
+	trim_duration = min(duration_ms / 1000.0, float(duration)) if duration_ms else float(duration)
 	volume = _audio_gain(sound.get("volume"))
 	original_volume = _audio_gain(original_volume)
 
@@ -341,8 +345,7 @@ def _generate_mp4_with_sound(
 		"-y",
 		"-i",
 		input_path,
-		"-stream_loop",
-		"-1",
+		*(["-stream_loop", "-1"] if duration_ms == 0 else []),
 		"-ss",
 		f"{start_seconds:.3f}",
 		"-i",

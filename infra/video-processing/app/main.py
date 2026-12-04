@@ -38,9 +38,15 @@ class ObjectInput(StrictModel):
 
 class SoundInput(ObjectInput):
     sound_id: str | None = Field(default=None, max_length=140)
-    start_ms: int = Field(default=0, ge=0)
-    duration_ms: int = Field(default=0, ge=0)
+    start_ms: int = Field(default=0, ge=0, le=600000, strict=True)
+    duration_ms: int = Field(default=0, ge=0, le=600000, strict=True)
     volume: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_sound_trim(self):
+        if self.start_ms + self.duration_ms > 600000 or (self.start_ms and not self.duration_ms):
+            raise ValueError("Invalid selected Sound trim")
+        return self
 
 
 class OutputConfig(StrictModel):

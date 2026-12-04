@@ -418,3 +418,15 @@ def test_video_job_volume_contract_preserves_zero_and_defaults(monkeypatch):
 	data["sound"] = {"bucket": "synthetic", "object_key": "music.m4a", "volume": 0.0}
 	parsed = main.VideoJobRequest.model_validate(data).model_dump()
 	assert parsed["original_sound_volume"] == parsed["sound"]["volume"] == 0.0
+
+
+def test_sound_trim_contract():
+	import pytest
+	from pydantic import ValidationError
+
+	base = {"bucket": "synthetic", "object_key": "music.m4a"}
+	assert main.SoundInput.model_validate(base).duration_ms == 0
+	assert main.SoundInput.model_validate({**base, "start_ms": 1000, "duration_ms": 2000}).duration_ms == 2000
+	for start, duration in [(1, 0), (-1, 1), (0, -1), (600000, 1), (True, 1), (0, 1.5)]:
+		with pytest.raises(ValidationError):
+			main.SoundInput.model_validate({**base, "start_ms": start, "duration_ms": duration})
