@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import tempfile
 import uuid
+from pathlib import Path
 from datetime import datetime
 from typing import Any, Iterable
 
@@ -28,7 +30,10 @@ from aos.services.media.content_validation import (
     validate_magic_type,
     validate_chat_document_bytes,
 )
-from aos.services.media.media_purposes import MediaPurpose, get_media_purpose, CHAT_DOCUMENT_EXTENSIONS
+from aos.services.media.media_purposes import MediaPurpose, get_media_purpose, CHAT_DOCUMENT_EXTENSIONS, EXTENDED_IMAGE_TYPES
+from aos.services.media.image_ingest import normalize_extended_image
+from aos.services.media.ingest_capacity import format_ingest_slot
+from aos.services.media.video_container_probe import InvalidVideo, ProbeUnavailable, probe_video_file
 from aos.services.media.observability import media_log
 from aos.services.media.resource_authorization import (
     ResourceAuthorizationError,
@@ -240,7 +245,7 @@ class MediaService:
         final_key = self.generate_object_key(
             owner_user=user,
             purpose_rule=policy,
-            filename=clean_filename,
+            filename=self._canonical_upload_filename(clean_filename, clean_content_type),
         )
         staging_key = (
             final_key
@@ -932,7 +937,17 @@ class MediaService:
             raise MediaValidationError("Media size verification failed", code="INVALID_FILE")
         actual_width = width
         actual_height = height
-        if detected.startswith("image/"):
+        if detected in EXTENDED_IMAGE_TYPES:
+            try:
+                payload, actual_width, actual_height = normalize_extended_image(
+                    payload, content_type=detected, min_width=policy.min_width, min_height=policy.min_height,
+                    max_width=policy.max_width, max_height=policy.max_height, max_size_bytes=policy.max_size_bytes,
+                )
+            except ProbeUnavailable as exc:
+                raise MediaStorageError("Media format verification is temporarily unavailable") from exc
+            detected = "image/webp"
+            checksum = hashlib.sha256(payload).hexdigest()
+        elif detected.startswith("image/"):
             actual_width, actual_height = validate_image_bytes(
                 payload,
                 expected_content_type=detected,
@@ -967,7 +982,7 @@ class MediaService:
         object_key = self.generate_object_key(
             owner_user=user,
             purpose_rule=policy,
-            filename=clean_filename,
+            filename=self._canonical_upload_filename(clean_filename, clean_content_type),
         )
         try:
             stat = self.storage.put_bytes(
@@ -1054,6 +1069,8 @@ class MediaService:
         validate_filename_extension(clean_filename, policy.allowed_extensions)
         clean_bucket = str(bucket or "").strip().strip("/")
         clean_key = str(object_key or "").strip().strip("/")
+        if claimed_type in EXTENDED_IMAGE_TYPES:
+            raise MediaValidationError("Derived images must use a canonical image format", code="UNSUPPORTED_MEDIA_TYPE")
         expected_bucket = self.storage.bucket_for_type(policy.bucket_type)
         if clean_bucket != expected_bucket:
             raise MediaValidationError(
@@ -2084,7 +2101,7 @@ class MediaService:
             duration = float(duration_seconds)
         except (TypeError, ValueError) as exc:
             raise MediaValidationError("Media duration is invalid", code="INVALID_FILE") from exc
-        if duration <= 0:
+        if not math.isfinite(duration) or duration <= 0:
             raise MediaValidationError("Media duration is invalid", code="INVALID_FILE")
         if policy.max_duration_seconds and duration > policy.max_duration_seconds:
             raise MediaValidationError("Media duration exceeds the allowed limit", code="INVALID_FILE")
@@ -2372,7 +2389,10 @@ class MediaService:
         if claimed not in purpose_rule.allowed_content_types:
             raise MediaValidationError("Uploaded file type is not allowed", code="UNSUPPORTED_MEDIA_TYPE")
         if stored_type and stored_type != claimed:
-            compatible = {stored_type, claimed} <= {"video/mp4", "video/quicktime"}
+            compatible = (
+                {stored_type, claimed} <= {"video/mp4", "video/quicktime"}
+                or {stored_type, claimed} <= {"image/heic", "image/heif"}
+            )
             if not compatible:
                 raise MediaValidationError(
                     "Uploaded object content type does not match initiation",
@@ -2397,29 +2417,52 @@ class MediaService:
             width = None
             height = None
             duration_seconds = None
+            streamed_video = False
             if detected.startswith("video/"):
-                duration_seconds = extract_iso_bmff_duration_seconds(
-                    read_range=lambda offset, length: self.storage.get_range(
-                        bucket, object_key, offset=offset, length=length
-                    ),
-                    size_bytes=int(stat.size),
-                    max_duration_seconds=purpose_rule.max_duration_seconds,
-                )
+                # Preserve the bounded range-only path for conventional MP4/MOV.
+                # Fragmented MP4 and other supported containers require a local
+                # bounded ffprobe read; never substitute client duration hints.
+                try:
+                    if detected not in {"video/mp4", "video/quicktime"}:
+                        raise MediaContentValidationError("Container requires a video probe.")
+                    duration_seconds = extract_iso_bmff_duration_seconds(
+                        read_range=lambda offset, length: self.storage.get_range(
+                            bucket, object_key, offset=offset, length=length
+                        ),
+                        size_bytes=int(stat.size),
+                        max_duration_seconds=purpose_rule.max_duration_seconds,
+                    )
+                except MediaContentValidationError as exc:
+                    if exc.code != "INVALID_FILE":
+                        raise
+                    duration_seconds, checksum, actual_size = self._probe_uploaded_video(
+                        bucket=bucket, object_key=object_key, size_bytes=int(stat.size),
+                        max_duration=purpose_rule.max_duration_seconds,
+                        content_type=detected,
+                    )
+                    streamed_video = True
             if detected.startswith("image/"):
                 payload = self.storage.get_bytes(
                     bucket, object_key, max_bytes=purpose_rule.max_size_bytes
                 )
                 checksum = hashlib.sha256(payload).hexdigest()
-                width, height = validate_image_bytes(
-                    payload,
-                    expected_content_type=detected,
-                    min_width=purpose_rule.min_width,
-                    min_height=purpose_rule.min_height,
-                    max_width=purpose_rule.max_width,
-                    max_height=purpose_rule.max_height,
-                )
+                if detected in EXTENDED_IMAGE_TYPES:
+                    finalized_bytes, width, height = normalize_extended_image(
+                        payload, content_type=detected, min_width=purpose_rule.min_width,
+                        min_height=purpose_rule.min_height, max_width=purpose_rule.max_width,
+                        max_height=purpose_rule.max_height, max_size_bytes=purpose_rule.max_size_bytes,
+                    )
+                else:
+                    width, height = validate_image_bytes(
+                        payload,
+                        expected_content_type=detected,
+                        min_width=purpose_rule.min_width,
+                        min_height=purpose_rule.min_height,
+                        max_width=purpose_rule.max_width,
+                        max_height=purpose_rule.max_height,
+                    )
                 actual_size = len(payload)
-            else:
+            elif not streamed_video:
                 expected_checksum = str(getattr(doc, "expected_checksum", "") or "").strip().lower()
                 if expected_checksum or not purpose_rule.processing_required:
                     if document_bytes is not None:
@@ -2435,6 +2478,8 @@ class MediaService:
                 else:
                     checksum = ""
                     actual_size = int(stat.size)
+        except ProbeUnavailable as exc:
+            raise MediaStorageError("Media format verification is temporarily unavailable") from exc
         except StorageNotFoundError as exc:
             raise MediaValidationError("Uploaded object is incomplete", code="UPLOAD_INCOMPLETE") from exc
         except (StorageConfigurationError, StorageUnavailableError, StorageValidationError) as exc:
@@ -2446,7 +2491,11 @@ class MediaService:
         if expected_checksum and checksum != expected_checksum:
             raise MediaValidationError("Uploaded file checksum does not match", code="CHECKSUM_MISMATCH")
 
-        if detected.startswith("image/") and purpose_rule.is_public and payload is not None:
+        if detected in EXTENDED_IMAGE_TYPES and finalized_bytes is not None:
+            detected = "image/webp"
+            checksum = hashlib.sha256(finalized_bytes).hexdigest()
+            final_size = len(finalized_bytes)
+        elif detected.startswith("image/") and purpose_rule.is_public and payload is not None:
             try:
                 finalized_bytes, width, height = sanitize_public_image_bytes(
                     payload,
@@ -2462,6 +2511,8 @@ class MediaService:
             final_size = len(finalized_bytes)
         else:
             final_size = actual_size
+        if final_size > purpose_rule.max_size_bytes:
+            raise MediaValidationError("Finalized file is too large", code="FILE_TOO_LARGE")
 
         return _ValidatedObject(
             content_type=detected,
@@ -2473,6 +2524,31 @@ class MediaService:
             duration_seconds=duration_seconds,
             finalized_bytes=finalized_bytes,
         )
+
+    def _probe_uploaded_video(self, *, bucket: str, object_key: str, size_bytes: int,
+                              max_duration: float | None, content_type: str) -> tuple[float, str, int]:
+        digest = hashlib.sha256()
+        total = 0
+        with format_ingest_slot(), tempfile.TemporaryDirectory(prefix="aos-video-probe-") as directory:
+            source = Path(directory) / "input.video"
+            with source.open("wb") as stream:
+                for chunk in self.storage.iter_chunks(bucket, object_key, chunk_size=CHUNK_SIZE):
+                    total += len(chunk)
+                    if total > size_bytes:
+                        raise MediaValidationError("Uploaded file changed during verification", code="UPLOAD_INCOMPLETE")
+                    digest.update(chunk)
+                    stream.write(chunk)
+            if total != size_bytes:
+                raise MediaValidationError("Uploaded file changed during verification", code="UPLOAD_INCOMPLETE")
+            with source.open("rb") as stream:
+                validate_magic_type(head=stream.read(64 * 1024), claimed_content_type=content_type,
+                                    allowed_content_types=frozenset({content_type}))
+            try:
+                result = probe_video_file(source, max_duration=float(max_duration or 86400))
+            except InvalidVideo as exc:
+                code = "DURATION_EXCEEDED" if str(exc) == "Video duration exceeds the allowed limit." else "INVALID_FILE"
+                raise MediaContentValidationError(str(exc), code=code) from exc
+            return float(result["duration"]), digest.hexdigest(), total
 
     def _finalize_staged_object(
         self,
@@ -2906,6 +2982,12 @@ class MediaService:
             "SELECT name FROM `tabAOS Media Object` WHERE name = %s FOR UPDATE",
             clean_id,
         )
+
+    @staticmethod
+    def _canonical_upload_filename(filename: str, content_type: str) -> str:
+        if content_type in EXTENDED_IMAGE_TYPES:
+            return os.path.splitext(filename)[0] + ".webp"
+        return filename
 
     def generate_object_key(self, *, owner_user: str, purpose_rule: MediaPurpose, filename: str) -> str:
         extension = os.path.splitext(filename)[1].lower()

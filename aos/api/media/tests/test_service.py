@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
+from unittest import skipUnless
 from unittest.mock import patch
 
 import frappe
@@ -709,6 +711,46 @@ class TestMediaService(AOSFeatureTestMixin, FrappeTestCase):
         self.assertEqual(float(confirmed.duration_seconds), 600.0)
         self.assertEqual(confirmed.checksum or "", "")
         self.assertEqual(self.storage.iter_chunk_calls, 0)
+
+    @skipUnless(shutil.which("ffprobe") and shutil.which("prlimit"), "video probe tools required")
+    def test_confirm_recorder_webm_and_fragmented_mp4(self):
+        for filename, content_type in (("recorder_live_vp9.webm", "video/webm"),
+                                       ("recorder_fragmented.mp4", "video/mp4")):
+            with self.subTest(filename=filename):
+                payload = (Path(__file__).parent / "fixtures" / filename).read_bytes()
+                doc = self.service.init_upload(
+                    user=self.user, purpose="short_video_raw", filename=filename,
+                    content_type=content_type, size_bytes=len(payload), duration_seconds=20,
+                    checksum_sha256=hashlib.sha256(payload).hexdigest(),
+                )[0]
+                self._upload_staging(doc, payload)
+                confirmed = self.service.confirm_upload(user=self.user, media_id=doc.name)
+                self.assertEqual(confirmed.status, "Uploaded")
+                self.assertAlmostEqual(float(confirmed.duration_seconds), 1.2, delta=0.08)
+                self.assertEqual(confirmed.checksum, hashlib.sha256(payload).hexdigest())
+                self.assertEqual(self.storage.objects[(confirmed.bucket, confirmed.object_key)].payload, payload)
+
+    @skipUnless(shutil.which("heif-convert") and shutil.which("heif-info") and shutil.which("prlimit"),
+                "HEIF tools required")
+    def test_confirm_heic_to_canonical_webp(self):
+        payload = (Path(__file__).parent / "fixtures" / "valid_128x96.heic").read_bytes()
+        doc = self.service.init_upload(
+            user=self.user, purpose="short_photo", filename="IMG_1001.HEIC", content_type="image/heic",
+            size_bytes=len(payload), checksum_sha256=hashlib.sha256(payload).hexdigest(),
+        )[0]
+        self.assertTrue(doc.object_key.endswith(".webp"))
+        self.assertTrue(doc.upload_object_key.endswith(".heic"))
+        self._upload_staging(doc, payload)
+        confirmed = self.service.confirm_upload(user=self.user, media_id=doc.name)
+        stored = self.storage.objects[(confirmed.bucket, confirmed.object_key)]
+        self.assertEqual(confirmed.status, "Uploaded")
+        self.assertEqual(confirmed.content_type, "image/webp")
+        self.assertEqual(stored.content_type, "image/webp")
+        self.assertEqual(confirmed.original_filename, "IMG_1001.HEIC")
+        self.assertEqual((confirmed.width, confirmed.height), (128, 96))
+        self.assertEqual(confirmed.checksum, hashlib.sha256(stored.payload).hexdigest())
+        self.assertEqual(confirmed.expected_size_bytes, len(payload))
+        self.assertEqual(confirmed.size_bytes, len(stored.payload))
 
     def test_confirm_rejects_missing_object(self):
         doc = self._init_png()

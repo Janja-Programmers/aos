@@ -95,13 +95,24 @@ def normalize_filename(filename: object) -> str:
     if suffixes and suffixes[-1] in _DANGEROUS_EXTENSIONS:
         raise MediaContentValidationError("Filename extension is not allowed.", code="UNSUPPORTED_MEDIA_TYPE")
 
-    return clean[:MAX_DISPLAY_FILENAME_LENGTH]
+    if len(clean) > MAX_DISPLAY_FILENAME_LENGTH:
+        stem, extension = os.path.splitext(clean)
+        if len(extension) >= MAX_DISPLAY_FILENAME_LENGTH:
+            raise MediaContentValidationError("Filename extension is invalid.", code="INVALID_FILENAME")
+        clean = stem[:MAX_DISPLAY_FILENAME_LENGTH - len(extension)].rstrip(" .") + extension
+    return clean
 
 
 def normalize_content_type(value: object) -> str:
     content_type = str(value or "").split(";", 1)[0].strip().lower()
     aliases = {
         "image/jpg": "image/jpeg",
+        "image/x-ms-bmp": "image/bmp",
+        "image/x-tiff": "image/tiff",
+        "video/avi": "video/x-msvideo",
+        "video/msvideo": "video/x-msvideo",
+        "video/matroska": "video/x-matroska",
+        "video/3gp": "video/3gpp",
         "audio/mp3": "audio/mpeg",
         "audio/x-wav": "audio/wav",
         "video/x-m4v": "video/mp4",
@@ -127,6 +138,37 @@ def validate_filename_extension(filename: str, allowed_extensions: frozenset[str
     return suffix
 
 
+def _ebml_content_type(data: bytes) -> str | None:
+    # Parse the bounded EBML header rather than looking for a string anywhere
+    # in a user-controlled Matroska payload.
+    def vint(offset: int, *, strip_marker: bool) -> tuple[int, int]:
+        if offset >= len(data) or data[offset] == 0:
+            raise ValueError
+        length = 9 - data[offset].bit_length()
+        if length > 8 or offset + length > len(data):
+            raise ValueError
+        value = int.from_bytes(data[offset:offset + length], "big")
+        if strip_marker:
+            value ^= 1 << (7 * length)
+        return value, offset + length
+    try:
+        size, pos = vint(4, strip_marker=True)
+        end = pos + size
+        if end > len(data) or size > 4096:
+            return None
+        while pos < end:
+            kind, pos = vint(pos, strip_marker=False)
+            length, pos = vint(pos, strip_marker=True)
+            if pos + length > end:
+                return None
+            if kind == 0x4282:
+                return {b"webm": "video/webm", b"matroska": "video/x-matroska"}.get(data[pos:pos+length])
+            pos += length
+    except ValueError:
+        pass
+    return None
+
+
 def sniff_content_type(head: bytes) -> str | None:
     data = bytes(head or b"")
     if len(data) >= 3 and data.startswith(b"\xff\xd8\xff"):
@@ -135,6 +177,16 @@ def sniff_content_type(head: bytes) -> str | None:
         return "image/png"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"BM"):
+        return "image/bmp"
+    if data.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
+        return "image/tiff"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"AVI ":
+        return "video/x-msvideo"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return _ebml_content_type(data)
     if b"%PDF-" in data[:1024] and data[:1024].split(b"%PDF-", 1)[0].strip(b"\x00\r\n\t ") == b"":
         return "application/pdf"
     if data.startswith(b"{\\rtf"):
@@ -145,6 +197,20 @@ def sniff_content_type(head: bytes) -> str | None:
         return "application/zip"
     if len(data) >= 12 and data[4:8] == b"ftyp":
         brand = data[8:12]
+        box_size = int.from_bytes(data[:4], "big")
+        brands = {brand}
+        if 16 <= box_size <= len(data):
+            brands.update(data[i:i+4] for i in range(16, box_size - 3, 4))
+        if brands & {b"avif", b"avis"}:
+            return "image/avif"
+        if brands & {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs"}:
+            return "image/heic"
+        if brands & {b"mif1", b"msf1"}:
+            return "image/heif"
+        if brand.startswith(b"3gp"):
+            return "video/3gpp"
+        if brand.startswith(b"3g2"):
+            return "video/3gpp2"
         if brand == b"qt  ":
             return "video/quicktime"
         if brand in {b"M4A ", b"M4B ", b"M4P ", b"F4A "}:
@@ -259,6 +325,7 @@ def validate_magic_type(
         compatible = (
             {claimed, detected} <= {"video/mp4", "video/quicktime"}
             or {claimed, detected} <= {"audio/mp4", "video/mp4"}
+            or {claimed, detected} <= {"image/heic", "image/heif"}
         )
         if not compatible:
             raise MediaContentValidationError("File content does not match its declared type.", code="INVALID_FILE")
@@ -276,8 +343,8 @@ def extract_iso_bmff_duration_seconds(
 
     The parser intentionally understands only the ISO-BMFF box structure needed
     for ``moov/mvhd``. It does not invoke a shell, trust client metadata, or load
-    a large video into worker memory. Malformed/fragment-only containers without
-    an authoritative movie-header duration are rejected at the Media boundary.
+    a large video into worker memory. Containers without a usable movie-header
+    duration require the separate bounded local-probe path.
     """
 
     total = int(size_bytes or 0)
@@ -416,7 +483,7 @@ def validate_image_bytes(
 
     format_types = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
     detected = format_types.get(format_name)
-    if detected and normalize_content_type(expected_content_type) != detected:
+    if detected is None or normalize_content_type(expected_content_type) != detected:
         raise MediaContentValidationError("Image format does not match its declared type.", code="INVALID_FILE")
     if width <= 0 or height <= 0:
         raise MediaContentValidationError("Image dimensions are invalid.", code="INVALID_FILE")
