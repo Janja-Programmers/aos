@@ -264,7 +264,7 @@ Media and terminal outbox/job states; the challenge alone is not that acceptance
 If the gate fails, leave jobs deferred, inspect release alignment and secrets
 locally, and restore compatible images and Frappe workers before resuming.
 
-### Batch G: composition rollout with accepted legacy jobs
+### Batch G: composition rollout with previously accepted jobs
 
 Use the merged approved release on both the Frappe checkout and the Compose
 checkout. First record active reuse job states through the authenticated status
@@ -288,7 +288,7 @@ already running. Confirm the database is dedicated and suspension is supported
 by the installed RQ version. Keep the maintenance window bounded and explicitly
 resume on success or rollback. Do not use Redis suspension on a shared Redis
 database or perform it without a rollback plan. Before signaling a pathological
-legacy FFmpeg process, confirm the exact current process/worker/job mapping and
+pre-upgrade FFmpeg process, confirm the exact current process/worker/job mapping and
 that it is still at the composition-only stage, and obtain specific operator
 approval. Interrupting the FFmpeg child (not the RQ work horse) allows the
 existing failure/retry boundary to record the result; scheduled retries retain
