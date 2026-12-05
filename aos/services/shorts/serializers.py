@@ -1,5 +1,6 @@
 """Bounded batch serializers for Shorts feeds and lists."""
 from __future__ import annotations
+
 from collections import defaultdict
 from typing import Any
 import frappe
@@ -8,7 +9,9 @@ from aos.services.social.repository import SocialRepository
 from aos.services.social.serializers import relationship_map
 from aos.services.media.media_service import MediaService, MediaStorageError
 
-PUBLIC_FIELDS=("name","owner","content_type","lifecycle_status","processing_status","moderation_status","caption","audience","allow_comments","allow_downloads","allow_reuse","allow_side_by_side","allow_segment_reuse","source_short","reuse_type","source_start_ms","source_end_ms","posted_on","duration_seconds","playback_media","playback_manifest_media","poster_media","cover_media","storyboard_media","storyboard_manifest_media","view_count","like_count","comment_count","share_count","save_count","download_count","repost_count")
+from .composition_options import composition_options
+
+PUBLIC_FIELDS=("name","owner","content_type","lifecycle_status","processing_status","moderation_status","caption","audience","allow_comments","allow_downloads","allow_reuse","allow_side_by_side","allow_segment_reuse","source_short","reuse_type","source_start_ms","source_end_ms","composition_layout","source_framing","creator_framing","posted_on","duration_seconds","playback_media","playback_manifest_media","poster_media","cover_media","storyboard_media","storyboard_manifest_media","view_count","like_count","comment_count","share_count","save_count","download_count","repost_count")
 
 def _rowdict(row): return dict(row) if not isinstance(row,dict) else row
 
@@ -69,7 +72,7 @@ def serialize_short_rows(rows:list[dict[str,Any]],*,viewer:str|None)->list[dict[
             'counts':{k:int(r.get(f'{k}_count') or 0) for k in ('view','like','comment','share','save','download','repost')},
             'viewer':{'liked':sid in liked,'saved':sid in saved,'reposted':sid in reposted},
         }
-        if r.get('source_short'): payload['reuse']={'source_short_id':r.get('source_short'),'type':r.get('reuse_type'),'source_start_ms':int(r.get('source_start_ms') or 0),'source_end_ms':int(r.get('source_end_ms') or 0)}
+        if r.get('source_short'): payload['reuse']={'source_short_id':r.get('source_short'),'type':r.get('reuse_type'),'source_start_ms':int(r.get('source_start_ms') or 0),'source_end_ms':int(r.get('source_end_ms') or 0),**composition_options(r.get('reuse_type'),r.get('composition_layout'),r.get('source_framing'),r.get('creator_framing'))}
         out.append(payload)
     return out
 

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from app.config import get_settings
+from app.composition_options import composition_options
 from app.progress import report
 from app.video_container_probe import DEMUXERS, InvalidVideo, ProbeUnavailable, probe_video_file
 
@@ -73,16 +74,29 @@ def _seconds(frames: int) -> str:
     return f"{frames / FPS:.9f}"
 
 
-def _video(index: int, label: str, width: int, frames: int) -> str:
-    # Normalize clock BEFORE framesync; independent arbitrary source time bases
-    # otherwise produce a common clock with an excessive output frame rate.
-    return (
-        f"[{index}:V:0]setpts=PTS-STARTPTS,fps={FPS}:start_time=0,"
-        f"scale=w='max(2,trunc(min({width},{HEIGHT}*dar)/2)*2)':"
-        f"h='max(2,trunc(min({HEIGHT},{width}/dar)/2)*2)',"
-        f"setsar=1,pad={width}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:black,"
-        f"format=yuv420p,trim=end_frame={frames},settb=1/{FPS},setpts=N[{label}]"
-    )
+def _video(index: int, label: str, width: int, height: int, frames: int, framing: str) -> str:
+    # Normalize timestamps before framesync; use display aspect ratio (including SAR).
+    prefix = f"[{index}:V:0]setpts=PTS-STARTPTS,fps={FPS}:start_time=0,trim=end_frame={frames},settb=1/{FPS},setpts=N"
+    fit = (f"scale=w='max(2,trunc(min({width},{height}*dar)/2)*2)':"
+           f"h='max(2,trunc(min({height},{width}/dar)/2)*2)',setsar=1")
+    # Fill first scales the source down to a bounded square-pixel representation.
+    # Crop in source space before upscaling, so extreme aspect ratios cannot allocate huge frames.
+    fill = (f"crop=w='max(2,trunc(min(iw,ih*{width}/{height}/sar)/2)*2)':"
+            f"h='max(2,trunc(min(ih,iw*sar*{height}/{width})/2)*2)',"
+            f"scale={width}:{height},setsar=1")
+    if framing == "fill":
+        return f"{prefix},{fill},format=yuv420p[{label}]"
+    if framing == "blur":
+        # Blur a quarter-resolution cover background, then restore panel dimensions.
+        bg_width, bg_height = max(2, width // 8 * 2), max(2, height // 8 * 2)
+        background = (f"crop=w='max(2,trunc(min(iw,ih*{width}/{height}/sar)/2)*2)':"
+                      f"h='max(2,trunc(min(ih,iw*sar*{height}/{width})/2)*2)',"
+                      f"scale={bg_width}:{bg_height},setsar=1,gblur=sigma=5,scale={width}:{height},setsar=1")
+        return (f"{prefix},split=2[{label}bginput][{label}fginput];"
+                f"[{label}bginput]{background}[{label}bg];"
+                f"[{label}fginput]{fit}[{label}fg];"
+                f"[{label}bg][{label}fg]overlay=x=(W-w)/2:y=(H-h)/2:shortest=1,format=yuv420p[{label}]")
+    return f"{prefix},{fit},pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p[{label}]"
 
 
 def _audio(index: int, available: bool, label: str, frames: int) -> str:
@@ -174,7 +188,13 @@ def _run_composition(cmd: list[str], *, frames: int, timeout: int, stage: str) -
 
 
 def compose(source: str, creator: str, output: str, *, operation: str, max_duration: float,
-            threads: int, probe_timeout: int, stage_timeout: int, start_ms: int = 0, end_ms: int = 0) -> None:
+            threads: int, probe_timeout: int, stage_timeout: int, start_ms: int = 0, end_ms: int = 0,
+            composition_layout: str | None = None, source_framing: str | None = None, creator_framing: str | None = None) -> None:
+    try:
+        options = composition_options(operation, composition_layout, source_framing, creator_framing)
+    except ValueError as exc:
+        raise CompositionError(str(exc)) from exc
+    layout, sf, cf = (options[k] for k in ("composition_layout", "source_framing", "creator_framing"))
     source_duration, source_audio = _clip_info(source, probe_timeout)
     creator_duration, creator_audio = _clip_info(creator, probe_timeout)
     if not math.isfinite(max_duration) or max_duration <= 0:
@@ -183,12 +203,20 @@ def compose(source: str, creator: str, output: str, *, operation: str, max_durat
     seek = 0.0
     if operation == "Side By Side":
         frames = _frames(min(source_duration, creator_duration, max_duration))
-        graph = ";".join([
-            _video(0, "left", WIDTH // 2, frames), _video(1, "right", WIDTH // 2, frames),
-            "[left][right]hstack=inputs=2:shortest=1,settb=1/30,setpts=N[v]",
-            # Preserve existing Duet audio semantics: creator audio only.
-            _audio(1, creator_audio, "a", frames),
-        ])
+        if layout == "side_by_side":
+            video = [_video(0, "left", WIDTH // 2, HEIGHT, frames, sf), _video(1, "right", WIDTH // 2, HEIGHT, frames, cf),
+                     "[left][right]hstack=inputs=2:shortest=1,settb=1/30,setpts=N[v]"]
+        elif layout == "top_bottom":
+            video = [_video(0, "top", WIDTH, HEIGHT // 2, frames, sf), _video(1, "bottom", WIDTH, HEIGHT // 2, frames, cf),
+                     "[top][bottom]vstack=inputs=2:shortest=1,settb=1/30,setpts=N[v]"]
+        else:
+            main = 0 if layout == "picture_in_picture" else 1
+            framings = (sf, cf)
+            # Fixed 240 x 426 inset with 24px right/bottom safe margin.
+            video = [_video(main, "base", WIDTH, HEIGHT, frames, framings[main]),
+                     _video(1 - main, "inset", 240, 426, frames, framings[1 - main]),
+                     "[base][inset]overlay=x=456:y=830:shortest=1,settb=1/30,setpts=N[v]"]
+        graph = ";".join([*video, _audio(1, creator_audio, "a", frames)])
     elif operation == "Segment":
         seek = start_ms / 1000.0
         segment = (end_ms - start_ms) / 1000.0
@@ -198,8 +226,8 @@ def compose(source: str, creator: str, output: str, *, operation: str, max_durat
         creator_frames = _frames(min(creator_duration, max_duration - source_frames / FPS))
         frames = source_frames + creator_frames
         graph = ";".join([
-            _video(0, "sv", WIDTH, source_frames), _audio(0, source_audio, "sa", source_frames),
-            _video(1, "cv", WIDTH, creator_frames), _audio(1, creator_audio, "ca", creator_frames),
+            _video(0, "sv", WIDTH, HEIGHT, source_frames, sf), _audio(0, source_audio, "sa", source_frames),
+            _video(1, "cv", WIDTH, HEIGHT, creator_frames, cf), _audio(1, creator_audio, "ca", creator_frames),
             "[sv][sa][cv][ca]concat=n=2:v=1:a=1[vcat][a]",
             "[vcat]fps=30:start_time=0,settb=1/30,setpts=N[v]",
         ])

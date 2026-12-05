@@ -539,3 +539,38 @@ composition percentage as whole-job progress. Missing or stale evidence should
 be shown without a percentage. The private companion uses expiring, bounded,
 attempt-scoped observations; a failed telemetry write never changes callback or
 work ownership. No migration or new public endpoint is needed.
+
+### Reuse composition layouts and framing (Batch O)
+
+The existing `create_side_by_side_draft` and `create_segment_reuse_draft`
+POST methods accept three optional fields. They are persisted on the Short,
+returned inside its `reuse` object, and forwarded in the signed Video Job
+request. Ordinary publications and downloads do not carry these choices.
+
+| Field | Duet | Stitch |
+| --- | --- | --- |
+| `composition_layout` | `side_by_side`, `top_bottom`, `picture_in_picture`, `reverse_picture_in_picture` | `sequential` |
+| `source_framing` | `fit`, `fill`, `blur` | `fit`, `fill`, `blur` |
+| `creator_framing` | `fit`, `fill`, `blur` | `fit`, `fill`, `blur` |
+
+Omitted choices retain the original side-by-side or sequential layout and Fit
+for both inputs, including already accepted RQ payloads. Layout/framing are
+fixed after reuse draft creation; no accepted job is altered or re-dispatched.
+The current Web creator selects Blur initially, but the server does not
+silently change the framing of older clients. The output is still 720x1280,
+30 FPS, square pixels, with the prior duration/audio contract. Fill center-crops
+using display aspect ratio; Blur preserves the entire foreground over a
+quarter-resolution blurred cover background. PiP uses a 240x426 inset 24px
+from the right and bottom. Both frontends must preview those exact regions.
+No new public endpoints, arbitrary FFmpeg expressions or remote sources are
+accepted. Existing publications are not re-encoded.
+
+Three additive Short DocType fields require `bench --site <site> migrate`.
+Quiesce new video submissions and drain work/callback queues before the
+coordinated upgrade. Build and verify exact candidate images offline. Stop all
+old video workers before changing schema or starting the new API. Verify the
+signed Frappe compatibility challenge before starting the new workers. RQ
+refuses to start a worker when its database is suspended, so only resume the
+suspension after source identity and Frappe compatibility are verified and no
+old workers remain. Then start the new workers and check replica alignment.
+Do not discard queued work, Redis volumes or saved media.

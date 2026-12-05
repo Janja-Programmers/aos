@@ -628,3 +628,30 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         self.assertEqual(frappe.db.get_value("AOS Short Comment", root, "status"), "deleted")
         self.assertEqual(frappe.db.get_value("AOS Short Comment", child, "status"), "deleted")
         self.assertEqual(int(frappe.db.get_value("AOS Short", short.name, "comment_count") or 0), 0)
+
+    def test_reuse_draft_persists_explicit_composition_and_defaults(self):
+        from aos.services.shorts.errors import ShortsError
+
+        owner, source = self._published_short("composition-owner")
+        raw = self.make_media(owner=owner, purpose="short_video_raw", content_type="video/mp4", filename="response.mp4", visibility="Private")
+        with patch("aos.services.shorts.serializers.MediaService.get_url", return_value="https://media.example.test/response.mp4"):
+            with self.assertRaises(ShortsError):
+                service.create_side_by_side_draft(source_short_id=source.name, raw_video_media=raw.name, composition_layout="sequential")
+            result = service.create_side_by_side_draft(
+                source_short_id=source.name, raw_video_media=raw.name,
+                composition_layout="top_bottom", source_framing="blur", creator_framing="fill",
+            )
+            self.assertTrue(result["ok"])
+            self._track_created("created_short_names", result["data"]["id"])
+            saved = frappe.get_doc("AOS Short", result["data"]["id"])
+            self.assertEqual((saved.composition_layout, saved.source_framing, saved.creator_framing), ("top_bottom", "blur", "fill"))
+            self.assertEqual(result["data"]["reuse"]["composition_layout"], "top_bottom")
+            self.assertEqual(result["data"]["reuse"]["source_framing"], "blur")
+            self.assertEqual(result["data"]["reuse"]["creator_framing"], "fill")
+            raw_segment = self.make_media(owner=owner, purpose="short_video_raw", content_type="video/mp4", filename="response2.mp4", visibility="Private")
+            segment = service.create_segment_reuse_draft(source_short_id=source.name, raw_video_media=raw_segment.name, source_start_ms=0, source_end_ms=1000)
+            self.assertTrue(segment["ok"])
+            self._track_created("created_short_names", segment["data"]["id"])
+            self.assertEqual(segment["data"]["reuse"]["composition_layout"], "sequential")
+            self.assertEqual(segment["data"]["reuse"]["source_framing"], "fit")
+            self.assertEqual(segment["data"]["reuse"]["creator_framing"], "fit")

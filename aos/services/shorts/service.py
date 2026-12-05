@@ -27,6 +27,7 @@ from aos.services.marketplace_discovery.ids import resolve_ad_name
 from aos.services.social.repository import SocialRepository
 
 from .classification import classify_short
+from .composition_options import composition_options
 from .constants import (
     CAPTION_MAX_LENGTH,
     CONTENT_MODES,
@@ -1540,17 +1541,19 @@ def download_short(**kwargs):
     )
 
 
-def _reuse_draft(source_id,raw_media,caption,reuse_type,start=0,end=0):
+def _reuse_draft(source_id,raw_media,caption,reuse_type,start=0,end=0,*,layout=None,source_framing=None,creator_framing=None):
     user=_user(); source=frappe.get_doc('AOS Short',source_id) if frappe.db.exists('AOS Short',source_id) else None
     if not source or not can_reuse(source,viewer=user,reuse_type=reuse_type): raise ShortsPermissionError('Source Short cannot be reused.')
     if reuse_type==REUSE_SEGMENT:
         try: start=int(start or 0); end=int(end or 0)
         except Exception: raise ShortsError('Invalid source segment.')
         if start<0 or end<=start or end-start>60000 or (source.duration_seconds and end>int(float(source.duration_seconds)*1000)): raise ShortsError('Invalid source segment.')
-    doc=frappe.get_doc({'doctype':'AOS Short','content_type':'Video','lifecycle_status':'Draft','processing_status':'Queued','moderation_status':'Draft','caption':_normalize_caption(caption),'audience':'everyone','allow_comments':1,'allow_downloads':0,'allow_reuse':1,'allow_side_by_side':1,'allow_segment_reuse':1,'source_short':source.name,'reuse_type':reuse_type,'source_start_ms':start,'source_end_ms':end}); doc.insert(ignore_permissions=True); _attach_video(doc,user,str(raw_media or '').strip()); doc.save(ignore_permissions=True)
+    try: options=composition_options(reuse_type,layout,source_framing,creator_framing)
+    except ValueError as exc: raise ShortsError(str(exc)) from exc
+    doc=frappe.get_doc({'doctype':'AOS Short','content_type':'Video','lifecycle_status':'Draft','processing_status':'Queued','moderation_status':'Draft','caption':_normalize_caption(caption),'audience':'everyone','allow_comments':1,'allow_downloads':0,'allow_reuse':1,'allow_side_by_side':1,'allow_segment_reuse':1,'source_short':source.name,'reuse_type':reuse_type,'source_start_ms':start,'source_end_ms':end,**options}); doc.insert(ignore_permissions=True); _attach_video(doc,user,str(raw_media or '').strip()); doc.save(ignore_permissions=True)
     return ok('Reuse draft created.',serialize_owner_short(doc,viewer=user))
-def create_side_by_side_draft(**kw): return _reuse_draft(kw.get('source_short_id'),kw.get('raw_video_media'),kw.get('caption'),REUSE_SIDE_BY_SIDE)
-def create_segment_reuse_draft(**kw): return _reuse_draft(kw.get('source_short_id'),kw.get('raw_video_media'),kw.get('caption'),REUSE_SEGMENT,kw.get('source_start_ms'),kw.get('source_end_ms'))
+def create_side_by_side_draft(**kw): return _reuse_draft(kw.get('source_short_id'),kw.get('raw_video_media'),kw.get('caption'),REUSE_SIDE_BY_SIDE,layout=kw.get('composition_layout'),source_framing=kw.get('source_framing'),creator_framing=kw.get('creator_framing'))
+def create_segment_reuse_draft(**kw): return _reuse_draft(kw.get('source_short_id'),kw.get('raw_video_media'),kw.get('caption'),REUSE_SEGMENT,kw.get('source_start_ms'),kw.get('source_end_ms'),layout=kw.get('composition_layout'),source_framing=kw.get('source_framing'),creator_framing=kw.get('creator_framing'))
 
 
 def get_short_metrics(**kwargs):
