@@ -142,7 +142,7 @@ def ready():
         dependency_ready("redis")
     except Exception as exc:
         return readiness_error("redis", exc)
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe") or not shutil.which("prlimit"):
         return readiness_error("ffmpeg", RuntimeError("required video binaries are unavailable"))
     dependency_ready("ffmpeg")
     return {"ok": True, "ready": True}

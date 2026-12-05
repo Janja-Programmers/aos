@@ -199,6 +199,8 @@ class MediaProcessingService:
 
             stream = io.BytesIO(source_bytes)
             stream.name = str(source.original_filename or "image.png")
+            if detected == "image/webp" and not stream.name.lower().endswith(".webp"):
+                stream.name = "source.webp"
             result = remove_background_from_file(
                 stream,
                 filename=stream.name,

@@ -24,6 +24,7 @@ from app.download_branding import OUTRO_SECONDS, RENDITION_VERSION, render_brand
 from app.durable_lifecycle import deliver_callback, execute_work_job
 from app.queue import get_callback_queue, get_queue, get_redis
 from app.security import build_signature
+from app.video_container_probe import DEMUXERS, InvalidVideo, ProbeUnavailable, probe_video_file
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,7 @@ def _probe_video(path: str) -> dict[str, Any]:
 	settings = get_settings()
 	result = _run(
 		[
-			"ffprobe", "-v", "error", "-select_streams", "v:0",
+			"ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS, "-select_streams", "V:0",
 			"-show_entries", "stream=codec_name,width,height:format=duration",
 			"-of", "json", path,
 		],
@@ -136,12 +137,25 @@ def _probe_video(path: str) -> dict[str, Any]:
 	try:
 		data = json.loads(result.stdout or "{}")
 		stream = (data.get("streams") or [])[0]
-		duration = float((data.get("format") or {}).get("duration") or 0)
+		try:
+			duration = float((data.get("format") or {}).get("duration") or 0)
+		except (TypeError, ValueError):
+			duration = 0.0
 		width, height = int(stream.get("width") or 0), int(stream.get("height") or 0)
 		codec = str(stream.get("codec_name") or "").lower()
 	except (IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
 		raise VideoProcessingError("Invalid video metadata") from exc
-	if duration <= 0 or width <= 0 or height <= 0:
+	if not math.isfinite(duration) or duration <= 0:
+		try:
+			return probe_video_file(
+				Path(path), max_duration=float(settings.max_duration_seconds),
+				allowed_codecs=settings.allowed_video_codecs, max_width=settings.max_width,
+				max_height=settings.max_height, max_pixels=settings.max_pixels,
+				min_aspect_ratio=settings.min_aspect_ratio, max_aspect_ratio=settings.max_aspect_ratio,
+			)
+		except (InvalidVideo, ProbeUnavailable) as exc:
+			raise VideoProcessingError("Video duration could not be verified") from exc
+	if width <= 0 or height <= 0:
 		raise VideoProcessingError("Invalid video metadata")
 	if codec not in settings.allowed_video_codecs:
 		raise VideoProcessingError("Unsupported video codec")
@@ -260,11 +274,13 @@ def _generate_mp4_original(input_path: str, output_path: str, duration: float, o
 			"-i",
 			input_path,
 			"-map",
-			"0:v:0",
+			"0:V:0",
 			"-map",
 			"0:a:0?",
 			"-af",
 			f"volume={original_volume},apad",
+			"-vf",
+			"pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
 			"-c:v",
 			"libx264",
 			"-preset",
@@ -288,9 +304,11 @@ def _generate_mp4_original(input_path: str, output_path: str, duration: float, o
 			"-i",
 			"anullsrc=channel_layout=stereo:sample_rate=44100",
 			"-map",
-			"0:v:0",
+			"0:V:0",
 			"-map",
 			"1:a:0",
+			"-vf",
+			"pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
 			"-c:v",
 			"libx264",
 			"-preset",
@@ -354,9 +372,11 @@ def _generate_mp4_with_sound(
 		"-filter_complex",
 		audio_filter,
 		"-map",
-		"0:v:0",
+		"0:V:0",
 		"-map",
 		"[aout]",
+		"-vf",
+		"pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
 		"-c:v",
 		"libx264",
 		"-preset",

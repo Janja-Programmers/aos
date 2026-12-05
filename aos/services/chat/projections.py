@@ -14,6 +14,7 @@ from aos.services.chat.shared_objects import fetch_chat_ad_previews
 from aos.services.chat.system_event_text import render_system_event
 from aos.services.chat.location_ops import location_payloads
 from aos.services.live.policy import LiveError, LivePolicy
+from aos.services.media.media_purposes import EXTENDED_IMAGE_EXTENSIONS
 from aos.services.media.media_service import MediaNotFoundError, MediaPermissionError, MediaService, MediaValidationError
 
 DELETED_MESSAGE_TEXT = "This message was deleted"
@@ -109,13 +110,18 @@ def fetch_attachments(message_ids: Iterable[str], *, viewer: str) -> dict[str, l
         url = urls.get(media_id)
         if not media or not url:
             continue
+        filename = media.original_filename
+        if media.content_type == "image/webp" and filename:
+            stem, _, suffix = str(filename).rpartition(".")
+            if suffix and "." + suffix.lower() in EXTENDED_IMAGE_EXTENSIONS:
+                filename = stem + ".webp"
         result.setdefault(str(row.message), []).append(
             {
                 "media_id": media_id,
                 "url": url,
                 "type": _attachment_type(media.content_type),
                 "sort_order": int(row.sort_order or 0),
-                "filename": media.original_filename,
+                "filename": filename,
                 "content_type": media.content_type,
                 "size_bytes": media.size_bytes,
                 "width": media.width,

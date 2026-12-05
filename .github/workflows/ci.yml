@@ -340,7 +340,7 @@ jobs:
       - name: Install system prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install --yes mariadb-client libmariadb-dev redis-tools
+          sudo apt-get install --yes mariadb-client libmariadb-dev redis-tools ffmpeg libheif-examples util-linux
           npm install --global yarn@1.22.22
       - name: Install pinned Bench and Frappe
         env:

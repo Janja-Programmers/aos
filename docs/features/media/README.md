@@ -242,19 +242,19 @@ Current purpose policy is centralized in `aos/services/media/media_purposes.py`.
 
 | Purpose | Visibility | Allowed content | Max bytes | Resource / notes |
 |---|---|---|---:|---|
-| `profile_image` | Public | JPEG/PNG/WebP | 5 MiB | `AOS Profile`, one; 64px minimum, 8000px maximum. |
-| `seller_banner` | Public | JPEG/PNG/WebP | 10 MiB | `AOS Seller`, one; minimum 320x120. |
-| `ad_image` | Public | JPEG/PNG/WebP | 10 MiB | `AOS Ad`, up to four; 64px minimum. |
+| `profile_image` | Public | Supported still images | 5 MiB | `AOS Profile`, one; 64px minimum, 8000px maximum. |
+| `seller_banner` | Public | Supported still images | 10 MiB | `AOS Seller`, one; minimum 320x120. |
+| `ad_image` | Public | Supported still images | 10 MiB | `AOS Ad`, up to four; 64px minimum. |
 | `ad_video` | Public | MP4/QuickTime | 200 MiB | `AOS Ad`, one; maximum 300 seconds. |
-| `review_image` | Public | JPEG/PNG/WebP | 10 MiB | `AOS Review`, up to five. |
-| `live_cover` | Public | JPEG/PNG/WebP | 10 MiB | `AOS Live Stream`, one. |
-| `category_icon` | Public | JPEG/PNG/WebP | 5 MiB | `AOS Category`, one; category write permission. |
+| `review_image` | Public | Supported still images | 10 MiB | `AOS Review`, up to five. |
+| `live_cover` | Public | Supported still images | 10 MiB | `AOS Live Stream`, one. |
+| `category_icon` | Public | Supported still images | 5 MiB | `AOS Category`, one; category write permission. |
 | `short_thumbnail` | Public | JPEG/PNG/WebP | 5 MiB | Internal/generated only; `AOS Short`, one. |
 | `sound_upload` | Public | MPEG/MP4/AAC/WAV/Ogg audio | 50 MiB | `AOS Sound`, one; maximum 600 seconds. |
 | `verification_document` | Private | JPEG/PNG/WebP/PDF | 20 MiB | `AOS Verification Request`, up to ten. |
 | `chat_attachment` | Private | image/video/audio/PDF | 50 MiB | `AOS Message`, up to ten. |
-| `background_removal_source` | Private | JPEG/PNG/WebP | 10 MiB | Unattached processing source. |
-| `short_video_raw` | Private | MP4/QuickTime | 300 MiB | `AOS Short`, one; maximum 600 seconds; processing required; multipart at 16 MiB+. |
+| `background_removal_source` | Private | Supported still images | 10 MiB | Unattached processing source. |
+| `short_video_raw` | Private | MP4/QuickTime, WebM, MKV, 3GP/3G2, AVI | 300 MiB | `AOS Short`, one; maximum 600 seconds; processing required; multipart at 16 MiB+. |
 
 Private signed URLs are never stored in DocTypes or logs. Verification-document URLs are additionally capped to ten minutes.
 
@@ -306,7 +306,7 @@ Delivery URLs are generated from the canonical object key and deployment configu
 | `expected_checksum` | Optional client-provided SHA-256 of the uploaded source. |
 | `checksum` | SHA-256 of canonical stored bytes when calculated. Public-image checksum is of sanitized bytes. |
 | `width` / `height` | Validated image dimensions when applicable. |
-| `duration_seconds` | Authoritative ISO-BMFF duration recorded at finalize for MP4/QuickTime uploads; server-bounded for purposes with duration limits. |
+| `duration_seconds` | Authoritative container or packet-timeline duration recorded at finalize; server-bounded for purposes with duration limits. |
 
 ##### Attachment/lifecycle fields
 
@@ -397,7 +397,7 @@ Required fields:
 
 Conditional/optional fields:
 
-- `duration_seconds` — required up front for processing-oriented video purposes such as `short_video_raw` as an upload policy hint; finalize parses authoritative MP4/QuickTime `moov/mvhd` metadata with bounded range reads, enforces the purpose duration ceiling, and stores the verified duration instead of trusting the client value;
+- `duration_seconds` — required up front for processing-oriented video purposes such as `short_video_raw` as an upload policy hint; finalize uses bounded MP4/QuickTime `moov/mvhd` range reads or bounded local container probing and a packet-timeline fallback, enforces the purpose duration ceiling, and stores the verified duration instead of trusting the client value;
 - `upload_mode` — `direct`, `auto` or `multipart`; optional and defaults to `auto`, which selects multipart automatically when the purpose/size requires it;
 - `checksum_sha256` — optional 64-character SHA-256 for authoritative source verification;
 - `idempotency_key` — optional client retry identity. Reusing the same key for a different upload contract returns `IDEMPOTENCY_CONFLICT`.
@@ -540,9 +540,17 @@ Duplicate delete calls against `Delete Pending` are safe. Worker/scheduled recon
 
 Media does not trust extensions, browser MIME or client metadata in isolation. Initialization checks the declared contract and filename; confirmation checks authoritative object length plus byte signatures and decoded/streamed content.
 
-Current accepted client content is deliberately narrow: JPEG, PNG, WebP, MP4/QuickTime, supported audio formats and PDF according to purpose. SVG/HTML/script/executable extensions are rejected. Unsafe double extensions, path separators, control characters and hidden filenames are rejected.
+Accepted client content remains purpose-specific. The recorder and still-image compatibility rules below extend the allowlists without permitting arbitrary formats. SVG/HTML/script/executable extensions are rejected. Unsafe double extensions, path separators, control characters and hidden filenames are rejected.
 
 Image decoding converts Pillow decompression-bomb warnings to hard failures, caps decoded pixels, rejects malformed/animated content and enforces purpose dimensions. Public images are re-encoded without EXIF/GPS metadata.
+
+### Phone and browser recorder compatibility
+
+- Raw Shorts accept MP4/M4V, QuickTime MOV, WebM, Matroska MKV, 3GP/3G2 and AVI when the container and video codec are supported. The Video Processing default codec allowlist includes H.264, HEVC, VP8, VP9, AV1, MPEG-4 Part 2, H.263, MJPEG and MPEG-2 video. Conventional MP4/MOV retain range-only confirmation; other containers and missing/zero movie durations use bounded local ffprobe verification. A recorder WebM without a Duration element uses the stored packet timeline. The client duration hint remains required at initialization, and the raw Shorts limit remains 300 MiB/600 seconds.
+- Client still-image purposes (except verification evidence) also accept HEIC/HEIF, AVIF, BMP, TIFF and single-frame GIF; JPEG aliases JFIF/JPE are accepted. Additional still formats are decoded and normalized to canonical WebP before publication or attachment. Preserve source filename as display metadata and source length/checksum for upload verification; the canonical key, content type, size and checksum describe the WebP bytes. Chat attachment download names use the canonical extension. Orientation is applied and source metadata is stripped. Reject animated/sequence/multi-page images, malformed media, SVG and executables. Verification evidence and internal generated-media policies are unchanged.
+- Expanded video-container intake is limited to Shorts because Ads and Chat currently deliver their uploaded video files directly rather than using the Shorts transcoder. Supporting every container there requires a separate delivery-normalization policy. Existing MP4/MOV confirmation gains the missing-duration fallback.
+- All Frappe hosts that handle uploads must have patched OS packages `ffmpeg`, `libheif-examples` and `util-linux` installed. Verify `ffprobe`, `heif-info`, `heif-convert` and `prlimit` on the service PATH; verify HEVC decoding via the packaged HEIC fixture. Rebuild the Video Processing image with `util-linux` and use the revised codec allowlist if the environment explicitly overrides it. Deploy application and companion together. No schema migration is required solely for this change.
+- Fallback probes use private temporary files bounded by the existing source size limit, local-file-only protocols, an explicit demuxer allowlist, subprocess CPU/address-space/output limits and timeouts. Two host-local nonblocking admission slots per service UID bound simultaneous expanded-format confirmations. Busy or missing verification tools return a retryable storage-unavailable error rather than classifying the upload as invalid. Budget temporary disk and CPU on each app host and load-test large recorder uploads before production. The ordinary MP4/MOV fast path does not incur the additional full-object read. No codec support is promised for DRM-encrypted files, unsupported containers, or camera HDR colour management beyond 8-bit playback normalization.
 
 ### Concurrency and retry guarantees
 
