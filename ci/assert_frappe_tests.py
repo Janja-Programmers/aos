@@ -37,6 +37,35 @@ REQUIRED_ACCOUNTS_TEST_FILES = {
 
 
 REQUIRED_BEHAVIORAL_TESTS = {
+	"test_short_download_delivery.py": {
+		"test_cached_mp4_verified_then_signed_as_attachment",
+		"test_missing_cached_object_is_regenerable",
+		"test_storage_failure_is_not_missing",
+		"test_wrong_attachment_or_owner_is_never_signed_or_regenerated",
+		"test_both_adapters_pass_disposition_to_sdk_before_signing",
+	},
+	"test_shorts_service_runtime.py": {
+		"test_missing_current_download_regenerates_without_grant",
+		"test_download_storage_outage_is_not_a_regeneration",
+	},
+	"test_video_compatibility.py": {
+		"test_valid_signed_compatibility_evidence",
+		"test_old_companion_and_mismatched_release_fail_closed",
+		"test_claimed_video_dispatch_defers_without_calling_work_dispatch",
+	},
+	"test_video_job_reconciliation.py": {
+		"test_historical_rejected_publication_reuses_original_job_and_budget",
+		"test_exhausted_replay_terminalizes_current_publication_without_fake_callback",
+		"test_active_or_callback_pending_companion_work_is_never_replayed",
+		"test_changed_correlation_after_network_observation_is_not_mutated",
+	},
+	"test_video_job_reconciliation_runtime.py": {
+		"test_database_requeue_reuses_same_durable_publication_and_outbox",
+		"test_database_exhausted_publication_allows_new_generation_retry",
+		"test_database_exhausted_download_cools_down_and_converges_on_new_job",
+		"test_database_manual_review_download_cannot_spawn_duplicate_generation",
+		"test_database_compatibility_deferral_preserves_attempt_and_proposal",
+	},
 	"test_outbox_recovery_dispatch_all_services.py": {
 		"test_callback_timeout_redispatches_all_five_services_and_replay_completes",
 		"test_expired_publisher_lease_for_processing_job_redispatches_all_services",

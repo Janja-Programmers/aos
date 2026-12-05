@@ -369,3 +369,112 @@ groups:
           summary: Published outbox callbacks are overdue
           description: The scheduled publisher should recover these rows; verify callback routing and worker result replay.
           runbook_url: docs/production/runbooks/outbox-and-workers.md
+
+  # Video-specific signals supplement, not replace, the shared outbox alerts.
+  - name: aos-video-processing
+    interval: 30s
+    rules:
+      - alert: AOSVideoMonitoringUnavailable
+        expr: aos_video_monitoring_ready{job="aos-background-jobs"} == 0 or (up{job="aos-background-jobs"} == 1 unless on(job,instance) aos_video_monitoring_ready{job="aos-background-jobs",category="database"}) or (up{job="aos-background-jobs"} == 1 unless on(job,instance) aos_video_monitoring_ready{job="aos-background-jobs",category="watchdog"})
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: Video control-plane telemetry unavailable
+          description: Verify database and Frappe cache access and confirm the deployed backend includes the video monitoring collector.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoWatchdogStalled
+        expr: aos_video_watchdog_present{job="aos-background-jobs"} == 0 or aos_video_watchdog_age_seconds{job="aos-background-jobs"} > 180
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: Video reconciliation scheduler heartbeat missing or stale
+          description: Check scheduler enablement and worker queues. Do not replay jobs until the authoritative work state has been inspected.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoWatchdogErrors
+        expr: aos_video_watchdog_errors{job="aos-background-jobs"} > 0
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: Video reconciliation runs report errors
+          description: Investigate bounded recovery error logs and database contention.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoDispatchDelayed
+        expr: aos_video_oldest_dispatch_age_seconds{job="aos-background-jobs"} > 120
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Video dispatch backlog exceeds two minutes
+          description: Check Frappe long workers, scheduler and the signed compatibility gate.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoDispatchStalled
+        expr: aos_video_oldest_dispatch_age_seconds{job="aos-background-jobs"} > 300
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Video dispatch backlog exceeds five minutes
+          description: Inspect queued or uncertain outbox records and repair their underlying dependency without blind replay.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoCompatibilityBlocked
+        expr: aos_video_compatibility_blocked{job="aos-background-jobs"} > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Video dispatch blocked by compatibility gate
+          description: Verify matching backend and companion releases, signed challenge, callback policy and replica fingerprints.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoAbandonedActiveJobs
+        expr: aos_video_abandoned_active{job="aos-background-jobs"} > 0 or aos_video_manual_review_active{job="aos-background-jobs"} > 0 or aos_video_orphan_publications{job="aos-background-jobs"} > 0 or aos_video_jobs_missing_outbox{job="aos-background-jobs"} > 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: Video jobs or publication states require reconciliation
+          description: Inspect current generations, downstream acceptance and callback evidence. Historical terminal jobs are not counted by this rule.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoCallbackOverdue
+        expr: aos_video_callback_overdue{job="aos-background-jobs"} > 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: Video callback deadline exceeded
+          description: Check companion heartbeat and callback state before deciding whether recovery is needed. A long encoding operation may still be healthy.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoCompanionTelemetryUnavailable
+        expr: aos_video_companion_metrics_ready{job="aos-worker-services",service="video_processing"} == 0 or (up{job="aos-worker-services",service="video_processing"} == 1 unless on(job,instance) aos_video_companion_metrics_ready{job="aos-worker-services",service="video_processing"})
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: Video companion queue telemetry unavailable
+          description: Check private Redis connectivity and the running video release; unavailable observations are not evidence of empty queues.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoQueueNoWorkers
+        expr: aos_video_queue_registered_workers{job="aos-worker-services",service="video_processing"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: A video queue has no registered live consumers
+          description: Verify actual work and callback worker processes and Redis registrations; a healthy HTTP API alone is insufficient.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoWorkQueueDelayed
+        expr: aos_video_queue_head_age_seconds{job="aos-worker-services",service="video_processing",category="work"} > 300
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Video work queue head exceeds five minutes
+          description: Inspect worker capacity, CPU, scratch disk and source transfer; queued age is distinct from encoding time.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoWorkQueueStalled
+        expr: aos_video_queue_head_age_seconds{job="aos-worker-services",service="video_processing",category="work"} > 900
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Video work queue head exceeds fifteen minutes
+          description: Investigate worker availability and processing capacity before scaling or replaying.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+      - alert: AOSVideoCallbackQueueStalled
+        expr: aos_video_queue_head_age_seconds{job="aos-worker-services",service="video_processing",category="callback"} > 300
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Video callback queue head exceeds five minutes
+          description: Restore the callback workers and Frappe callback endpoint; do not rerun completed encoding work.
+          runbook_url: docs/production/runbooks/monitoring-and-alerting.md

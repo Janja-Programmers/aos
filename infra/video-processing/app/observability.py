@@ -190,6 +190,9 @@ def render_metrics() -> str:
 		lines.append(f'aos_companion_lifecycle_metrics_ready{{service="{_escape(_SERVICE)}"}} 0')
 	else:
 		lines.append(f'aos_companion_lifecycle_metrics_ready{{service="{_escape(_SERVICE)}"}} 1')
+	from app.queue_monitoring import render_queue_metrics
+
+	lines.extend(render_queue_metrics())
 	return "\n".join(lines) + "\n# EOF\n"
 
 

@@ -46,6 +46,10 @@ class OutboxError(RuntimeError):
 	pass
 
 
+class OutboxUncertainDispatchError(OutboxError):
+	"""A companion response could not prove whether work was accepted."""
+
+
 class OutboxConflictError(OutboxError):
 	def __init__(
 		self,
@@ -266,8 +270,19 @@ def callback_timeout_seconds(service_type: str) -> int:
 
 
 def is_ambiguous_dispatch_error(exc: Exception) -> bool:
+	if isinstance(exc, OutboxUncertainDispatchError):
+		return True
 	name = exc.__class__.__name__.lower()
 	return any(token in name for token in ("timeout", "connection", "connect", "reset", "proxy", "chunked", "closed"))
+
+
+def _video_http_outcome_uncertain(exc: Exception) -> bool:
+	# A server/gateway can return an error after accepting work. Keep this
+	# classification scoped to Video Processing for this remediation.
+	status = getattr(getattr(exc, "response", None), "status_code", None)
+	return isinstance(exc, requests.HTTPError) and (
+		not isinstance(status, int) or status >= 500 or status in {408, 409, 425}
+	)
 
 
 def _outbox_aggregate_exists(outbox: Any) -> bool:
@@ -418,6 +433,8 @@ def retry_delay_seconds(attempt_count: int, *, base_seconds: int = 15, max_secon
 def sanitized_dispatch_error(exc: Exception) -> str:
 	"""Return a stable non-sensitive category for durable job state."""
 
+	if isinstance(exc, OutboxUncertainDispatchError):
+		return "DOWNSTREAM_RESPONSE_INVALID"
 	name = exc.__class__.__name__.lower()
 	if "timeout" in name:
 		return "DOWNSTREAM_DISPATCH_TIMEOUT"
@@ -1010,6 +1027,25 @@ def _mark_publish_failure(name: str, token: str, error: str) -> str:
 	return status
 
 
+def defer_incompatible_video_dispatch(name: str, token: str, error: str) -> dict[str, str]:
+	"""Release only the owned claim; a failed pre-dispatch gate consumes no attempt."""
+	allowed = {"VIDEO_COMPATIBILITY_CONFIGURATION", "VIDEO_COMPATIBILITY_SOURCE_UNAVAILABLE",
+		"VIDEO_COMPATIBILITY_MISMATCH", "VIDEO_COMPATIBILITY_UNAVAILABLE", "VIDEO_COMPATIBILITY_EVIDENCE_INVALID"}
+	category = error if error in allowed else "VIDEO_COMPATIBILITY_UNAVAILABLE"
+	frappe.db.sql(
+		f"""UPDATE `tab{OUTBOX_DOCTYPE}`
+		   SET attempt_count=GREATEST(attempt_count-1,0),
+		       pending_dispatch_reason=COALESCE(NULLIF(active_dispatch_reason,''),'initial'),
+		       next_attempt_at=%s, last_error=%s,
+		       claimed_by=NULL, claim_token=NULL, claimed_at=NULL, lease_expires_at=NULL
+		 WHERE name=%s AND claim_token=%s AND service_type='video_processing'
+		   AND status IN ('Queued','Failed','Dispatch Uncertain','Reconciliation Pending')""",
+		(add_to_date(now_datetime(), seconds=60, as_datetime=True), category, name, token),
+	)
+	frappe.db.commit()
+	return {"status": "deferred", "reason": category}
+
+
 def _mark_dispatch_uncertain(name: str, token: str, error: str) -> str:
 	row = frappe.db.get_value(
 		OUTBOX_DOCTYPE, name, ["attempt_count", "max_attempts"], as_dict=True
@@ -1083,7 +1119,7 @@ def publish_outbox_records(
 				queue=row.queue or "default",
 				timeout=max(30, int(row.timeout_seconds or 300)),
 				enqueue_after_commit=False,
-				job_id=f"{row.rq_job_id or f'outbox:{row.idempotency_key}'}:g{int(claim['attempt_count'])}",
+				job_id=f"{row.rq_job_id or f'outbox:{row.idempotency_key}'}:g{int(claim['attempt_count'])}" + (f":{claim['claim_token']}" if row.service_type == "video_processing" else ""),
 			)
 			_mark_enqueue_accepted(row.name, claim["claim_token"])
 			frappe.db.commit()
@@ -1256,7 +1292,9 @@ def dispatch_claimed_outbox(outbox_name: str, claim_token: str) -> Any:
 				int(getattr(outbox, "redispatch_failure_count", 0) or 0) + 1, update_modified=False,
 			)
 		error_code = sanitized_dispatch_error(exc)
-		if is_ambiguous_dispatch_error(exc):
+		if is_ambiguous_dispatch_error(exc) or (
+			outbox.service_type == "video_processing" and (context.accepted or _video_http_outcome_uncertain(exc))
+		):
 			status = _mark_dispatch_uncertain(outbox.name, claim_token, error_code)
 			_record_operational_event(outbox.service_type, "dispatch_uncertain")
 		else:
@@ -1622,6 +1660,8 @@ def requeue_dead_letter_outbox(
 	outbox = frappe.get_doc(OUTBOX_DOCTYPE, name)
 	if outbox.status != "Dead Letter":
 		raise OutboxConflictError("Only a dead-letter outbox record can be replayed.")
+	if outbox.service_type == "video_processing" and outbox.last_reconciliation_outcome == "video_dispatch_terminalized":
+		raise OutboxConflictError("Video dispatch was reconciled to a terminal job. Retry the Short or request a new download instead.")
 
 	stored = _clean(outbox.idempotency_key, limit=200)
 	if not stored or not hmac.compare_digest(
@@ -1701,6 +1741,8 @@ def authorize_terminal_work_replay(
 	outbox = frappe.get_doc(OUTBOX_DOCTYPE, name)
 	if outbox.status not in {"Completed With Failure", "Manual Review", "Dead Letter"}:
 		raise OutboxConflictError("Only terminal failed or manual-review work can be replayed.")
+	if outbox.service_type == "video_processing" and outbox.last_reconciliation_outcome == "video_dispatch_terminalized":
+		raise OutboxConflictError("Video dispatch was reconciled to a terminal job. Retry the Short or request a new download instead.")
 	if not _constant_equal(expected, _clean(outbox.idempotency_key, limit=200)):
 		raise OutboxConflictError("Outbox idempotency key confirmation failed.")
 

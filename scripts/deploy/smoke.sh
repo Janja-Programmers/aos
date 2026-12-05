@@ -15,5 +15,6 @@ remote_transaction "test \"\$(readlink -f '$REMOTE_BENCH_ROOT/apps/aos')\" = '$R
   && cd '$REMOTE_BENCH_ROOT' \
   && bench --site '$FRAPPE_SITE' execute aos.utils.operational_health.assert_operational_health_ready \
   && bench --site '$FRAPPE_SITE' execute aos.utils.job_monitoring.assert_job_monitoring_ready \
+  && bench --site '$FRAPPE_SITE' execute aos.services.video_compatibility.assert_video_compatibility \
   && bench --site '$FRAPPE_SITE' execute aos.tasks.outbox.publish_transactional_outbox"
 log 'Post-deployment smoke checks passed.'

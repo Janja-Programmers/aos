@@ -1,0 +1,186 @@
+rule_files:
+- alerts.yml
+evaluation_interval: 30s
+tests:
+- name: compatibility gate blocked
+  interval: 30s
+  input_series:
+  - series: aos_video_compatibility_blocked{job="aos-background-jobs",instance="test-api"}
+    values: 1+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoCompatibilityBlocked
+    exp_alerts:
+    - exp_labels:
+        job: aos-background-jobs
+        instance: test-api
+        severity: critical
+      exp_annotations:
+        summary: Video dispatch blocked by compatibility gate
+        description: Verify matching backend and companion releases, signed challenge,
+          callback policy and replica fingerprints.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+  - eval_time: 1m
+    alertname: AOSVideoCompatibilityBlocked
+    exp_alerts: []
+- name: abandoned active jobs versus healthy
+  interval: 30s
+  input_series:
+  - series: aos_video_abandoned_active{job="aos-background-jobs",instance="test-api"}
+    values: 1+0x10
+  - series: aos_video_manual_review_active{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  - series: aos_video_orphan_publications{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  - series: aos_video_jobs_missing_outbox{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoAbandonedActiveJobs
+    exp_alerts:
+    - exp_labels:
+        job: aos-background-jobs
+        instance: test-api
+        severity: critical
+      exp_annotations:
+        summary: Video jobs or publication states require reconciliation
+        description: Inspect current generations, downstream acceptance and callback
+          evidence. Historical terminal jobs are not counted by this rule.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+- name: healthy historical terminal states are excluded
+  interval: 30s
+  input_series:
+  - series: aos_video_abandoned_active{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  - series: aos_video_manual_review_active{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  - series: aos_video_orphan_publications{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  - series: aos_video_jobs_missing_outbox{job="aos-background-jobs",instance="test-api"}
+    values: 0+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoAbandonedActiveJobs
+    exp_alerts: []
+- name: zero callback consumers even with empty queue
+  interval: 30s
+  input_series:
+  - series: aos_video_queue_registered_workers{job="aos-worker-services",service="video_processing",instance="test-video",category="work"}
+    values: 2+0x10
+  - series: aos_video_queue_registered_workers{job="aos-worker-services",service="video_processing",instance="test-video",category="callback"}
+    values: 0+0x10
+  - series: aos_video_queue_waiting{job="aos-worker-services",service="video_processing",instance="test-video",category="callback"}
+    values: 0+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoQueueNoWorkers
+    exp_alerts:
+    - exp_labels:
+        job: aos-worker-services
+        service: video_processing
+        instance: test-video
+        category: callback
+        severity: critical
+      exp_annotations:
+        summary: A video queue has no registered live consumers
+        description: Verify actual work and callback worker processes and Redis registrations;
+          a healthy HTTP API alone is insufficient.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+- name: redis unavailable is not zero workers
+  interval: 30s
+  input_series:
+  - series: up{job="aos-worker-services",service="video_processing",instance="test-video"}
+    values: 1+0x10
+  - series: aos_video_companion_metrics_ready{job="aos-worker-services",service="video_processing",instance="test-video"}
+    values: 0+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoCompanionTelemetryUnavailable
+    exp_alerts:
+    - exp_labels:
+        job: aos-worker-services
+        service: video_processing
+        instance: test-video
+        severity: critical
+      exp_annotations: &id001
+        summary: Video companion queue telemetry unavailable
+        description: Check private Redis connectivity and the running video release;
+          unavailable observations are not evidence of empty queues.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+  - eval_time: 5m
+    alertname: AOSVideoQueueNoWorkers
+    exp_alerts: []
+- name: old companion does not emit new metrics
+  interval: 30s
+  input_series:
+  - series: up{job="aos-worker-services",service="video_processing",instance="test-video"}
+    values: 1+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoCompanionTelemetryUnavailable
+    exp_alerts:
+    - exp_labels:
+        job: aos-worker-services
+        service: video_processing
+        instance: test-video
+        severity: critical
+      exp_annotations: *id001
+- name: watchdog stopped despite healthy scrape
+  interval: 30s
+  input_series:
+  - series: aos_video_watchdog_present{job="aos-background-jobs",instance="test-api"}
+    values: 1+0x10
+  - series: aos_video_watchdog_age_seconds{job="aos-background-jobs",instance="test-api"}
+    values: 240+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoWatchdogStalled
+    exp_alerts:
+    - exp_labels:
+        job: aos-background-jobs
+        instance: test-api
+        severity: critical
+      exp_annotations:
+        summary: Video reconciliation scheduler heartbeat missing or stale
+        description: Check scheduler enablement and worker queues. Do not replay jobs
+          until the authoritative work state has been inspected.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+- name: work and callback backlog are independent
+  interval: 30s
+  input_series:
+  - series: aos_video_queue_head_age_seconds{job="aos-worker-services",service="video_processing",instance="test-video",category="work"}
+    values: 600+0x10
+  - series: aos_video_queue_head_age_seconds{job="aos-worker-services",service="video_processing",instance="test-video",category="callback"}
+    values: 400+0x10
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: AOSVideoWorkQueueDelayed
+    exp_alerts:
+    - exp_labels:
+        job: aos-worker-services
+        service: video_processing
+        instance: test-video
+        category: work
+        severity: warning
+      exp_annotations:
+        summary: Video work queue head exceeds five minutes
+        description: Inspect worker capacity, CPU, scratch disk and source transfer;
+          queued age is distinct from encoding time.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+  - eval_time: 5m
+    alertname: AOSVideoWorkQueueStalled
+    exp_alerts: []
+  - eval_time: 5m
+    alertname: AOSVideoCallbackQueueStalled
+    exp_alerts:
+    - exp_labels:
+        job: aos-worker-services
+        service: video_processing
+        instance: test-video
+        category: callback
+        severity: critical
+      exp_annotations:
+        summary: Video callback queue head exceeds five minutes
+        description: Restore the callback workers and Frappe callback endpoint; do
+          not rerun completed encoding work.
+        runbook_url: docs/production/runbooks/monitoring-and-alerting.md

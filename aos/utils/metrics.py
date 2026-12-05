@@ -454,6 +454,21 @@ def _check_status_value(status: str) -> int:
 	return 1 if str(status or "").lower() == "healthy" else 0
 
 
+def _safe_video_metrics(lines: list[str]) -> None:
+    from aos.services.video_monitoring import heartbeat_snapshot, video_monitoring_snapshot
+
+    for category, reader in (("database", video_monitoring_snapshot), ("watchdog", heartbeat_snapshot)):
+        try:
+            values = reader()
+        except Exception:
+            lines.append(_line("aos_video_monitoring_ready", 0, {"category": category}))
+            continue
+        lines.append(_line("aos_video_monitoring_ready", 1, {"category": category}))
+        for key, value in sorted(values.items()):
+            prefix = "aos_video_watchdog_" if category == "watchdog" else "aos_video_"
+            lines.append(_line(prefix + key, value))
+
+
 def _safe_outbox_metrics(lines: list[str]) -> None:
 	try:
 		from aos.services.transactional_outbox import outbox_monitoring_summary
@@ -801,6 +816,7 @@ def render_metrics() -> str:
 def render_background_metrics() -> str:
 	lines: list[str] = []
 	_safe_outbox_metrics(lines)
+	_safe_video_metrics(lines)
 	return "\n".join(lines) + "\n# EOF\n"
 
 

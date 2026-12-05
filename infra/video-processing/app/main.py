@@ -8,6 +8,8 @@ from fastapi import FastAPI, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import get_settings
+from app.contract import canonical_bytes, identity
+from app.security import build_signature
 from app.durable_lifecycle import authorize_work_replay, job_status, replay_callback_delivery
 from app.idempotent_dispatch import dispatch_details
 from app.observability import dependency_ready, instrument_app, readiness_error
@@ -119,10 +121,19 @@ class VideoJobRequest(StrictModel):
         return value
 
 
+class CompatibilityRequest(StrictModel):
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    contract_version: int = Field(ge=1, strict=True)
+    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    callback_url: str = Field(min_length=1, max_length=2048)
+
+
 class InternalJobLookupRequest(StrictModel):
     job_id: str = Field(min_length=1, max_length=200)
     idempotency_key: str | None = Field(default=None, min_length=8, max_length=200)
 
+
+RUNTIME_IDENTITY = identity()
 
 app = FastAPI(title="AOS Video Processing Service", version="2.0.0")
 instrument_app(app, "aos-video-processing")
@@ -153,6 +164,31 @@ async def _verified_json(request: Request, signature: str | None) -> bytes:
     if not verify_signature(get_settings().request_secret, body, signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
     return body
+
+
+@app.post("/internal/compatibility")
+async def internal_compatibility(request: Request, x_aos_signature: str | None = Header(default=None)):
+    """Signed, non-mutating release challenge. Never enqueues synthetic work."""
+    raw = await _verified_json(request, x_aos_signature)
+    probe = CompatibilityRequest.model_validate_json(raw)
+    settings = get_settings()
+    actual = RUNTIME_IDENTITY
+    if probe.contract_version != actual["contract_version"] or probe.source_digest != actual["source_digest"]:
+        raise HTTPException(status_code=409, detail="Video contract or source mismatch")
+    try:
+        VideoJobRequest.validate_callback_url(probe.callback_url)
+    except ValueError:
+        raise HTTPException(status_code=409, detail="Video callback configuration mismatch") from None
+    if not settings.callback_secret:
+        raise HTTPException(status_code=503, detail="Video callback secret unavailable")
+    if not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "prlimit")):
+        raise HTTPException(status_code=503, detail="Video tools unavailable")
+    try:
+        get_redis().ping()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Video Redis unavailable") from None
+    evidence = {"nonce": probe.nonce, **actual, "ready": True}
+    return {**evidence, "callback_proof": build_signature(settings.callback_secret, canonical_bytes(evidence))}
 
 
 @app.post("/jobs", status_code=status.HTTP_202_ACCEPTED)

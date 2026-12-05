@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+import re
 from typing import BinaryIO, Protocol, runtime_checkable
 
 
@@ -32,6 +33,13 @@ class StorageConfigurationError(StorageError):
 class StorageValidationError(ValueError, StorageError):
     category = "validation"
     retryable = False
+
+
+def attachment_response_headers(filename: str) -> dict[str, str]:
+    """Safe, ASCII-only response override for a signed attachment GET."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}\.mp4", filename):
+        raise StorageValidationError("Invalid attachment filename")
+    return {"response-content-disposition": f'attachment; filename="{filename}"'}
 
 
 @dataclass(frozen=True)
@@ -108,7 +116,7 @@ class StorageAdapter(Protocol):
         upload_id: str,
     ) -> None: ...
 
-    def presigned_get_url(self, bucket: str, object_key: str, *, expiry_minutes: int) -> str: ...
+    def presigned_get_url(self, bucket: str, object_key: str, *, expiry_minutes: int, attachment_filename: str | None = None) -> str: ...
 
     def stat_object(self, bucket: str, object_key: str) -> ObjectStat: ...
 

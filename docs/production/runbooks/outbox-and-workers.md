@@ -217,3 +217,49 @@ Strict third-party exactly-once cannot be guaranteed across a crash after provid
 ## RQ scheduler requirement for companion workers
 
 All companion workers use delayed `Retry(interval=[...])` schedules for work or callback delivery. Their Docker commands must include `rq worker --with-scheduler`. This applies to video processing, moderation, search ranking, notification delivery and analytics ingestion. Rebuild and force-recreate a worker after changing its command; restarting an existing container does not change the configured command.
+
+## Video Processing stranded dead letters
+
+The one-minute `aos.tasks.shorts.reconcile_abandoned_video_processing` task scans bounded batches of exhausted Video Processing outbox rows with active jobs. It uses the existing authenticated companion status lookup, source preflight and locking state recheck. An eligible historical rejection receives one additional dispatch under the original stable identity. A second exhausted rejection with absent companion evidence, a definitively missing source, or superseded work converges to a terminal job without fabricating a callback. Download failures do not modify a published Short. The original dead-letter record remains for audit; `last_reconciliation_outcome=video_dispatch_terminalized` distinguishes a reconciled terminal record from a stranded active job, and both operator replay functions refuse that terminalized record. Use the Short retry API or a subsequent download request instead.
+
+Ambiguous acceptance, existing work or callback evidence stays callback-resolvable via Manual Review; transient status/storage lookup failures back off with the existing reconciliation attempt budget. Do not use the absence of queue entries as replay authorization. A manual-review Short may remain Processing because downstream work is uncertain; inspect the operator reason and owner processing error, and resolve using authoritative companion evidence. Never clear Redis, mutate generation/token fields directly, or replay work while its outcome is unknown.
+
+For acceptance, inspect the task's returned counts (`requeued`, `failed`, `cancelled`, `manual_review`, `deferred`, `skipped`, `errors`) and correlate Short/job/outbox records. Staging must demonstrate one actual prior rejected publication and one actual prior rejected download completing, or a visible safe terminal failure when their inputs are missing. Historical audit dead letters need not fall to zero. Monitor active-job/dead-letter mismatches separately from historical terminal audit rows. The task owns its isolated per-record commits; do not invoke it inside a request transaction.
+
+## Video Processing release compatibility gate (Batch B)
+
+A healthy `/ready` is not release compatibility. The private signed
+`POST /internal/compatibility` challenge checks the expected contract version,
+exact companion application source/asset SHA-256 fingerprint, configured
+callback URL policy, callback secret possession, Redis and required tools. The
+response binds the nonce and identity to the callback HMAC secret. No job is
+created. Frappe fails closed for a missing endpoint, mismatch, invalid proof or
+unreachable dependency. The real queued dispatch entrypoint defers only its
+owned video claim for 60 seconds without consuming a dispatch attempt or
+changing callback correlation. Other services and existing callback recovery
+continue. Monitor `VIDEO_COMPATIBILITY_*` outbox errors and queue age. The
+private service must not be exposed publicly. Do not weaken signature or schema
+validation, and do not use this probe as proof that object storage, encoders or
+callback network delivery are operational.
+
+For staging Compose installations, after draining active jobs and building and
+recreating **all** video API, video work and callback replicas from the same
+release, run from the intended Compose project directory:
+
+```bash
+bash scripts/deploy/verify-video-companion.sh 2 2
+# From the corresponding updated Frappe bench:
+bench --site <site> execute aos.services.video_compatibility.assert_video_compatibility
+```
+
+Use the actual intended replica counts; the script checks every running replica,
+source/asset identity, health and required tools/assets. The immutable promoted
+release workflow additionally runs the signed compatibility check before its
+post-deployment outbox smoke step. On separate hosts run replica verification
+on the video host with the correct release/Compose configuration. Do not mix
+old and new workers on a shared video queue. Drain work and callback queues and
+coordinate the release across hosts. Finally perform a real staging synthetic
+Short publication and branded download, verify the signed callback, registered
+Media and terminal outbox/job states; the challenge alone is not that acceptance.
+If the gate fails, leave jobs deferred, inspect release alignment and secrets
+locally, and restore compatible images and Frappe workers before resuming.
