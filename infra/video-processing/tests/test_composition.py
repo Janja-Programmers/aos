@@ -222,7 +222,9 @@ def test_duet_layouts_and_framing(tmp_path, layout, framing):
 	source, creator, output = (tmp_path / name for name in ("source.mp4", "creator.mp4", "out.mp4"))
 	_fixture(source, duration=1, fps="60", scale="160x90", color="red", audio=44100)
 	_fixture(creator, duration=1, fps="24", scale="90x160", color="blue", audio=48000)
-	_compose(source, creator, output, composition_layout=layout, source_framing=framing, creator_framing=framing)
+	_compose(
+		source, creator, output, composition_layout=layout, source_framing=framing, creator_framing=framing
+	)
 	_assert_output(output, 30)
 	pixels = _ffmpeg("-ss", 0.3, "-i", output, "-frames:v", 1, "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
 	points = {
