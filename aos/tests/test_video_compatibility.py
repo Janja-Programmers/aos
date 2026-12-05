@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from secrets import token_hex
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -15,8 +16,11 @@ from aos.tasks import outbox
 
 class TestVideoCompatibility(TestCase):
     def probe(self, *, status=200, alter=None, error=None):
-        config = SimpleNamespace(service_secret="request-test", callback_secret="callback-test",
-                                 service_url="https://video.invalid", callback_url="https://app.invalid/callback")
+        # Ephemeral synthetic credentials; no literal secret or scanner exception.
+        config = SimpleNamespace(
+            service_secret=token_hex(32), callback_secret=token_hex(32),
+            service_url="https://video.invalid", callback_url="https://app.invalid/callback",
+        )
         expected = {"contract_version": 1, "source_digest": "a" * 64}
 
         def post(url, **kwargs):

@@ -433,28 +433,32 @@ def test_sound_trim_contract():
 
 
 def test_compatibility_challenge_checks_source_and_callback_secret(monkeypatch):
-    from app.contract import canonical_bytes
+	from app.contract import canonical_bytes
 
-    monkeypatch.setattr(main, "get_settings", lambda: settings(callback_secret="unit-test-callback"))
-    monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/" + name)
-    request = {**main.RUNTIME_IDENTITY, "nonce": "a" * 32, "callback_url": "https://callback.invalid/video"}
-    body, headers = signed(request)
-    result = TestClient(main.app).post("/internal/compatibility", content=body, headers=headers)
-    assert result.status_code == 200
-    data = result.json()
-    proof = data.pop("callback_proof")
-    assert data == {**main.RUNTIME_IDENTITY, "nonce": "a" * 32, "ready": True}
-    assert verify_signature("unit-test-callback", canonical_bytes(data), proof)
+	monkeypatch.setattr(main, "get_settings", lambda: settings(callback_secret="unit-test-callback"))
+	monkeypatch.setattr(main.shutil, "which", lambda name: "/usr/bin/" + name)
+	request = {**main.RUNTIME_IDENTITY, "nonce": "a" * 32, "callback_url": "https://callback.invalid/video"}
+	body, headers = signed(request)
+	result = TestClient(main.app).post("/internal/compatibility", content=body, headers=headers)
+	assert result.status_code == 200
+	data = result.json()
+	proof = data.pop("callback_proof")
+	assert data == {**main.RUNTIME_IDENTITY, "nonce": "a" * 32, "ready": True}
+	assert verify_signature("unit-test-callback", canonical_bytes(data), proof)
 
 
 def test_compatibility_rejects_unsigned_and_mismatched_requests(monkeypatch):
-    monkeypatch.setattr(main, "get_settings", lambda: settings(callback_secret="unit-test-callback"))
-    request = {**main.RUNTIME_IDENTITY, "nonce": "b" * 32, "callback_url": "https://callback.invalid/video"}
-    client = TestClient(main.app)
-    assert client.post("/internal/compatibility", json=request).status_code == 401
-    for patch in ({"source_digest": "0" * 64}, {"contract_version": 999}):
-        body, headers = signed({**request, **patch})
-        assert client.post("/internal/compatibility", content=body, headers=headers).status_code == 409
-    monkeypatch.setattr(main, "get_settings", lambda: settings(callback_secret="unit-test-callback", callback_allowed_hosts=("other.invalid",)))
-    body, headers = signed(request)
-    assert client.post("/internal/compatibility", content=body, headers=headers).status_code == 409
+	monkeypatch.setattr(main, "get_settings", lambda: settings(callback_secret="unit-test-callback"))
+	request = {**main.RUNTIME_IDENTITY, "nonce": "b" * 32, "callback_url": "https://callback.invalid/video"}
+	client = TestClient(main.app)
+	assert client.post("/internal/compatibility", json=request).status_code == 401
+	for patch in ({"source_digest": "0" * 64}, {"contract_version": 999}):
+		body, headers = signed({**request, **patch})
+		assert client.post("/internal/compatibility", content=body, headers=headers).status_code == 409
+	monkeypatch.setattr(
+		main,
+		"get_settings",
+		lambda: settings(callback_secret="unit-test-callback", callback_allowed_hosts=("other.invalid",)),
+	)
+	body, headers = signed(request)
+	assert client.post("/internal/compatibility", content=body, headers=headers).status_code == 409

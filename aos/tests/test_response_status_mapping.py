@@ -81,6 +81,8 @@ class TestResponseStatusMapping(FrappeTestCase):
             "INVALID_STATE",
             "MARKET_LOCKED",
             "OTP_USED",
+            "VIDEO_SOURCE_SUPERSEDED",
+            "VIDEO_SOURCE_UNAVAILABLE",
         ):
             with self.subTest(code=code):
                 self.assertEqual(http_status_for_code(code), 409)
@@ -116,6 +118,7 @@ class TestResponseStatusMapping(FrappeTestCase):
             "MODERATION_CALLBACK_FAILED",
             "SEARCH_RANKING_CALLBACK_FAILED",
             "VIDEO_CALLBACK_FAILED",
+            "VIDEO_DISPATCH_EXHAUSTED",
         ):
             with self.subTest(code=code):
                 self.assertEqual(http_status_for_code(code), 502)
