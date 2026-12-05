@@ -21,7 +21,9 @@ def _ffmpeg(*args):
 
 def _probe(path):
 	return json.loads(
-		subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)], timeout=15)
+		subprocess.check_output(
+			["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)], timeout=15
+		)
 	)
 
 
@@ -130,7 +132,17 @@ def test_duet_duration_cap(tmp_path):
 
 def _pixel(path, position):
 	return _ffmpeg(
-		"-ss", position, "-i", path, "-vf", "crop=2:2:360:640,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"
+		"-ss",
+		position,
+		"-i",
+		path,
+		"-vf",
+		"crop=2:2:360:640,format=rgb24",
+		"-frames:v",
+		"1",
+		"-f",
+		"rawvideo",
+		"-",
 	)[:3]
 
 
