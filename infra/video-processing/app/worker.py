@@ -439,23 +439,23 @@ def _generate_storyboard(input_path: str, image_path: str, manifest_path: str, d
 	return width, height
 
 
-def _compose_side_by_side(source_path: str, creator_path: str, output_path: str, max_duration: float) -> None:
+def _compose_side_by_side(source_path: str, creator_path: str, output_path: str, max_duration: float, **options) -> None:
 	settings = get_settings()
 	try:
 		compose(source_path, creator_path, output_path, operation="Side By Side", max_duration=max_duration,
 			threads=settings.ffmpeg_threads, probe_timeout=settings.ffprobe_timeout_seconds,
-			stage_timeout=settings.ffmpeg_timeout_seconds)
+			stage_timeout=settings.ffmpeg_timeout_seconds, **options)
 	except CompositionError as exc:
 		logger.warning("Duet composition rejected: %s", exc)
 		raise TerminalWorkError("Video composition failed") from exc
 
 
-def _compose_segment(source_path: str, creator_path: str, output_path: str, start_ms: int, end_ms: int, max_duration: float, work_dir: str) -> None:
+def _compose_segment(source_path: str, creator_path: str, output_path: str, start_ms: int, end_ms: int, max_duration: float, work_dir: str, **options) -> None:
 	settings = get_settings()
 	try:
 		compose(source_path, creator_path, output_path, operation="Segment", max_duration=max_duration,
 			threads=settings.ffmpeg_threads, probe_timeout=settings.ffprobe_timeout_seconds,
-			stage_timeout=settings.ffmpeg_timeout_seconds, start_ms=start_ms, end_ms=end_ms)
+			stage_timeout=settings.ffmpeg_timeout_seconds, start_ms=start_ms, end_ms=end_ms, **options)
 	except CompositionError as exc:
 		logger.warning("Stitch composition rejected: %s", exc)
 		raise TerminalWorkError("Video composition failed") from exc
@@ -719,10 +719,11 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 				_probe_video(source_path)
 				composed = os.path.join(work_dir, "composed.mp4")
 				report("composing")
+				options = {key: payload[key] for key in ("composition_layout", "source_framing", "creator_framing") if payload.get(key) is not None}
 				if operation == "Side By Side":
-					_compose_side_by_side(source_path, input_path, composed, max_duration)
+					_compose_side_by_side(source_path, input_path, composed, max_duration, **options)
 				else:
-					_compose_segment(source_path, input_path, composed, int(payload.get("source_start_ms") or 0), int(payload.get("source_end_ms") or 0), max_duration, work_dir)
+					_compose_segment(source_path, input_path, composed, int(payload.get("source_start_ms") or 0), int(payload.get("source_end_ms") or 0), max_duration, work_dir, **options)
 				working_source = composed
 
 			working_meta = _probe_video(working_source)

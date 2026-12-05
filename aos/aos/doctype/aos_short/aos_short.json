@@ -33,6 +33,9 @@
   "reuse_type",
   "source_start_ms",
   "source_end_ms",
+  "composition_layout",
+  "source_framing",
+  "creator_framing",
   "posted_on",
   "deleted_at",
   "processing_error",
@@ -264,6 +267,27 @@
    "read_only": 1
   },
   {
+   "fieldname": "composition_layout",
+   "fieldtype": "Select",
+   "label": "Composition Layout",
+   "options": "\nside_by_side\ntop_bottom\npicture_in_picture\nreverse_picture_in_picture\nsequential",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_framing",
+   "fieldtype": "Select",
+   "label": "Source Framing",
+   "options": "\nfit\nfill\nblur",
+   "read_only": 1
+  },
+  {
+   "fieldname": "creator_framing",
+   "fieldtype": "Select",
+   "label": "Creator Framing",
+   "options": "\nfit\nfill\nblur",
+   "read_only": 1
+  },
+  {
    "fieldname": "posted_on",
    "fieldtype": "Datetime",
    "label": "Posted On",
@@ -415,7 +439,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-20 00:00:00.000000",
+ "modified": "2026-12-05 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AOS",
  "name": "AOS Short",

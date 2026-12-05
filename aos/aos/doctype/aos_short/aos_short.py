@@ -32,6 +32,14 @@ class AOSShort(Document):
             self.processing_status = "Not Required"
 
     def validate(self):
+        if self.reuse_type:
+            from aos.services.shorts.composition_options import composition_options
+            try:
+                options = composition_options(self.reuse_type, self.composition_layout, self.source_framing, self.creator_framing)
+            except ValueError as exc:
+                frappe.throw(str(exc))
+            for name, value in options.items():
+                self.set(name, value)
         self.original_sound_volume = float(self.original_sound_volume if self.original_sound_volume is not None else 1.0)
         if not math.isfinite(self.original_sound_volume) or not 0 <= self.original_sound_volume <= 1:
             frappe.throw("Original sound volume must be between 0 and 1")

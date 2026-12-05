@@ -362,7 +362,7 @@ def build_video_job_payload(job) -> dict[str, Any]:
     short = frappe.db.get_value(
         "AOS Short",
         job.short,
-        ["name", "owner", "source_short", "source_start_ms", "source_end_ms", "playback_media", "original_sound_volume"],
+        ["name", "owner", "source_short", "source_start_ms", "source_end_ms", "playback_media", "original_sound_volume", "composition_layout", "source_framing", "creator_framing"],
         as_dict=True,
     )
     if not short:
@@ -385,6 +385,11 @@ def build_video_job_payload(job) -> dict[str, Any]:
             raise VideoProcessingError("Reusable source Short is not ready")
         source_video = _media_input(str(source_playback))
 
+    options = {}
+    if str(job.operation) in {"Side By Side", "Segment"}:
+        from aos.services.shorts.composition_options import composition_options
+        options = composition_options(str(job.operation), short.composition_layout, short.source_framing, short.creator_framing)
+
     profile = frappe.db.get_value("AOS Profile", {"user": short.owner}, ["display_name", "username"], as_dict=True) or {}
     username = str(profile.get("username") or "").strip()
     creator_label = f"@{username}" if username else str(profile.get("display_name") or "AOS Creator")
@@ -400,6 +405,7 @@ def build_video_job_payload(job) -> dict[str, Any]:
         "original_sound_volume": 1.0 if str(job.operation) == "Download" else float(short.original_sound_volume if short.original_sound_volume is not None else 1.0),
         "sound": None if str(job.operation) == "Download" else _sound_input(job.short),
         "source_video": source_video,
+        **options,
         "source_start_ms": int(short.source_start_ms or 0),
         "source_end_ms": int(short.source_end_ms or 0),
         "creator_label": creator_label[:140],

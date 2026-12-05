@@ -462,3 +462,34 @@ def test_compatibility_rejects_unsigned_and_mismatched_requests(monkeypatch):
 	)
 	body, headers = signed(request)
 	assert client.post("/internal/compatibility", content=body, headers=headers).status_code == 409
+
+
+def test_composition_wire_options_are_optional_and_operation_scoped():
+	import pytest
+	from pydantic import ValidationError
+
+	data = payload()
+	assert main.VideoJobRequest.model_validate(data).composition_layout is None
+	data.update(
+		operation="Side By Side",
+		source_video={"bucket": "synthetic", "object_key": "original.mp4"},
+		composition_layout="top_bottom",
+		source_framing="blur",
+		creator_framing="fill",
+	)
+	parsed = main.VideoJobRequest.model_validate(data).model_dump()
+	assert parsed["composition_layout"] == "top_bottom"
+	assert parsed["source_framing"] == "blur"
+	assert parsed["creator_framing"] == "fill"
+	for invalid in (
+		{"composition_layout": "sequential"},
+		{"source_framing": "crop=100"},
+		{"operation": "Process"},
+		{"operation": "Segment", "source_start_ms": 0, "source_end_ms": 500},
+	):
+		with pytest.raises(ValidationError):
+			main.VideoJobRequest.model_validate({**data, **invalid})
+	segment = main.VideoJobRequest.model_validate(
+		{**data, "operation": "Segment", "composition_layout": "sequential", "source_end_ms": 500}
+	)
+	assert segment.composition_layout == "sequential"

@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import get_settings
+from app.composition_options import composition_options
 from app.progress import read_progress
 from app.contract import canonical_bytes, identity
 from app.security import build_signature
@@ -94,6 +95,9 @@ class VideoJobRequest(StrictModel):
     source_video: ObjectInput | None = None
     source_start_ms: int = Field(default=0, ge=0)
     source_end_ms: int = Field(default=0, ge=0)
+    composition_layout: str | None = Field(default=None, max_length=32)
+    source_framing: str | None = Field(default=None, max_length=8)
+    creator_framing: str | None = Field(default=None, max_length=8)
     creator_label: str = Field(default="Creator", max_length=140)
     output: OutputConfig
 
@@ -103,6 +107,10 @@ class VideoJobRequest(StrictModel):
             raise ValueError("Reusable source video is required")
         if self.operation == "Segment" and self.source_end_ms <= self.source_start_ms:
             raise ValueError("Invalid reusable source segment")
+        if self.operation in {"Side By Side", "Segment"}:
+            composition_options(self.operation, self.composition_layout, self.source_framing, self.creator_framing)
+        elif any(value is not None for value in (self.composition_layout, self.source_framing, self.creator_framing)):
+            raise ValueError("Composition options require a reuse operation")
         return self
 
     @field_validator("callback_url")

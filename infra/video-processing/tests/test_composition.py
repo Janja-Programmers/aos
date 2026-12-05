@@ -212,3 +212,82 @@ def test_progress_cannot_exceed_frame_budget():
 		composition._run_composition(
 			[sys.executable, "-c", "print('frame=1000', flush=True)"], frames=30, timeout=5, stage="test"
 		)
+
+
+@pytest.mark.parametrize(
+	"layout", ["side_by_side", "top_bottom", "picture_in_picture", "reverse_picture_in_picture"]
+)
+@pytest.mark.parametrize("framing", ["fit", "fill", "blur"])
+def test_duet_layouts_and_framing(tmp_path, layout, framing):
+	source, creator, output = (tmp_path / name for name in ("source.mp4", "creator.mp4", "out.mp4"))
+	_fixture(source, duration=1, fps="60", scale="160x90", color="red", audio=44100)
+	_fixture(creator, duration=1, fps="24", scale="90x160", color="blue", audio=48000)
+	_compose(source, creator, output, composition_layout=layout, source_framing=framing, creator_framing=framing)
+	_assert_output(output, 30)
+	pixels = _ffmpeg("-ss", 0.3, "-i", output, "-frames:v", 1, "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
+	points = {
+		"side_by_side": ((180, 640), (540, 640)),
+		"top_bottom": ((360, 320), (360, 960)),
+		"picture_in_picture": ((360, 640), (576, 1043)),
+		"reverse_picture_in_picture": ((576, 1043), (360, 640)),
+	}
+	red, blue = points[layout]
+	for (x, y), channel in ((red, 0), (blue, 2)):
+		pixel = pixels[(y * 720 + x) * 3 : (y * 720 + x) * 3 + 3]
+		assert pixel[channel] > 180 and pixel[1] < 40
+	if framing != "fit":
+		assert max(pixels[:3]) > 100
+
+
+@pytest.mark.parametrize("framing", ["fit", "fill", "blur"])
+def test_stitch_framing_keeps_sequence(tmp_path, framing):
+	source, creator, output = (tmp_path / name for name in ("source.mp4", "creator.mp4", "out.mp4"))
+	_fixture(source, duration=2, fps="60", scale="160x90", color="red", audio=44100)
+	_fixture(creator, duration=1, fps="24", scale="90x160", color="blue", audio=48000)
+	_compose(
+		source,
+		creator,
+		output,
+		operation="Segment",
+		start_ms=500,
+		end_ms=1500,
+		composition_layout="sequential",
+		source_framing=framing,
+		creator_framing=framing,
+	)
+	_assert_output(output, 60)
+	assert _pixel(output, 0.25)[0] > 180
+	assert _pixel(output, 1.25)[2] > 180
+
+
+@pytest.mark.parametrize("options", [{"composition_layout": "arbitrary"}, {"source_framing": "crop=1"}])
+def test_invalid_composition_options_rejected_before_input_probe(tmp_path, options):
+	with pytest.raises(composition.CompositionError, match="Invalid composition layout or framing"):
+		_compose(tmp_path / "source", tmp_path / "creator", tmp_path / "output", **options)
+
+
+def test_framing_preserves_or_crops_visible_edges(tmp_path):
+	source, creator, output = (tmp_path / name for name in ("source.mp4", "creator.mp4", "out.mp4"))
+	_ffmpeg(
+		"-f",
+		"lavfi",
+		"-i",
+		"color=red:s=160x90:r=30:d=1",
+		"-vf",
+		"drawbox=x=0:y=0:w=30:h=ih:color=green:t=fill,drawbox=x=130:y=0:w=30:h=ih:color=blue:t=fill",
+		"-c:v",
+		"libx264",
+		"-threads",
+		"2",
+		source,
+	)
+	_fixture(creator, duration=1, fps="30", scale="90x160", color="blue")
+	for framing in ("fit", "fill", "blur"):
+		_compose(source, creator, output, source_framing=framing)
+		pixels = _ffmpeg("-ss", 0.2, "-i", output, "-frames:v", 1, "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
+		left = pixels[(640 * 720 + 20) * 3 : (640 * 720 + 20) * 3 + 3]
+		if framing == "fill":
+			assert left[0] > 180 and left[1] < 40
+		else:
+			assert left[1] > 90 and left[0] < 40
+		assert (max(pixels[:3]) < 20) == (framing == "fit")
