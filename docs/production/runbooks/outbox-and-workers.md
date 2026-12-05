@@ -263,3 +263,45 @@ Short publication and branded download, verify the signed callback, registered
 Media and terminal outbox/job states; the challenge alone is not that acceptance.
 If the gate fails, leave jobs deferred, inspect release alignment and secrets
 locally, and restore compatible images and Frappe workers before resuming.
+
+### Batch G: composition rollout with accepted legacy jobs
+
+Use the merged approved release on both the Frappe checkout and the Compose
+checkout. First record active reuse job states through the authenticated status
+endpoint, worker and FFmpeg process identities, current registry counts and
+available resources. Quiesce new submissions and other video dispatch traffic.
+Build candidate images without replacing running containers. Run the synthetic
+smoke with the exact new worker image, without network or production volumes:
+
+```sh
+docker run --rm --network none --cpus 2 --memory 1g \
+  -e PYTHONPATH=/app \
+  --mount "type=bind,src=$PWD/scripts/deploy/verify-video-composition.py,dst=/tmp/verify-video-composition.py,readonly" \
+  --entrypoint python aos-video-worker /tmp/verify-video-composition.py
+```
+
+Require `VIDEO_COMPOSITION_SMOKE=PASS`. Use the actual Compose-built image tag
+if the project name differs. Perform the smoke only with sufficient headroom.
+For an occupied queue, the RQ suspension command on the **dedicated video Redis
+database** can prevent new work and callback executions; it does not stop work
+already running. Confirm the database is dedicated and suspension is supported
+by the installed RQ version. Keep the maintenance window bounded and explicitly
+resume on success or rollback. Do not use Redis suspension on a shared Redis
+database or perform it without a rollback plan. Before signaling a pathological
+legacy FFmpeg process, confirm the exact current process/worker/job mapping and
+that it is still at the composition-only stage, and obtain specific operator
+approval. Interrupting the FFmpeg child (not the RQ work horse) allows the
+existing failure/retry boundary to record the result; scheduled retries retain
+the durable dispatch identity. If no retry remains, reconcile the terminal
+callback before using the supported owner retry endpoint. Never reset a live
+outbox, delete a Redis lock or directly rerun an accepted job.
+
+Before replacing any container require zero started work/callback executions,
+no live encoding child and no ambiguous accepted work. Queued/scheduled work
+may be retained during an explicitly suspended, same-wire-contract rollout;
+otherwise drain both queues. Preserve all Redis/MinIO volumes. Recreate all
+five video replicas from the candidate release, verify their source alignment,
+restart Frappe against the same release and require the signed compatibility
+handshake before resuming intake. Validate callbacks and the old/new reuse
+jobs; prove the new output duration, portrait dimensions and complete playback.
+If any precondition fails, HOLD; do not force-recreate active workers.

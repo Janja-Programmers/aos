@@ -538,7 +538,7 @@ def _companion_status_config(service_type: str) -> tuple[str, str, str]:
 	raise OutboxError("Unsupported companion status service type.")
 
 
-def query_companion_job_status(outbox: Any) -> dict[str, Any]:
+def query_companion_job_status(outbox: Any, *, include_progress: bool = False) -> dict[str, Any]:
 	"""Query one private signed companion status endpoint using stable identity."""
 	from aos.api.shared.callback_security import build_signature
 
@@ -550,7 +550,7 @@ def query_companion_job_status(outbox: Any) -> dict[str, Any]:
 		f"{service_url.rstrip('/')}/internal/jobs/status",
 		data=body,
 		headers={"Content-Type": "application/json", header_name: build_signature(secret, body)},
-		timeout=10,
+		timeout=2 if include_progress else 10,
 	)
 	response.raise_for_status()
 	data = response.json() if response.content else {}
@@ -559,7 +559,7 @@ def query_companion_job_status(outbox: Any) -> dict[str, Any]:
 	state = _clean(data.get("state"), limit=80).lower()
 	if state not in {"queued", "started", "callback_pending", "callback_complete", "failed", "absent", "unknown"}:
 		raise OutboxError("Companion status response has an unsupported state.")
-	return {
+	result = {
 		"state": state,
 		"work_state": _clean(data.get("work_state"), limit=80).lower(),
 		"callback_state": _clean(data.get("callback_state"), limit=80).lower(),
@@ -570,6 +570,10 @@ def query_companion_job_status(outbox: Any) -> dict[str, Any]:
 		"result_digest": _clean(data.get("result_digest"), limit=128).lower(),
 		"work_error_classification": _clean(data.get("work_error_classification"), limit=80).lower(),
 	}
+
+	if include_progress and isinstance(data.get("progress"), dict):
+		result["progress"] = data["progress"]
+	return result
 
 
 def _reconciliation_max(outbox: Any) -> int:

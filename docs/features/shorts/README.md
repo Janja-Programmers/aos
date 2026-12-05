@@ -489,3 +489,53 @@ A current `brand-v2` cached rendition is revalidated for exact private attachmen
 ### Download and owner processing status (Batch D)
 
 The `download_short` Processing response retains `type`, `status` and `processing_job_id` for existing clients and adds optional `processing_state`: `Queued`, `Processing`, `Retry Waiting`, `Recovery Pending` or `Finalizing`. `Processing` means the durable pipeline has accepted/started work, not measured encoder progress. HTTP 409 `SHORTS_DOWNLOAD_RETRY_LATER` is a failed preparation with a two-minute server cooldown; `SHORTS_DOWNLOAD_RECOVERY_REQUIRED` requires operator reconciliation and must not trigger automatic replay by a client. Clients stop polling on these errors, preserve the logical grant key for an explicit retry, and never treat a timeout as a completed or failed transcode. The owner Short projection already exposes authoritative `processing_status`, `lifecycle_status`, and `processing_error`; retry only Failed Shorts through `retry_processing`. No changes to permission checks or grant accounting.
+
+### Batch G: bounded reusable-video composition
+
+Duet normalizes both input video clocks to 30 FPS with zero-based timestamps
+before framesync. The output is a 720 x 1280 H.264 portrait canvas with two
+aspect-preserving panels, square pixels and a duration bounded by the shorter
+validated video stream and configured output limit. Existing creator-only Duet
+audio semantics are retained; absent audio is represented by bounded silence.
+Stitch accurately seeks the selected source segment and concatenates normalized
+video/audio streams with a filter graph, not unsafe absolute concat-demuxer
+paths or multiple normalization encodes. Both operations produce stereo 48 kHz
+AAC and reuse the canonical composed MP4 directly when no additional audio
+mixing or gain adjustment is required. No synthetic silent Sound is published.
+
+Composition uses bounded decoder, filter and encoder thread counts, an explicit
+frame/time budget, a duration-derived stage deadline capped by the existing
+FFmpeg timeout, and a 90-second no-output-progress watchdog. It drains process
+pipes and reaps the child on timeout or error. Logs report measured frame counts
+and elapsed time; these are local operational observations, not client-facing
+progress percentages. Deterministic composition failures use the existing
+terminal work result and authenticated callback; dispatch identities, callback
+fences, moderation, HLS, poster, storyboard and download contracts are retained.
+Full creator progress, independent source audio and alternate layouts are
+follow-up work. New FFmpeg integration tests cover the observed mixed clocks,
+VFR/rotation, missing audio, selected Stitch interval, output decoding and
+watchdog behavior. See the outbox and workers runbook for candidate-image smoke
+and controlled rollout.
+
+### Owner publication status (Batch J)
+
+Use the existing authenticated owner projection via
+`GET /api/method/aos.api.v1.shorts.get_short?short_id=SHR-...&publication_status=1`.
+The default `get_short` response is unchanged. This optional mode is owner-only
+(nonowners and guests receive the standard not-found response), limited to 60
+requests per minute per owner, and does not generate media URLs or mutate work.
+It returns `id`, `lifecycle_status`, `processing_status`, `moderation_status`,
+`stage`, and nullable `progress`. The Short's current publication generation
+(not Download) and the matching dispatch generation fence observations.
+
+`stage` distinguishes queue, recovery, validation, source transfer, composition,
+classification, audio mixing, playback encoding, HLS encoding, asset upload,
+preview generation and finalization. `status_unavailable` means observation
+failed or was inconclusive; it does not establish a failed publication. The
+Short lifecycle remains authoritative for moderation and publication. The
+optional `progress` contains `stage`, `observed_at`, and, only for fresh measured
+composition counters, `frames` and `total_frames`. Clients must not interpret
+composition percentage as whole-job progress. Missing or stale evidence should
+be shown without a percentage. The private companion uses expiring, bounded,
+attempt-scoped observations; a failed telemetry write never changes callback or
+work ownership. No migration or new public endpoint is needed.

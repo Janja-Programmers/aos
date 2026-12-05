@@ -8,6 +8,7 @@ from fastapi import FastAPI, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import get_settings
+from app.progress import read_progress
 from app.contract import canonical_bytes, identity
 from app.security import build_signature
 from app.durable_lifecycle import authorize_work_replay, job_status, replay_callback_delivery
@@ -213,7 +214,13 @@ async def internal_job_status(request: Request, x_aos_signature: str | None = He
     raw_body = await _verified_json(request, x_aos_signature)
     payload = InternalJobLookupRequest.model_validate_json(raw_body)
     settings = get_settings()
-    return job_status(get_redis(), "video_processing", payload.idempotency_key or payload.job_id, get_queue(), stale_heartbeat_seconds=settings.stale_heartbeat_seconds)
+    redis = get_redis()
+    stable_id = payload.idempotency_key or payload.job_id
+    result = job_status(redis, "video_processing", stable_id, get_queue(), stale_heartbeat_seconds=settings.stale_heartbeat_seconds)
+    progress = read_progress(redis, stable_id, result)
+    if progress is not None:
+        result["progress"] = progress
+    return result
 
 
 @app.post("/internal/jobs/callback/replay", status_code=status.HTTP_202_ACCEPTED)

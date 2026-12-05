@@ -19,9 +19,11 @@ import requests
 from minio import Minio
 from PIL import Image
 
+from app.composition import CompositionError, compose
 from app.config import get_settings
 from app.download_branding import OUTRO_SECONDS, RENDITION_VERSION, render_branding
-from app.durable_lifecycle import deliver_callback, execute_work_job
+from app.durable_lifecycle import TerminalWorkError, deliver_callback, execute_work_job
+from app.progress import report, run_reported
 from app.queue import get_callback_queue, get_queue, get_redis
 from app.security import build_signature
 from app.video_container_probe import DEMUXERS, InvalidVideo, ProbeUnavailable, probe_video_file
@@ -437,44 +439,26 @@ def _generate_storyboard(input_path: str, image_path: str, manifest_path: str, d
 	return width, height
 
 
-def _normalize_vertical(input_path: str, output_path: str, *, duration: float | None = None) -> None:
-	video_filter = "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black"
-	if _has_audio(input_path):
-		cmd = ["ffmpeg", "-y", "-i", input_path, "-vf", video_filter, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-movflags", "+faststart"]
-	else:
-		cmd = ["ffmpeg", "-y", "-i", input_path, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-vf", video_filter, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-shortest", "-movflags", "+faststart"]
-	if duration is not None:
-		cmd.extend(["-t", f"{float(duration):.3f}"])
-	cmd.append(output_path)
-	_run(cmd, "Video normalization failed")
-
-
 def _compose_side_by_side(source_path: str, creator_path: str, output_path: str, max_duration: float) -> None:
-	cmd = [
-		"ffmpeg", "-y", "-i", source_path, "-i", creator_path,
-		"-filter_complex",
-		"[0:v]scale=540:960:force_original_aspect_ratio=decrease,pad=540:960:(ow-iw)/2:(oh-ih)/2:black[left];"
-		"[1:v]scale=540:960:force_original_aspect_ratio=decrease,pad=540:960:(ow-iw)/2:(oh-ih)/2:black[right];"
-		"[left][right]hstack=inputs=2[v]",
-		"-map", "[v]", "-map", "1:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
-		"-shortest", "-t", f"{float(max_duration):.3f}", "-movflags", "+faststart", output_path,
-	]
-	_run(cmd, "Side-by-side composition failed")
+	settings = get_settings()
+	try:
+		compose(source_path, creator_path, output_path, operation="Side By Side", max_duration=max_duration,
+			threads=settings.ffmpeg_threads, probe_timeout=settings.ffprobe_timeout_seconds,
+			stage_timeout=settings.ffmpeg_timeout_seconds)
+	except CompositionError as exc:
+		logger.warning("Duet composition rejected: %s", exc)
+		raise TerminalWorkError("Video composition failed") from exc
 
 
 def _compose_segment(source_path: str, creator_path: str, output_path: str, start_ms: int, end_ms: int, max_duration: float, work_dir: str) -> None:
-	segment_seconds = (end_ms - start_ms) / 1000.0
-	if start_ms < 0 or segment_seconds <= 0 or segment_seconds > 60:
-		raise VideoProcessingError("Invalid reusable source segment")
-	trimmed = os.path.join(work_dir, "source_trimmed.mp4")
-	source_norm = os.path.join(work_dir, "source_segment.mp4")
-	creator_norm = os.path.join(work_dir, "creator_norm.mp4")
-	_run(["ffmpeg", "-y", "-ss", f"{start_ms / 1000.0:.3f}", "-i", source_path, "-t", f"{segment_seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", trimmed], "Source segment extraction failed")
-	_normalize_vertical(trimmed, source_norm, duration=segment_seconds)
-	_normalize_vertical(creator_path, creator_norm)
-	concat_file = os.path.join(work_dir, "concat.txt")
-	Path(concat_file).write_text(f"file '{source_norm}'\nfile '{creator_norm}'\n", encoding="utf-8")
-	_run(["ffmpeg", "-y", "-f", "concat", "-safe", "1", "-i", concat_file, "-c", "copy", "-t", f"{float(max_duration):.3f}", output_path], "Segment composition failed")
+	settings = get_settings()
+	try:
+		compose(source_path, creator_path, output_path, operation="Segment", max_duration=max_duration,
+			threads=settings.ffmpeg_threads, probe_timeout=settings.ffprobe_timeout_seconds,
+			stage_timeout=settings.ffmpeg_timeout_seconds, start_ms=start_ms, end_ms=end_ms)
+	except CompositionError as exc:
+		logger.warning("Stitch composition rejected: %s", exc)
+		raise TerminalWorkError("Video composition failed") from exc
 
 
 def _generate_watermarked_download(
@@ -683,6 +667,7 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 	client = _object_storage_client()
 	work_dir = tempfile.mkdtemp(prefix="aos_video_")
 	try:
+		report("validating")
 		short_id = str(payload.get("short_id") or "").strip()
 		job_id = str(payload.get("job_id") or "").strip()
 		operation = str(payload.get("operation") or "Process").strip()
@@ -701,7 +686,9 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 
 		input_ext = Path(str(raw_video.get("object_key") or "video.mp4")).suffix or ".mp4"
 		input_path = os.path.join(work_dir, f"input{input_ext}")
+		report("downloading")
 		_download_object(client, bucket=str(raw_video.get("bucket") or ""), object_key=str(raw_video.get("object_key") or ""), destination=input_path, max_bytes=settings.max_input_bytes)
+		report("validating")
 		input_meta = _probe_video(input_path)
 		max_duration = int(output.get("max_duration_seconds") or settings.max_duration_seconds)
 
@@ -711,8 +698,10 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 
 		if operation == "Download":
 			download_path = os.path.join(work_dir, "download.mp4")
+			report("branding_download")
 			_generate_watermarked_download(input_path, download_path, min(float(input_meta["duration"]), float(max_duration)), str(payload.get("creator_label") or "AOS Creator"))
 			key = f"{str(output['download_base_path']).strip('/')}/{short_id}/{RENDITION_VERSION}/{version}/AOS.mp4"
+			report("uploading")
 			meta = _upload_file(client, bucket=str(output["download_bucket"]), object_key=key, file_path=download_path, content_type="video/mp4")
 			meta.update({"filename": f"{short_id}_AOS.mp4"})
 			outputs["download"] = meta
@@ -724,9 +713,12 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 				if not source.get("bucket") or not source.get("object_key"):
 					raise VideoProcessingError("Reusable source video is missing")
 				source_path = os.path.join(work_dir, "source.mp4")
+				report("downloading")
 				_download_object(client, bucket=str(source["bucket"]), object_key=str(source["object_key"]), destination=source_path, max_bytes=settings.max_input_bytes)
+				report("validating")
 				_probe_video(source_path)
 				composed = os.path.join(work_dir, "composed.mp4")
+				report("composing")
 				if operation == "Side By Side":
 					_compose_side_by_side(source_path, input_path, composed, max_duration)
 				else:
@@ -738,6 +730,7 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 				raise VideoProcessingError(f"Short must be <= {max_duration} seconds")
 			duration = min(float(working_meta["duration"]), float(max_duration))
 
+			report("classifying")
 			poster_path = os.path.join(work_dir, "poster.jpg")
 			poster_width, poster_height = _generate_thumbnail(working_source, poster_path)
 			classification_frames = _generate_classification_frames(working_source, work_dir, duration, poster_path)
@@ -745,25 +738,35 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 
 			sound_path = None
 			if isinstance(sound, dict) and sound.get("bucket") and sound.get("object_key"):
+				report("downloading")
 				sound_ext = Path(str(sound.get("object_key") or "sound.m4a")).suffix or ".m4a"
 				sound_path = os.path.join(work_dir, f"sound{sound_ext}")
 				_download_object(client, bucket=str(sound["bucket"]), object_key=str(sound["object_key"]), destination=sound_path, max_bytes=min(settings.max_input_bytes, 134217728))
 
 			final_path = os.path.join(work_dir, "final.mp4")
 			if sound_path:
+				report("mixing_audio")
 				_generate_mp4_with_sound(working_source, sound_path, final_path, duration, sound or {}, original_volume)
+			elif operation in {"Side By Side", "Segment"} and original_volume == 1.0:
+				# Composition already produced canonical H.264/AAC, portrait CFR MP4.
+				# Preserve the exact video/audio bitstreams instead of re-encoding.
+				shutil.copyfile(working_source, final_path)
 			else:
+				report("encoding_playback")
 				_generate_mp4_original(working_source, final_path, duration, original_volume)
 			final_meta = _probe_video(final_path)
 			duration = float(final_meta["duration"])
 
 			playback_base = f"{str(output['playback_base_path']).strip('/')}/{short_id}/{version}"
+			report("uploading")
 			playback_meta = _upload_file(client, bucket=str(output["playback_bucket"]), object_key=f"{playback_base}/playback.mp4", file_path=final_path, content_type="video/mp4")
 			playback_meta.update({"filename": f"{short_id}.mp4"})
 			outputs["playback"] = playback_meta
 
 			hls_dir = os.path.join(work_dir, "hls"); os.makedirs(hls_dir, exist_ok=True)
+			report("encoding_hls")
 			_generate_hls(final_path, hls_dir)
+			report("uploading")
 			manifest_meta = None
 			for filename in sorted(os.listdir(hls_dir)):
 				local = os.path.join(hls_dir, filename)
@@ -784,8 +787,10 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 
 			storyboard_path = os.path.join(work_dir, "storyboard.jpg")
 			storyboard_manifest_path = os.path.join(work_dir, "storyboard.json")
+			report("generating_assets")
 			sb_width, sb_height = _generate_storyboard(final_path, storyboard_path, storyboard_manifest_path, duration)
 			story_base = f"{str(output['storyboard_base_path']).strip('/')}/{short_id}/{version}"
+			report("uploading")
 			sb = _upload_file(client, bucket=str(output["storyboard_bucket"]), object_key=f"{story_base}/storyboard.jpg", file_path=storyboard_path, content_type="image/jpeg")
 			sb.update({"filename": f"{short_id}_storyboard.jpg", "width": sb_width, "height": sb_height})
 			outputs["storyboard"] = sb
@@ -793,14 +798,25 @@ def _perform_video_work(payload: dict[str, Any]) -> dict[str, Any]:
 			sbm.update({"filename": f"{short_id}_storyboard.json"})
 			outputs["storyboard_manifest"] = sbm
 
-			if not sound_path and original_volume > 0 and _has_audio(working_source):
+			# The composition always contains a stereo stream, even for silent
+			# inputs. Do not publish a synthetic silent reusable Sound.
+			if operation == "Side By Side":
+				has_original_audio = _has_audio(input_path)
+			elif operation == "Segment":
+				has_original_audio = _has_audio(source_path) or _has_audio(input_path)
+			else:
+				has_original_audio = _has_audio(working_source)
+			if not sound_path and original_volume > 0 and has_original_audio:
 				audio_path = os.path.join(work_dir, "original.m4a")
+				report("generating_assets")
 				_extract_original_audio(final_path, audio_path, duration)
 				audio_key = f"{str(output['sound_base_path']).strip('/')}/{short_id}/{version}/original.m4a"
+				report("uploading")
 				audio = _upload_file(client, bucket=str(output["sound_bucket"]), object_key=audio_key, file_path=audio_path, content_type="audio/mp4")
 				audio.update({"filename": f"{short_id}_original.m4a", "duration_seconds": duration})
 				outputs["original_audio"] = audio
 
+		report("finalizing")
 		result = {
 			"job_id": job_id, "idempotency_key": payload.get("idempotency_key"),
 			"dispatch_id": payload.get("dispatch_id"), "dispatch_generation": payload.get("dispatch_generation"),
@@ -821,7 +837,7 @@ def process_video_job(payload: dict[str, Any]) -> dict[str, Any]:
 		queue=get_queue(),
 		service_type="video_processing",
 		payload=payload,
-		perform_work=_perform_video_work,
+		perform_work=lambda work_payload: run_reported(work_payload, _perform_video_work),
 		failure_payload=_failure_payload,
 		callback_worker_method="app.worker.deliver_callback_job",
 		result_ttl_seconds=int(getattr(settings, "durable_result_ttl_seconds", 604800)),
