@@ -18,16 +18,20 @@ from aos.services.media.ingest_capacity import format_ingest_slot
 _FORMATS = {"image/avif": "AVIF", "image/bmp": "BMP", "image/tiff": "TIFF", "image/gif": "GIF"}
 
 
-def _heif_command(binary: str, args: list[str], *, output_limit: int) -> str:
-    executable, prlimit = shutil.which(binary), shutil.which("prlimit")
-    if not executable or not prlimit:
+def _heif_command(source: Path, dest: Path | None = None, *, output_limit: int) -> str:
+    # Only these system-installed tools and server-generated local paths are allowed.
+    executable = "/usr/bin/heif-info" if dest is None else "/usr/bin/heif-convert"
+    args = [str(source.resolve())]
+    if dest is not None:
+        args.append(str(dest.resolve()))
+    if not shutil.which(executable) or not shutil.which("/usr/bin/prlimit"):
         raise ProbeUnavailable("HEIF verification tools are unavailable.")
     with tempfile.TemporaryFile() as output:
         try:
             result = subprocess.run(
-                [prlimit, "--as=1610612736", "--cpu=25", f"--fsize={output_limit}", "--nofile=64", "--",
+                ["/usr/bin/prlimit", "--as=1610612736", "--cpu=25", f"--fsize={output_limit}", "--nofile=64", "--",
                  executable, *args], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
-                timeout=35, check=False,
+                timeout=35, check=False, shell=False,
             )
         except FileNotFoundError as exc:
             raise ProbeUnavailable("HEIF verification tools are unavailable.") from exc
@@ -52,7 +56,7 @@ def _decode_heif(payload: bytes) -> bytes:
         source = Path(directory) / "source.heic"
         dest = Path(directory) / "decoded.png"
         source.write_bytes(payload)
-        info = _heif_command("heif-info", [str(source)], output_limit=65536)
+        info = _heif_command(source, output_limit=65536)
         counts = re.findall(r"File contains (\d+) image(?:s)?", info)
         # Older libheif reports the top-level images as individual image lines
         # without a count summary. Require exactly one such image in that case.
@@ -63,7 +67,7 @@ def _decode_heif(payload: bytes) -> bytes:
         if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
             raise MediaContentValidationError("Image dimensions exceed configured limits.")
         cap = MAX_IMAGE_PIXELS * 4 + 1024 * 1024
-        _heif_command("heif-convert", [str(source), str(dest)], output_limit=cap)
+        _heif_command(source, dest, output_limit=cap)
         if not dest.is_file() or not 0 < dest.stat().st_size <= cap:
             raise MediaContentValidationError("HEIF decoder returned an invalid image.")
         if set(Path(directory).iterdir()) != {source, dest}:

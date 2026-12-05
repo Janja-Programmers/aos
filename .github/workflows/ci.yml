@@ -340,7 +340,9 @@ jobs:
       - name: Install system prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install --yes mariadb-client libmariadb-dev redis-tools ffmpeg libheif-examples util-linux
+          sudo apt-get install --yes mariadb-client libmariadb-dev redis-tools ffmpeg libheif-examples libheif-plugin-libde265 util-linux
+          # Check the installed decoder against the real synthetic HEVC still; never skip decoding tests.
+          heif-info aos/api/media/tests/fixtures/valid_128x96.heic
           npm install --global yarn@1.22.22
       - name: Install pinned Bench and Frappe
         env:

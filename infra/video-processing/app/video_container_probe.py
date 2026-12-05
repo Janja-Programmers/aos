@@ -27,17 +27,15 @@ MAX_PROBE_OUTPUT = 16 * 1024 * 1024
 
 
 def _probe(path: Path, arguments: list[str], *, max_output: int = MAX_PROBE_OUTPUT) -> str:
-    ffprobe = shutil.which("ffprobe")
-    prlimit = shutil.which("prlimit")
-    if not ffprobe or not prlimit:
+    if not shutil.which("/usr/bin/ffprobe") or not shutil.which("/usr/bin/prlimit"):
         raise ProbeUnavailable("Video verification tools are unavailable.")
     with tempfile.TemporaryFile() as output:
         try:
             result = subprocess.run(
-                [prlimit, "--as=1610612736", "--cpu=25", f"--fsize={max_output}", "--nofile=64", "--",
-                 ffprobe, "-v", "error", "-max_alloc", "134217728", "-protocol_whitelist", "file",
+                ["/usr/bin/prlimit", "--as=1610612736", "--cpu=25", f"--fsize={max_output}", "--nofile=64", "--",
+                 "/usr/bin/ffprobe", "-v", "error", "-max_alloc", "134217728", "-protocol_whitelist", "file",
                  "-format_whitelist", DEMUXERS, *arguments, str(path.resolve())],
-                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL, timeout=35, check=False,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL, timeout=35, check=False, shell=False,
             )
         except FileNotFoundError as exc:
             raise ProbeUnavailable("Video verification tools are unavailable.") from exc

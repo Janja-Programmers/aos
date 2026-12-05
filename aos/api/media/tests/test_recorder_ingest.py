@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 from pathlib import Path
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -60,6 +62,18 @@ class TestRecorderIngest(TestCase):
                                                           max_size_bytes=1024 * 1024)
         self.assertEqual(sniff_content_type(output), "image/webp")
         self.assertEqual((width, height), (128, 96))
+
+    @skipUnless(TOOLS and HEIF_TOOLS, "system media tools required")
+    def test_system_media_tools_do_not_depend_on_process_path(self):
+        with patch.dict(os.environ, {"PATH": ""}):
+            video = probe_video_file(FIXTURES / "recorder_live_vp9.webm", max_duration=600)
+            self.assertGreater(video["duration"], 0)
+            payload = (FIXTURES / "valid_128x96.heic").read_bytes()
+            output, width, height = normalize_extended_image(
+                payload, content_type="image/heic", max_size_bytes=1024 * 1024,
+            )
+            self.assertEqual((width, height), (128, 96))
+            self.assertEqual(sniff_content_type(output), "image/webp")
 
     def test_animated_gif_and_mislabeled_payload_rejected(self):
         image = io.BytesIO()
