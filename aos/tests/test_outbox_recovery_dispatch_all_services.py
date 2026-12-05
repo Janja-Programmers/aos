@@ -412,9 +412,23 @@ class TestOutboxRecoveryDispatchAllServices(FrappeTestCase):
 					log_error.assert_called()
 					outbox.reload()
 					fixture.job.reload()
-					self.assertEqual(outbox.status, "Failed")
-					self.assertEqual(outbox.last_error, "DOWNSTREAM_DISPATCH_FAILED")
-					self.assertEqual(fixture.job.last_error, "DOWNSTREAM_DISPATCH_FAILED")
+					if service_type == "video_processing":
+						# A malformed successful HTTP response may follow accepted work.
+						# Keep both generations fenced so a matching callback can complete.
+						self.assertEqual(outbox.status, "Dispatch Uncertain")
+						self.assertEqual(outbox.last_error, "DOWNSTREAM_RESPONSE_INVALID")
+						self.assertEqual(fixture.job.last_error, "DOWNSTREAM_RESPONSE_INVALID")
+						self.assertEqual(fixture.job.status, "Processing")
+						self.assertEqual(outbox.dispatch_generation, claim["active_dispatch_generation"])
+						self.assertEqual(outbox.current_dispatch_token, claim["active_dispatch_token"])
+						self.assertEqual(outbox.proposed_dispatch_generation, claim["dispatch_generation"])
+						self.assertEqual(outbox.proposed_dispatch_token, claim["dispatch_token"])
+						self.assertEqual(outbox.pending_dispatch_reason, "dispatch_uncertain")
+						self.assertFalse(outbox.claim_token)
+					else:
+						self.assertEqual(outbox.status, "Failed")
+						self.assertEqual(outbox.last_error, "DOWNSTREAM_DISPATCH_FAILED")
+						self.assertEqual(fixture.job.last_error, "DOWNSTREAM_DISPATCH_FAILED")
 					self.assertNotEqual(outbox.status, "Published")
 
 	def test_expired_publisher_lease_for_processing_job_redispatches_all_services(self):

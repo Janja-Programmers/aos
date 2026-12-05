@@ -86,7 +86,7 @@ class FakeStorage:
     def presigned_put_url(self, bucket: str, object_key: str, *, expiry_minutes: int) -> str:
         return f"https://upload.example.test/{bucket}/{object_key}?expires={expiry_minutes}"
 
-    def presigned_get_url(self, bucket: str, object_key: str, *, expiry_minutes: int) -> str:
+    def presigned_get_url(self, bucket: str, object_key: str, *, expiry_minutes: int, attachment_filename: str | None = None) -> str:
         return f"https://download.example.test/{bucket}/{object_key}?expires={expiry_minutes}"
 
     def create_multipart_upload(self, bucket: str, object_key: str, *, content_type: str) -> str:

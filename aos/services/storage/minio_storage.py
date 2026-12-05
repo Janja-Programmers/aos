@@ -21,6 +21,7 @@ from urllib3.exceptions import HTTPError, MaxRetryError, ProtocolError, ReadTime
 
 from aos.services.storage.base import (
     MultipartPart,
+    attachment_response_headers,
     ObjectStat,
     StorageConfigurationError,
     StorageError,
@@ -388,13 +389,15 @@ class MinioStorage:
         except StorageNotFoundError:
             return
 
-    def presigned_get_url(self, bucket: str, object_key: str, *, expiry_minutes: int) -> str:
+    def presigned_get_url(self, bucket: str, object_key: str, *, expiry_minutes: int, attachment_filename: str | None = None) -> str:
         minutes = _bounded_expiry(expiry_minutes, maximum=60)
+        overrides = {"response_headers": attachment_response_headers(attachment_filename)} if attachment_filename is not None else {}
         try:
             return self.presign_client.presigned_get_object(
                 bucket_name=self._clean_bucket(bucket),
                 object_name=self._clean_object_key(object_key),
                 expires=timedelta(minutes=minutes),
+                **overrides,
             )
         except Exception as exc:
             raise StorageUnavailableError("Failed to generate download URL") from exc

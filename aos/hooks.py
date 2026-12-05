@@ -200,6 +200,7 @@ scheduler_events = {
 		"*/1 * * * *": [
 			"aos.tasks.calls.handle_missed_calls",
 			"aos.tasks.outbox.publish_transactional_outbox",
+			"aos.tasks.shorts.reconcile_abandoned_video_processing",
 		],
 		"*/5 * * * *": [
 			"aos.tasks.shorts.aggregate_short_metrics",

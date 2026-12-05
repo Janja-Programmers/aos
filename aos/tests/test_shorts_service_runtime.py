@@ -220,18 +220,21 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         short.save(ignore_permissions=True)
         signer = MagicMock()
         signer.presigned_get_url.return_value = "https://media.example.test/signed.mp4"
+        signer.stat_object.return_value = type("Stat", (), {"size": 1024, "content_type": "video/mp4", "etag": "etag"})()
         media_service = MediaService(storage=signer)
         with patch.object(media_service, "get_media_doc", return_value=type("Media", (), {
-            "purpose": "short_download", "visibility": "Private",
+            "purpose": "short_download", "visibility": "Private", "owner_user": owner,
             "attached_doctype": "AOS Short", "attached_name": short.name,
-            "status": "Attached", "bucket": "private", "object_key": "shorts/downloads/test.mp4",
+            "status": "Attached", "bucket": "private", "object_key": f"shorts/downloads/{short.name}/brand-v2/test/AOS.mp4",
+            "content_type": "video/mp4", "size_bytes": 1024, "etag": "etag", "derived_from_media": short.playback_media,
         })()):
             url = media_service.get_authorized_short_download_url(
                 short_id=short.name, user=viewer, expiry_minutes=60,
             )
             self.assertEqual(url, "https://media.example.test/signed.mp4")
             signer.presigned_get_url.assert_called_once_with(
-                "private", "shorts/downloads/test.mp4", expiry_minutes=10,
+                "private", f"shorts/downloads/{short.name}/brand-v2/test/AOS.mp4", expiry_minutes=10,
+                attachment_filename=f"AOS-{short.name}.mp4",
             )
             with self.assertRaises(MediaPermissionError):
                 media_service.get_authorized_short_download_url(
@@ -239,9 +242,10 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
                 )
 
         with patch.object(media_service, "get_media_doc", return_value=type("Media", (), {
-            "purpose": "short_download", "visibility": "Private",
+            "purpose": "short_download", "visibility": "Private", "owner_user": owner,
             "attached_doctype": "AOS Short", "attached_name": "SHR-WRONG",
-            "status": "Attached", "bucket": "private", "object_key": "shorts/downloads/test.mp4",
+            "status": "Attached", "bucket": "private", "object_key": f"shorts/downloads/{short.name}/brand-v2/test/AOS.mp4",
+            "content_type": "video/mp4", "size_bytes": 1024, "etag": "etag", "derived_from_media": short.playback_media,
         })()):
             with self.assertRaises(MediaPermissionError):
                 media_service.get_authorized_short_download_url(
@@ -250,27 +254,87 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
 
     def test_outdated_download_rendition_queues_refresh_without_grant(self):
         from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from aos.services.media.media_service import MediaService
 
         owner, short = self._published_short("download-refresh-owner")
+        short.playback_media = self.make_media(owner=owner, purpose="short_video_playback", filename="play.mp4", content_type="video/mp4").name
         rendition = self.make_media(
             owner=owner, purpose="short_download", filename="AOS.mp4",
             content_type="video/mp4", visibility="Private",
         )
+        frappe.db.set_value("AOS Media Object", rendition.name, {
+            "attached_doctype": "AOS Short", "attached_name": short.name,
+            "attached_field": "download_media", "status": "Attached", "derived_from_media": short.playback_media,
+        })
         short.download_media = rendition.name
         short.save(ignore_permissions=True)
+        storage = MagicMock()
         with (
             patch("aos.services.shorts.service._rate"),
             patch("aos.services.shorts.processing.enqueue_processing_job", return_value=SimpleNamespace(name="job-refresh")) as enqueue,
             patch("aos.services.shorts.service._record_download_grant") as grant,
-            patch("aos.services.media.media_service.MediaService.get_authorized_short_download_url") as signer,
+            patch.object(MediaService, "storage", new=storage),
         ):
             result = service.download_short(short_id=short.name, idempotency_key="qa-refresh")
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["data"]["status"], "Processing")
         enqueue.assert_called_once()
         grant.assert_not_called()
-        signer.assert_not_called()
+        storage.stat_object.assert_not_called()
+        storage.presigned_get_url.assert_not_called()
         self.assertEqual(frappe.db.get_value("AOS Short", short.name, "download_media"), rendition.name)
+
+    def test_missing_current_download_regenerates_without_grant(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from aos.services.media.media_service import MediaService
+        from aos.services.storage.base import StorageNotFoundError
+
+        owner, short = self._published_short("missing-download")
+        short.playback_media = self.make_media(owner=owner, purpose="short_video_playback", filename="play.mp4", content_type="video/mp4").name
+        rendition = self.make_media(owner=owner, purpose="short_download", filename="AOS.mp4", content_type="video/mp4", visibility="Private")
+        frappe.db.set_value("AOS Media Object", rendition.name, {
+            "object_key": f"shorts/downloads/{short.name}/brand-v2/test/AOS.mp4",
+            "attached_doctype": "AOS Short", "attached_name": short.name,
+            "attached_field": "download_media", "status": "Attached", "derived_from_media": short.playback_media,
+        })
+        short.download_media = rendition.name
+        short.save(ignore_permissions=True)
+        storage = MagicMock()
+        storage.stat_object.side_effect = StorageNotFoundError("missing")
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch.object(MediaService, "storage", new=storage),
+            patch("aos.services.shorts.processing.enqueue_processing_job", return_value=SimpleNamespace(name="job-regenerate")) as enqueue,
+            patch("aos.services.shorts.service._record_download_grant") as grant,
+        ):
+            result = service.download_short(short_id=short.name, idempotency_key="qa-missing")
+        self.assertEqual(result["data"]["processing_job_id"], "job-regenerate")
+        enqueue.assert_called_once()
+        grant.assert_not_called()
+        storage.presigned_get_url.assert_not_called()
+        self.assertEqual(frappe.db.get_value("AOS Short", short.name, "download_media"), rendition.name)
+
+    def test_download_storage_outage_is_not_a_regeneration(self):
+        from aos.services.media.media_service import MediaStorageError
+
+        owner, short = self._published_short("storage-outage")
+        rendition = self.make_media(owner=owner, purpose="short_download", filename="AOS.mp4", content_type="video/mp4", visibility="Private")
+        frappe.db.set_value("AOS Media Object", rendition.name, "object_key", f"shorts/downloads/{short.name}/brand-v2/test/AOS.mp4")
+        short.download_media = rendition.name
+        short.save(ignore_permissions=True)
+        with (
+            patch("aos.services.shorts.service._rate"),
+            patch("aos.services.media.media_service.MediaService.get_authorized_short_download_url", side_effect=MediaStorageError("unavailable")),
+            patch("aos.services.shorts.processing.enqueue_processing_job") as enqueue,
+            patch("aos.services.shorts.service._record_download_grant") as grant,
+        ):
+            with self.assertRaises(service.ShortsError) as raised:
+                service.download_short(short_id=short.name, idempotency_key="qa-outage")
+        self.assertEqual(raised.exception.http_status, 503)
+        enqueue.assert_not_called()
+        grant.assert_not_called()
 
     def test_non_owner_download_grant_is_idempotent_after_scoped_authorization(self):
         owner, short = self._published_short("download-owner")
@@ -298,6 +362,7 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         self.assertTrue(first["ok"], first)
         self.assertEqual(second["data"]["status"], "Ready")
         self.assertEqual(first["data"]["url"], "https://media.example.test/AOS.mp4")
+        self.assertEqual(first["data"]["delivery"], "attachment")
         self.assertEqual(signer.call_count, 2)
         self.assertEqual(frappe.db.get_value("AOS Short", short.name, "download_count"), 1)
 

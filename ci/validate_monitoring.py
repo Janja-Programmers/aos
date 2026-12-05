@@ -8,6 +8,19 @@ from typing import Any
 import yaml
 
 REQUIRED_ALERTS = {
+	"AOSVideoMonitoringUnavailable",
+	"AOSVideoWatchdogStalled",
+	"AOSVideoWatchdogErrors",
+	"AOSVideoDispatchDelayed",
+	"AOSVideoDispatchStalled",
+	"AOSVideoCompatibilityBlocked",
+	"AOSVideoAbandonedActiveJobs",
+	"AOSVideoCallbackOverdue",
+	"AOSVideoCompanionTelemetryUnavailable",
+	"AOSVideoQueueNoWorkers",
+	"AOSVideoWorkQueueDelayed",
+	"AOSVideoWorkQueueStalled",
+	"AOSVideoCallbackQueueStalled",
 	"AOSApiErrorRateSpike",
 	"AOSApiLatencyDegraded",
 	"AOSServiceReadinessFailure",

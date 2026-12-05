@@ -16,11 +16,12 @@ from typing import Any
 
 import frappe
 import requests
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from aos.services.media.media_purposes import get_media_purpose
 from aos.services.media.media_service import MediaService
 from aos.services.shorts.classification import reclassify_short
+from aos.services.shorts.errors import ShortsConflictError
 from aos.services.shorts.constants import (
     CONTENT_TYPE_VIDEO,
     LIFECYCLE_FAILED,
@@ -36,6 +37,8 @@ from aos.services.shorts.constants import (
 )
 from aos.services.transactional_outbox import (
     OutboxConflictError,
+    OutboxError,
+    OutboxUncertainDispatchError,
     current_outbox_dispatch_context,
     ensure_outbox_for_job,
     mark_outbox_callback,
@@ -223,27 +226,57 @@ def create_video_processing_job(
     if operation not in {"Process", "Download", "Side By Side", "Segment"}:
         raise VideoProcessingError("Invalid video processing operation")
 
-    source_media = str(short.playback_media if operation == "Download" else short.raw_video_media or "")
+    source_media = str((short.playback_media if operation == "Download" else short.raw_video_media) or "")
     if not source_media:
         raise VideoProcessingError("Required source Media is missing")
 
     if operation == "Download":
         # One cached download rendition is enough. Concurrent/retried requests
         # converge on the existing active job instead of spawning transcodes.
-        existing = frappe.db.get_value(
-            "AOS Video Processing Job",
-            {"short": short.name, "operation": "Download", "status": ["in", ["Queued", "Processing", "Retry Waiting"]]},
-            "name",
+        # A locking/current read is essential: download_short may already
+        # have opened a REPEATABLE READ snapshot before acquiring the Short
+        # lock. Never allocate a second generation from that stale snapshot.
+        active = frappe.db.sql(
+            """SELECT name FROM `tabAOS Video Processing Job`
+                 WHERE short=%s AND operation='Download'
+                   AND status IN ('Queued','Processing','Retry Waiting')
+                 ORDER BY generation DESC LIMIT 1 FOR UPDATE""",
+            (short.name,), as_dict=True,
         )
-        if existing:
-            return frappe.get_doc("AOS Video Processing Job", existing)
-        generation = int(
-            frappe.db.sql(
-                "SELECT COALESCE(MAX(generation),0)+1 FROM `tabAOS Video Processing Job` WHERE short=%s AND operation='Download'",
-                (short.name,),
-            )[0][0]
-            or 1
+        if active:
+            existing = active[0].name
+            # The scheduled reconciler owns remote observations. Do not mint
+            # another work identity while the old dispatch may have run.
+            statuses = frappe.db.sql(
+                """SELECT status FROM `tabAOS Transactional Outbox`
+                     WHERE job_doctype='AOS Video Processing Job'
+                       AND job_name=%s AND service_type='video_processing'
+                     LIMIT 1 FOR UPDATE""",
+                (existing,), as_dict=True,
+            )
+            if statuses and statuses[0].status == "Manual Review":
+                raise ShortsConflictError(
+                    "Download processing requires recovery. Please retry later.",
+                    code="SHORTS_DOWNLOAD_RECOVERY_REQUIRED",
+                )
+            return frappe.get_doc("AOS Video Processing Job", existing, for_update=True)
+        # Stop a polling client from immediately starting another generation
+        # after the bounded recovery budget has failed. A later explicit
+        # request can retry without changing the Short's publication state.
+        recent = frappe.db.sql(
+            """SELECT status, completed_at, generation FROM `tabAOS Video Processing Job`
+                 WHERE short=%s AND operation='Download'
+                 ORDER BY generation DESC LIMIT 1 FOR UPDATE""",
+            (short.name,), as_dict=True,
         )
+        if recent and recent[0].status == "Failed" and recent[0].completed_at and (
+            get_datetime(recent[0].completed_at) > add_to_date(now_datetime(), seconds=-120)
+        ):
+            raise ShortsConflictError(
+                "Download processing failed. Please retry in two minutes.",
+                code="SHORTS_DOWNLOAD_RETRY_LATER",
+            )
+        generation = int(recent[0].generation or 0) + 1 if recent else 1
     else:
         current_generation = max(0, int(short.processing_generation or 0))
         # First submission owns generation 1. Explicit retry/reprocessing always
@@ -251,13 +284,14 @@ def create_video_processing_job(
         generation = current_generation + 1 if (force or current_generation == 0) else current_generation
 
     active_key = f"{short.name}:{operation}:{generation}"
-    existing = frappe.db.get_value(
-        "AOS Video Processing Job",
-        {"active_key": active_key, "status": ["in", ["Queued", "Processing", "Retry Waiting"]]},
-        "name",
-    )
-    if existing:
-        return frappe.get_doc("AOS Video Processing Job", existing)
+    if operation != "Download":
+        existing = frappe.db.get_value(
+            "AOS Video Processing Job",
+            {"active_key": active_key, "status": ["in", ["Queued", "Processing", "Retry Waiting"]]},
+            "name",
+        )
+        if existing:
+            return frappe.get_doc("AOS Video Processing Job", existing)
 
     if operation != "Download":
         frappe.db.set_value(
@@ -445,14 +479,31 @@ def dispatch_video_processing_job(job_id: str):
                 "Video processing request validation rejected",
             )
         response.raise_for_status()
-        data = response.json() if response.content else {}
-        action = record_companion_dispatch_outcome(str(data.get("dispatch_action") or ""), data)
+        try:
+            data = response.json() if response.content else {}
+            if not isinstance(data, dict):
+                raise ValueError("Invalid companion response shape")
+            action = record_companion_dispatch_outcome(str(data.get("dispatch_action") or ""), data)
+        except OutboxConflictError:
+            raise
+        except (ValueError, TypeError, AttributeError, OutboxError) as exc:
+            # A successful HTTP response with malformed acceptance evidence is
+            # uncertain, not a definite rejection. Reconcile the same work ID.
+            raise OutboxUncertainDispatchError("Video dispatch acceptance could not be verified") from exc
         job.reload()
         job.attempt_count = previous + 1 if action in {"enqueued", "stale_generation_replaced"} else previous
         job.status = "Processing"
         job.service_job_id = str(data.get("service_job_id") or data.get("job_id") or job.service_job_id or "")
         job.response_payload = json.dumps(data, default=str, separators=(",", ":"))
         job.save(ignore_permissions=True)
+        if str(job.operation) != "Download" and action in {"enqueued", "stale_generation_replaced", "duplicate_active"}:
+            # Never regress a callback-completed or superseded Short.
+            frappe.db.sql(
+                """UPDATE `tabAOS Short` SET processing_status='Processing', modified=%s
+                     WHERE name=%s AND processing_generation=%s AND lifecycle_status='Processing'
+                       AND processing_status IN ('Queued','Retry Waiting')""",
+                (now_datetime(), job.short, job.generation),
+            )
         return job
     except OutboxConflictError as exc:
         job.reload()
@@ -488,6 +539,8 @@ def _register_asset(
     previous_media_id = str(
         frappe.db.get_value("AOS Short", short.name, fieldname) or ""
     ).strip()
+    if fieldname == "download_media" and previous_media_id and not frappe.db.exists("AOS Media Object", previous_media_id):
+        previous_media_id = ""
     doc = service.create_uploaded_from_existing_object(
         user=str(short.owner),
         purpose=purpose,
@@ -1054,6 +1107,13 @@ def recover_video_processing_jobs(*, limit: int = 100) -> int:
             job.status = "Queued"
             job.next_retry_at = None
             job.save(ignore_permissions=True)
+            if str(job.operation) != "Download":
+                frappe.db.sql(
+                    """UPDATE `tabAOS Short` SET processing_status='Queued', modified=%s
+                         WHERE name=%s AND processing_generation=%s AND lifecycle_status='Processing'
+                           AND processing_status='Retry Waiting'""",
+                    (now_datetime(), job.short, job.generation),
+                )
             enqueue_video_processing_dispatch(job)
             count += 1
         except Exception:

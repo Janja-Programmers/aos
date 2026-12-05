@@ -21,7 +21,7 @@ from aos.api.shared.responses import ok
 from aos.api.shared.rate_limit import rate_limit, rate_limit_key, request_ip
 from aos.services.accounts.identity import resolve_account_reference
 from aos.services.accounts.serializers import serialize_internal_identity_map
-from aos.services.media.media_service import MediaService
+from aos.services.media.media_service import DownloadRenditionUnavailable, MediaPermissionError, MediaService, MediaStorageError
 from aos.services.notifications.service import NotificationService
 from aos.services.marketplace_discovery.ids import resolve_ad_name
 from aos.services.social.repository import SocialRepository
@@ -30,7 +30,6 @@ from .classification import classify_short
 from .constants import (
     CAPTION_MAX_LENGTH,
     CONTENT_MODES,
-    DOWNLOAD_RENDITION_VERSION,
     MAX_HASHTAGS,
     MAX_PHOTOS,
     REUSE_SEGMENT,
@@ -447,7 +446,7 @@ def submit_short(**kwargs):
     classify_short(doc.name,source='combined')
     if doc.content_type=='Video' and doc.processing_status!='Ready':
         from .processing import enqueue_processing_job
-        job=enqueue_processing_job(short=doc,operation='Process',idempotency_key=str(kwargs.get('idempotency_key') or '').strip() or None)
+        job=enqueue_processing_job(short=doc,operation='Process',idempotency_key=str(kwargs.get('idempotency_key') or '').strip() or None,force_new_generation=doc.processing_status=='Failed')
         doc.reload(); return ok('Short processing queued.',{'short':serialize_owner_short(doc,viewer=user),'processing_job_id':job.name})
     _begin_moderation(doc)
     return ok('Short submitted for review.',serialize_owner_short(doc,viewer=user))
@@ -1434,6 +1433,27 @@ def _record_download_grant(*, short_id: str, user: str, idempotency_key: str) ->
         )
 
 
+def _download_pending_state(job):
+    """Keep existing Processing envelope, expose durable state separately."""
+    status = str(getattr(job, "status", "") or "")
+    if status == "Retry Waiting":
+        return "Retry Waiting"
+    # A job may still say Processing even after dispatch exhaustion. Do not
+    # claim that an encoder is active while recovery owns the outbox.
+    if status in {"Queued", "Processing"}:
+        outbox = frappe.db.get_value(
+            "AOS Transactional Outbox",
+            {"job_doctype": "AOS Video Processing Job", "job_name": job.name,
+             "service_type": "video_processing"},
+            ["status"], as_dict=True,
+        )
+        if outbox and outbox.status in {"Dead Letter", "Dispatch Uncertain", "Reconciliation Pending", "Manual Review"}:
+            return "Recovery Pending"
+        if outbox and outbox.status in {"Queued", "Failed"}:
+            return "Queued"
+    return status if status in {"Queued", "Processing"} else "Processing"
+
+
 def download_short(**kwargs):
     user = _user()
     _rate("download", user=user, limit=30)
@@ -1461,24 +1481,57 @@ def download_short(**kwargs):
         _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
         return ok("Photo download ready.", {"type": "photo", "status": "Ready", "urls": urls})
 
-    # Version the worker-owned object key, without a new database field. A
-    # previously cached rendition remains attached until the replacement is ready.
-    cached_key = frappe.db.get_value("AOS Media Object", short.download_media, "object_key") if short.download_media else None
-    if cached_key and str(cached_key).split("/")[-3:-2] == [DOWNLOAD_RENDITION_VERSION]:
-        url = media_service.get_authorized_short_download_url(
-            short_id=short_id, user=user, expiry_minutes=10,
-        )
-        _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
-        return ok("Download ready.", {"type": "video", "status": "Ready", "url": url})
+    def cached_url(candidate):
+        if not candidate.download_media:
+            return None
+        try:
+            return media_service.get_authorized_short_download_url(
+                short_id=short_id, user=user, expiry_minutes=10,
+            )
+        except DownloadRenditionUnavailable:
+            return None
+        except MediaPermissionError as exc:
+            raise ShortsPermissionError("Download is not allowed.") from exc
+        except MediaStorageError as exc:
+            raise ShortsError("Download storage is temporarily unavailable. Please retry.", code="STORAGE_UNAVAILABLE", http_status=503) from exc
 
-    # A queued rendition is not a download grant; do not record one yet.
+    def grant(url):
+        _record_download_grant(short_id=short_id, user=user, idempotency_key=key)
+        return ok("Download ready.", {"type": "video", "status": "Ready", "url": url, "delivery": "attachment"})
+
+    url = cached_url(short)
+    if url:
+        return grant(url)
+
+    # Serialize regeneration with the callback and other download requests.
+    # If a callback just installed a new rendition, return Processing for this
+    # poll instead of creating redundant work from the earlier read snapshot.
+    current = frappe.get_doc("AOS Short", short_id, for_update=True)
+    if not can_download(current, viewer=user):
+        raise ShortsPermissionError("Download is not allowed.")
+    if current.download_media != short.download_media:
+        # The client will read the newly committed pointer on its next request.
+        job_rows = frappe.db.sql(
+            """SELECT name FROM `tabAOS Video Processing Job`
+                WHERE short=%s AND operation='Download'
+                ORDER BY generation DESC LIMIT 1 FOR UPDATE""",
+            (short_id,), as_dict=True,
+        )
+        if job_rows:
+            return ok("Download rendition finalizing.", {"type": "video", "status": "Processing", "processing_job_id": job_rows[0].name, "processing_state": "Finalizing"})
+        raise ShortsConflictError("Download rendition changed. Please retry.")
+    if not current.playback_media:
+        raise ShortsConflictError("Source video is not available for download.", code="SHORTS_MEDIA_MISSING")
+    # A queued rendition is not a download grant. Keep the old pointer until
+    # the replacement callback atomically attaches a verified new object.
     from .processing import enqueue_processing_job
     job = enqueue_processing_job(
-        short=short, operation="Download", idempotency_key=key,
+        short=current, operation="Download", idempotency_key=key,
     )
     return ok(
         "Download rendition queued.",
-        {"type": "video", "status": "Processing", "processing_job_id": job.name},
+        {"type": "video", "status": "Processing", "processing_job_id": job.name,
+         "processing_state": _download_pending_state(job)},
     )
 
 

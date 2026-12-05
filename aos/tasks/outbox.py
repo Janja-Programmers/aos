@@ -6,7 +6,7 @@ import frappe
 
 from aos.services.transactional_outbox import authorize_terminal_work_replay as _authorize_work_replay
 from aos.services.transactional_outbox import dispatch_claimed_outbox as _dispatch
-from aos.services.transactional_outbox import publish_outbox_records
+from aos.services.transactional_outbox import publish_outbox_records, defer_incompatible_video_dispatch
 from aos.services.transactional_outbox import requeue_dead_letter_outbox as _requeue_dead_letter
 
 
@@ -30,6 +30,18 @@ def publish_transactional_outbox(limit: int = 100):
 
 
 def dispatch_claimed_outbox(outbox_name: str, claim_token: str):
+	from aos.services.video_compatibility import VideoCompatibilityError, assert_video_compatibility
+
+	row = frappe.db.get_value("AOS Transactional Outbox", outbox_name,
+		["service_type", "status", "claim_token"], as_dict=True)
+	if (row and row.service_type == "video_processing" and row.claim_token == claim_token
+			and row.status in {"Queued", "Failed", "Dispatch Uncertain", "Reconciliation Pending"}):
+		try:
+			assert_video_compatibility()
+		except VideoCompatibilityError as exc:
+			# No /jobs request was made. Preserve the durable work budget and
+			# correlation, including a possibly accepted earlier proposal.
+			return defer_incompatible_video_dispatch(outbox_name, claim_token, str(exc))
 	return _dispatch(outbox_name, claim_token)
 
 

@@ -46,6 +46,7 @@ from aos.services.storage.base import (
     ObjectStat,
     StorageAdapter,
     StorageConfigurationError,
+    StorageError,
     StorageNotFoundError,
     StorageUnavailableError,
     StorageValidationError,
@@ -86,6 +87,12 @@ class MediaNotFoundError(MediaError, FileNotFoundError):
 
 class MediaConflictError(MediaValidationError):
     code = "INVALID_STATE"
+
+
+class DownloadRenditionUnavailable(MediaConflictError):
+    """A verified stale/missing rendition may be regenerated from playback."""
+
+    code = "SHORTS_DOWNLOAD_RENDITION_UNAVAILABLE"
 
 
 class MediaStorageError(MediaError, RuntimeError):
@@ -1197,6 +1204,7 @@ class MediaService:
         permission protected. The Shorts endpoint calls this only when granting
         a download, and records its idempotent grant separately.
         """
+        from aos.services.shorts.constants import DOWNLOAD_RENDITION_VERSION
         from aos.services.shorts.policy import can_download
 
         if not user or user == "Guest" or not frappe.db.exists("AOS Short", short_id):
@@ -1207,26 +1215,47 @@ class MediaService:
 
         media_id = str(short.download_media or "").strip()
         if not media_id:
-            raise MediaConflictError("Download is not ready", code="MEDIA_NOT_READY")
-        doc = self.get_media_doc(media_id)
-        if (
-            doc.purpose != "short_download"
-            or doc.visibility != "Private"
-            or doc.attached_doctype != "AOS Short"
-            or doc.attached_name != short.name
-        ):
+            raise DownloadRenditionUnavailable("Download is not ready")
+        try:
+            doc = self.get_media_doc(media_id)
+        except MediaNotFoundError as exc:
+            raise DownloadRenditionUnavailable("Download rendition is missing") from exc
+        if doc.purpose != "short_download" or doc.visibility != "Private" or doc.owner_user != short.owner:
+            raise MediaPermissionError("You cannot access this media", code="MEDIA_ACCESS_DENIED")
+        if doc.attached_doctype != "AOS Short" or doc.attached_name != short.name:
+            # Replacement and deletion clear attachment fields. An owned,
+            # detached terminal rendition can be safely replaced, but another
+            # resource's attachment must never be signed or released.
+            if doc.status in {"Deleted", "Delete Pending", "Replaced"} and not doc.attached_doctype and not doc.attached_name:
+                raise DownloadRenditionUnavailable("Download rendition is no longer attached")
             raise MediaPermissionError("You cannot access this media", code="MEDIA_ACCESS_DENIED")
         if doc.status not in ACTIVE_READABLE_STATUSES:
-            if doc.status == "Deleted":
-                raise MediaNotFoundError("Media not found")
-            raise MediaConflictError("Media is not ready", code="MEDIA_NOT_READY")
+            raise DownloadRenditionUnavailable("Download rendition is not readable")
+        if str(doc.object_key).split("/")[-3:-2] != [DOWNLOAD_RENDITION_VERSION]:
+            raise DownloadRenditionUnavailable("Download rendition version is outdated")
+        if short.playback_media and doc.derived_from_media != short.playback_media:
+            raise DownloadRenditionUnavailable("Download rendition source has changed")
+        if doc.content_type != "video/mp4":
+            raise DownloadRenditionUnavailable("Download rendition type is invalid")
 
         minutes = min(self._normalize_download_expiry(expiry_minutes), 10)
         try:
+            stat = self.storage.stat_object(doc.bucket, doc.object_key)
+            if (
+                int(stat.size or 0) <= 0
+                or int(stat.size) != int(doc.size_bytes or 0)
+                or (stat.content_type and str(stat.content_type).split(";", 1)[0].strip().lower() != "video/mp4")
+                or (stat.etag and doc.etag and str(stat.etag).strip('"') != str(doc.etag).strip('"'))
+            ):
+                raise DownloadRenditionUnavailable("Download rendition no longer matches its media record")
             return self.storage.presigned_get_url(
-                doc.bucket, doc.object_key, expiry_minutes=minutes
+                doc.bucket, doc.object_key, expiry_minutes=minutes,
+                attachment_filename=f"AOS-{short.name}.mp4",
             )
-        except StorageUnavailableError as exc:
+        except StorageNotFoundError as exc:
+            raise DownloadRenditionUnavailable("Download rendition is missing") from exc
+        except StorageError as exc:
+            # Connectivity/authorization failures are not evidence of a missing object.
             raise MediaStorageError("Storage is temporarily unavailable") from exc
 
     def get_public_url(self, media_id: str) -> str:

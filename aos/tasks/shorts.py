@@ -33,6 +33,29 @@ def recover_video_processing(*, limit: int = 100) -> dict[str, int]:
     return {"activated_retries": recover_video_processing_jobs(limit=max(1, min(int(limit), 500)))}
 
 
+def reconcile_abandoned_video_processing(*, limit: int = 5) -> dict[str, int]:
+    """Scheduled-only bounded recovery, with isolated transactions per job."""
+    from aos.services.video_job_reconciliation import (
+        abandoned_video_candidates, reconcile_abandoned_video_job,
+    )
+
+    results = {key: 0 for key in ("requeued", "failed", "cancelled", "manual_review", "deferred", "skipped", "errors")}
+    for name in abandoned_video_candidates(limit=limit):
+        try:
+            outcome = reconcile_abandoned_video_job(name)
+            frappe.db.commit()
+            results[outcome] += 1
+        except Exception:
+            frappe.db.rollback()
+            results["errors"] += 1
+            frappe.log_error("Bounded video dispatch reconciliation failed", f"Video recovery: {name}")
+            frappe.db.commit()
+    from aos.services.video_monitoring import record_reconciliation_run
+
+    record_reconciliation_run(results)
+    return results
+
+
 def maintain_short_integrity(*, limit: int = 500) -> dict[str, int]:
     """Bounded reconciliation for current Shorts state; no request-flow commits."""
     limit = max(1, min(int(limit), 2000))

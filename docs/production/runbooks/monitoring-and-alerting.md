@@ -89,3 +89,92 @@ amtool --alertmanager.url=http://127.0.0.1:9093 alert add \
 ```
 
 Confirm delivery and resolution through the configured staging receiver. Never test production paging with unreviewed receiver credentials.
+
+## Video Processing incident signals (Batch E)
+
+The protected Frappe `/api/method/aos.api.metrics.background_jobs` scrape now
+includes `aos_video_*` database and scheduler gauges. The private video API
+`/metrics` scrape includes `aos_video_queue_*` and
+`aos_video_companion_metrics_ready`. No separate exporter or public endpoint is
+required. Use the existing metrics bearer secret and private scrape network.
+
+| Signal | Initial alert threshold |
+| --- | --- |
+| Dispatch backlog age | warning above 120 s; critical above 300 s, sustained 2 min |
+| Work queue head age | warning above 300 s; critical above 900 s, sustained 2 min |
+| Callback queue head age | critical above 300 s, sustained 2 min |
+| Registered idle/busy consumers per queue | critical at zero, sustained 2 min |
+| Reconciliation heartbeat absent or age above 180 s | critical, sustained 3 min |
+| Latest reconciliation run reports errors | warning, sustained 3 min |
+| Compatibility-blocked dispatch | critical, sustained 2 min |
+| Active dead letter, active manual review, orphan publication, missing outbox | critical, sustained 3 min |
+| Published outbox past callback deadline | critical, sustained 3 min |
+| Video monitoring snapshot unavailable or absent on a healthy scrape | critical, sustained 3 min |
+
+Queue-head age measures the first queued RQ entry, not active encoding time or
+the exact oldest job in a reordered queue. Worker counts use RQ registry state
+and registration TTL: a crashed process may remain visible until expiry; this
+is not a direct process liveness proof. Verify both intended replicas per queue
+with `scripts/deploy/verify-video-companion.sh 2 2` in the staging topology;
+zero-consumer alerting is a minimum safety baseline, not a replica-count SLA.
+Frappe ages use the application datetime convention; heartbeat uses epoch time.
+Synchronize host clocks. Scrape failures expose explicit readiness zero and omit
+untrustworthy gauges. A watchdog heartbeat records the most recent completed
+run, not a guarantee that every recovery succeeded; inspect its error gauge.
+The database collectors use indexed state filters but aggregate all matching
+rows; measure scrape cost at staging volume and tune the interval if needed.
+Historical resolved dead letters remain visible in the existing generic alerts;
+the new active-job alert only counts linked active jobs and missing current work.
+Existing durable callback age and heartbeat alerts remain in place.
+
+### Deploy and accept
+
+Deploy the cumulative backend and rebuild/recreate video API, video workers and
+callback workers together because the companion fingerprint changes. Migrate
+and restart Frappe so the scheduled watchdog runs. Preserve Redis and object
+storage. Install the reviewed `infra/monitoring/prometheus/alerts.yml` in the
+configured rules location after validating `promtool check rules`; run
+`promtool test rules infra/monitoring/prometheus/video-alerts.test.yml` in CI.
+Update the actual private scrape targets for each host; the example loopback
+addresses are not a multi-host production topology. Configure the existing
+Alertmanager receivers with approved destinations (the checked-in receiver URLs
+are placeholders), validate and reload the approved configs, and verify both
+firing and resolved notifications using the synthetic alert delivery procedure.
+Do not consider an alert rule file alone evidence of delivered alerts.
+
+### Staging-only failure injection acceptance
+
+Use isolated synthetic Shorts and a maintenance window. Record exact job/outbox
+identities and baseline queue counts before each scenario; don't operate on
+customer data. Never flush Redis or delete durable results. Restore the tested
+service before proceeding to the next scenario. For queue tests, the dedicated
+CI Redis database is used, not staging/production Redis.
+
+1. Stop the two **idle** video work replicas after draining their work; leave
+   the API and callback replicas running. Submit a synthetic Short and observe
+   queued age and zero-worker detection after registration expiry. Restore the
+   work replicas. Require one successful publication and matching Ready job and
+   Completed outbox, with no extra active generation.
+2. Drain and stop the callback replicas, submit a synthetic Short and confirm
+   that completed work has durable callback-pending evidence. Restore callbacks.
+   Require callback completion without re-encoding. Inspect queue and callback
+   age alerts. Never replay a completed work job to fix a callback.
+3. In an isolated staging release rehearsal, present an incompatible companion
+   to the signed gate. Require compatibility-blocked evidence, preserved attempt
+   budget and no downstream submission. Restore the matching release and require
+   successful normal dispatch.
+4. On a disposable environment only, interrupt Redis connectivity and confirm
+   metrics readiness becomes zero, not a fake zero backlog. Restore Redis and
+   require consistent durable job and callback evidence before any replay.
+5. Rehearse a killed busy worker in a disposable environment with synthetic work.
+   Observe RQ registration expiry and authoritative signed status, then verify
+   bounded recovery or explicit Manual Review; do not assume process death proves
+   downstream work absent. Confirm no duplicate publication or callback side effect.
+6. Test scheduler interruption with no in-flight recovery transaction. Require
+   the watchdog stale/missing alert; restart the scheduler and require a fresh
+   heartbeat and resolved notification.
+
+The automated tests cover monitored database state, unavailable observations,
+worker registry disappearance, and synthetic alert evaluation. Live process
+termination, network outage, actual alert routing and load/capacity testing are
+separate operational acceptance steps, not claims of completed tests.

@@ -147,6 +147,9 @@ PY
     # Independently validate the authoritative alert rules.
     promtool check rules \
         "${prometheus_rules}"
+
+    # Evaluate synthetic failure/healthy series, not only rule syntax.
+    promtool test rules "${CI_ROOT}/infra/monitoring/prometheus/video-alerts.test.yml"
 else
     printf '%s\n' \
         'promtool unavailable; strict repository Prometheus validator completed instead.'
