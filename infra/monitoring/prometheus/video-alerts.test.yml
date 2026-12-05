@@ -145,6 +145,20 @@ tests:
         description: Check scheduler enablement and worker queues. Do not replay jobs
           until the authoritative work state has been inspected.
         runbook_url: docs/production/runbooks/monitoring-and-alerting.md
+- name: normal four minute watchdog cadence does not trigger sustained alert
+  interval: 30s
+  input_series:
+  - series: aos_video_watchdog_present{job="aos-background-jobs",instance="test-api"}
+    values: 1+0x24
+  - series: aos_video_watchdog_age_seconds{job="aos-background-jobs",instance="test-api"}
+    values: 0 30 60 90 120 150 180 210 0 30 60 90 120 150 180 210 0 30 60 90 120 150 180 210 0
+  alert_rule_test:
+  - eval_time: 7m30s
+    alertname: AOSVideoWatchdogStalled
+    exp_alerts: []
+  - eval_time: 11m30s
+    alertname: AOSVideoWatchdogStalled
+    exp_alerts: []
 - name: work and callback backlog are independent
   interval: 30s
   input_series:

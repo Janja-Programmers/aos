@@ -7,7 +7,7 @@ ENDPOINT_SPECS={
 "create_short":S({"content_type","raw_video_media","photo_media_ids","caption","hashtags","mention_account_ids","ad_ids","sound_id","sound_start_ms","sound_end_ms","original_sound_volume","added_sound_volume","audience","allow_comments","allow_downloads","allow_reuse","allow_side_by_side","allow_segment_reuse"}),
 "update_short":S({"short_id","version","caption","hashtags","mention_account_ids","ad_ids","sound_id","sound_start_ms","sound_end_ms","original_sound_volume","added_sound_volume","audience","allow_comments","allow_downloads","allow_reuse","allow_side_by_side","allow_segment_reuse","photo_media_ids","cover_media_id","raw_video_media"},("short_id",SHORT_ID_RE)),
 "submit_short":S({"short_id","version","idempotency_key"},("short_id",SHORT_ID_RE)),
-"get_short":S({"short_id"},("short_id",SHORT_ID_RE)),
+"get_short":S({"short_id","publication_status"},("short_id",SHORT_ID_RE)),
 "my_shorts":S({"status","limit","cursor"}),
 "profile_shorts":S({"account_id","collection","limit","cursor"}),
 "get_profile_likes":S({"account_id"}, ("account_id", ACCOUNT_ID_RE)),

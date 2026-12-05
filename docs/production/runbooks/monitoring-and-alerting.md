@@ -126,6 +126,12 @@ rows; measure scrape cost at staging volume and tune the interval if needed.
 Historical resolved dead letters remain visible in the existing generic alerts;
 the new active-job alert only counts linked active jobs and missing current work.
 Existing durable callback age and heartbeat alerts remain in place.
+A watchdog age above 180 seconds is not itself a firing alert: the condition must
+remain true continuously for three minutes. A four-minute scheduler cadence can
+therefore be compatible with this rule, provided successful heartbeats reset the
+condition. Verify the effective scheduler tick and consecutive observed executions
+before changing either the scheduler configuration or alert thresholds. A synthetic
+four-minute cadence is covered by `video-alerts.test.yml`.
 
 ### Deploy and accept
 

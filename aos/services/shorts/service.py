@@ -490,6 +490,11 @@ def get_short(**kwargs):
     viewer=_user(required=False); sid=str(kwargs.get('short_id') or '')
     if not frappe.db.exists('AOS Short',sid): raise ShortsNotFoundError()
     doc=frappe.get_doc('AOS Short',sid)
+    if parse_bool(kwargs.get('publication_status')):
+        if viewer == 'Guest' or viewer != doc.owner: raise ShortsNotFoundError()
+        _rate('publication_status', user=viewer, limit=60)
+        from .publication_status import publication_status
+        return ok('Publication status loaded.', publication_status(doc, viewer=viewer))
     if viewer==doc.owner: return ok('Short loaded.',serialize_owner_short(doc,viewer=viewer))
     row={f:getattr(doc,f,None) for f in PUBLIC_FIELDS}
     if not can_view(row,viewer=viewer): raise ShortsNotFoundError()
