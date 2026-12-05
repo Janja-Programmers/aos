@@ -12,7 +12,7 @@ from .analytics import qualifies_view
 from .constants import MAX_EVENT_BATCH
 from .errors import ShortsError
 from .identity import short_view_identity_key
-from .policy import filter_viewable_rows
+from .policy import distribution_eligible, filter_viewable_rows
 from .repository import insert_once as _insert_once
 from .repository import insert_short_event_once as _insert_short_event_once
 from .validation import parse_json_list
@@ -82,7 +82,9 @@ def ingest_events(*, events, session_id, viewer):
         fields=["name", "owner", "lifecycle_status", "processing_status", "moderation_status", "audience", "duration_seconds"],
         limit=len(ids),
     )
-    visible = {str(row["name"]): dict(row) for row in filter_viewable_rows([dict(row) for row in rows], viewer=user)}
+    # Private owner previews are viewable, but never count as distributed content.
+    eligible = [dict(row) for row in rows if distribution_eligible(row)]
+    visible = {str(row["name"]): dict(row) for row in filter_viewable_rows(eligible, viewer=user)}
     accepted = 0
     for sid, typ, playback_id, event_id, watch_total, progress_ms, event in prepared:
         short = visible.get(sid)

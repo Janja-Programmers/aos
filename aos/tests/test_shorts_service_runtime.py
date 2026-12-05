@@ -536,6 +536,50 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         short.reload()
         self.assertEqual(int(short.share_count or 0), 1)
 
+    def test_unpublished_owner_previews_do_not_create_playback_analytics(self):
+        user, short = self._published_short()
+        states = [
+            ("Draft", "Ready", "Draft"),
+            ("Processing", "Processing", "Draft"),
+            ("Failed", "Failed", "Draft"),
+            ("Pending Review", "Ready", "Pending"),
+            ("Published", "Ready", "Pending"),
+            ("Published", "Failed", "Approved"),
+        ]
+        for lifecycle, processing, moderation in states:
+            with self.subTest(lifecycle=lifecycle, processing=processing, moderation=moderation):
+                frappe.db.set_value("AOS Short", short.name, {
+                    "lifecycle_status": lifecycle, "processing_status": processing,
+                    "moderation_status": moderation,
+                })
+                events = [
+                    {"short_id": short.name, "type": typ, "playback_id": "private-preview",
+                     "event_id": typ, "watch_total_ms": 2500}
+                    for typ in ("impression", "playback_start", "watch", "qualified_view", "complete", "rewatch", "early_skip", "follow_from_content")
+                ]
+                with patch("aos.services.shorts.service._rate"):
+                    response = service.record_events(events=events, session_id="private-preview-session")
+                self.assertEqual(response["data"]["accepted"], 0)
+                self.assertEqual(frappe.db.count("AOS Short Event", {"short": short.name}), 0)
+                self.assertEqual(frappe.db.count("AOS Short Playback", {"short": short.name}), 0)
+                self.assertEqual(frappe.db.count("AOS Short View", {"short": short.name, "user": user}), 0)
+
+    def test_owner_preview_is_private_and_deleted_detail_is_denied(self):
+        owner, short = self._published_short()
+        from aos.services.shorts.errors import ShortsNotFoundError
+        frappe.db.set_value("AOS Short", short.name, {"lifecycle_status": "Draft", "moderation_status": "Draft"})
+        with patch("aos.services.shorts.serializers.MediaService.get_url", return_value="https://media.test/private.mp4") as get_url:
+            response = service.get_short(short_id=short.name)
+        self.assertEqual(response["data"]["raw_video_preview_url"], "https://media.test/private.mp4")
+        get_url.assert_any_call(media_id=short.raw_video_media, user=owner, expiry_minutes=10)
+        frappe.set_user(self.make_user("preview-other"))
+        with self.assertRaises(ShortsNotFoundError):
+            service.get_short(short_id=short.name)
+        frappe.set_user(owner)
+        frappe.db.set_value("AOS Short", short.name, "lifecycle_status", "Deleted")
+        with self.assertRaises(ShortsNotFoundError):
+            service.get_short(short_id=short.name)
+
     def test_qualified_view_idempotency_uses_playback_identity_not_event_id(self):
         user, short = self._published_short()
         event = {

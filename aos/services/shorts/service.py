@@ -496,9 +496,9 @@ def get_short(**kwargs):
         _rate('publication_status', user=viewer, limit=60)
         from .publication_status import publication_status
         return ok('Publication status loaded.', publication_status(doc, viewer=viewer))
+    if not can_view(doc, viewer=viewer): raise ShortsNotFoundError()
     if viewer==doc.owner: return ok('Short loaded.',serialize_owner_short(doc,viewer=viewer))
     row={f:getattr(doc,f,None) for f in PUBLIC_FIELDS}
-    if not can_view(row,viewer=viewer): raise ShortsNotFoundError()
     return ok('Short loaded.',serialize_short_rows([row],viewer=None if viewer=='Guest' else viewer)[0])
 
 
