@@ -71,6 +71,19 @@ class TestShortsHardenedContract(TestCase):
             self.assertIn(predicate, body)
         self.assertNotIn("my_shorts(", body)
 
+    def test_short_likes_list_has_authenticated_read_only_contract(self):
+        from aos.services.shorts.endpoints import MUTATING_ENDPOINTS
+
+        spec = ENDPOINT_SPECS["list_short_likes"]
+        self.assertEqual(spec.fields, frozenset({"short_id", "limit", "cursor"}))
+        self.assertEqual(spec.id_fields, (("short_id", SHORT_ID_RE),))
+        self.assertNotIn("list_short_likes", MUTATING_ENDPOINTS)
+        tree = ast.parse((ROOT / "aos/api/v1/shorts/__init__.py").read_text())
+        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "list_short_likes")
+        decorator = node.decorator_list[0]
+        options = {kw.arg: ast.literal_eval(kw.value) for kw in decorator.keywords}
+        self.assertEqual(options, {"methods": ["GET"]})
+
     def test_media_purposes_cover_native_photo_and_derived_video_assets(self):
         for purpose in (
             "short_video_raw", "short_photo", "short_video_playback", "short_video_manifest",

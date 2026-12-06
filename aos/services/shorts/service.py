@@ -1201,6 +1201,136 @@ def repost_short(**kw):
 def undo_repost_short(**kw): return _reaction('AOS Short Repost','repost_count',kw.get('short_id'),add=False)
 
 
+def list_short_likes(**kwargs):
+    """Read current likes for one visible Short, without exposing internal identities."""
+    from datetime import datetime
+
+    from aos.services.accounts.identity import normalize_public_account_id
+    from aos.services.social.serializers import relationship_map
+
+    from .errors import ShortsCursorError
+    from .identity import normalize_short_id
+
+    viewer = _user()
+    _rate("short_likes_list", user=viewer, limit=90)
+    short_id = normalize_short_id(kwargs.get("short_id"))
+    if not short_id:
+        raise ShortsError("Invalid Short identifier.", code="SHORTS_INVALID_IDENTIFIER")
+    raw_limit = kwargs.get("limit")
+    if raw_limit not in (None, "") and (
+        type(raw_limit) is not int and not (isinstance(raw_limit, str) and raw_limit.isascii() and raw_limit.isdigit())
+        or raw_limit in (0, "0")
+    ):
+        raise ShortsError("Invalid limit.")
+    limit = _limit(raw_limit)
+    viewer_identity = serialize_internal_identity_map([viewer]).get(viewer) or {}
+    viewer_account = normalize_public_account_id(viewer_identity.get("account_id"))
+    if (
+        not viewer_account
+        or not viewer_identity.get("enabled")
+        or viewer_identity.get("is_deleted")
+        or viewer_identity.get("account_status") != "Active"
+    ):
+        raise ShortsPermissionError("An active AOS account is required.")
+    short = frappe.db.get_value(
+        "AOS Short", short_id,
+        ["name", "owner", "lifecycle_status", "processing_status", "moderation_status", "audience", "like_count"],
+        as_dict=True,
+    )
+    # Unlike can_view(), the batch policy also checks bilateral blocks on
+    # everyone-audience posts. Re-evaluate authorization on every page.
+    if not short or not filter_viewable_rows([short], viewer=viewer):
+        raise ShortsNotFoundError()
+
+    scope = f"short_likes:{short_id}:{viewer_account}"
+    raw_cursor = kwargs.get("cursor")
+    params = {"short": short_id, "viewer": viewer, "limit": limit + 1}
+    clause = ""
+    if raw_cursor not in (None, ""):
+        if not isinstance(raw_cursor, str) or len(raw_cursor) > 700:
+            raise ShortsCursorError()
+        position = decode_cursor(raw_cursor)
+        if (
+            set(position) != {"scope", "created", "id"}
+            or position.get("scope") != scope
+            or not isinstance(position.get("created"), str)
+            or not isinstance(position.get("id"), str)
+            or not position["id"]
+            or len(position["id"]) > 140
+        ):
+            raise ShortsCursorError()
+        try:
+            created = datetime.fromisoformat(position["created"])
+            if created.tzinfo is not None:
+                raise ValueError
+        except ValueError as exc:
+            raise ShortsCursorError() from exc
+        params.update(created=created, id=position["id"])
+        clause = "AND (l.creation < %(created)s OR (l.creation = %(created)s AND l.name < %(id)s))"
+
+    # Filter unavailable accounts and both directions of blocks before LIMIT.
+    # The existing (short, creation) index supports this keyset access pattern.
+    rows = frappe.db.sql(
+        f"""SELECT l.name AS id, l.creation AS created, l.user,
+                   COALESCE(p.is_verified, 0) AS is_verified
+            FROM `tabAOS Short Like` l
+            INNER JOIN `tabUser` u ON u.name = l.user
+            INNER JOIN `tabAOS Profile` p ON p.user = l.user
+            WHERE l.short = %(short)s AND u.enabled = 1
+              AND COALESCE(NULLIF(p.account_status, ''), 'Active') = 'Active'
+              AND NOT EXISTS (
+                  SELECT 1 FROM `tabAOS User Block` b
+                  WHERE b.status = 'Active'
+                    AND ((b.blocker_user = %(viewer)s AND b.blocked_user = l.user)
+                      OR (b.blocked_user = %(viewer)s AND b.blocker_user = l.user))
+              ) {clause}
+            ORDER BY l.creation DESC, l.name DESC LIMIT %(limit)s""",
+        params, as_dict=True,
+    )
+    page = rows[:limit]
+    targets = [row["user"] for row in page]
+    identities = serialize_internal_identity_map(targets)
+    relations = relationship_map(repository=SocialRepository(), viewer=viewer, targets=targets, identities=identities)
+    items = []
+    for row in page:
+        target = row["user"]
+        identity = identities.get(target) or {}
+        relation = relations.get(target) or {}
+        account_id = normalize_public_account_id(identity.get("account_id"))
+        # Fail closed if a profile becomes unavailable or a block changes.
+        if (
+            not account_id
+            or not identity.get("enabled")
+            or identity.get("is_deleted")
+            or identity.get("account_status") != "Active"
+            or relation.get("is_blocked")
+            or not relation.get("can_view_profile")
+        ):
+            continue
+        items.append({
+            "account_id": account_id,
+            "display_name": identity.get("display_name"),
+            "username": identity.get("username"),
+            "avatar": identity.get("avatar"),
+            "is_verified": bool(int(row["is_verified"] or 0)),
+            "liked_at": str(row["created"]),
+            **{key: relation[key] for key in (
+                "is_self", "is_following", "is_followed_by", "is_friend",
+                "relationship_status", "action_label", "can_follow", "can_view_profile",
+            )},
+        })
+    next_cursor = (
+        encode_cursor({"scope": scope, "created": str(page[-1]["created"]), "id": page[-1]["id"]})
+        if len(rows) > limit and page else None
+    )
+    return ok("Short likes loaded.", {
+        "short_id": short_id,
+        "like_count": max(0, int(short.get("like_count") or 0)),
+        "items": items,
+        "next_cursor": next_cursor,
+    })
+
+
 def _user_collection(doctype: str, kwargs: dict, *, label: str):
     """Paginate one user's saved/liked/reposted relations with audience checks."""
     if doctype not in {"AOS Short Save", "AOS Short Like", "AOS Short Repost"}:

@@ -142,6 +142,139 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         with self.assertRaises(ShortsPermissionError):
             service.get_profile_likes(account_id=account_id)
 
+    def test_list_short_likes_keyset_and_public_account_projection(self):
+        from aos.services.shorts.errors import ShortsCursorError
+
+        owner, short = self._published_short("list-likes-owner")
+        first = self.make_user("list-likes-first")
+        second = self.make_user("list-likes-second")
+        other = self.make_short(owner=owner)
+        liked_at = "2026-01-01 00:00:00"
+        for user in (first, second, owner):
+            frappe.set_user(user)
+            like = frappe.get_doc({
+                "doctype": "AOS Short Like", "short": short.name, "user": user,
+            }).insert(ignore_permissions=True)
+            frappe.db.set_value("AOS Short Like", like.name, "creation", liked_at, update_modified=False)
+        frappe.set_user(owner)
+        frappe.get_doc({
+            "doctype": "AOS Follow", "follower_user": owner, "following_user": first,
+        }).insert(ignore_permissions=True)
+        frappe.db.set_value("AOS Profile", {"user": first}, "is_verified", 1)
+        expected = frappe.get_all("AOS Short Like", filters={"short": short.name},
+                                  fields=["user"], order_by="creation desc, name desc")
+        with patch("aos.services.shorts.service._rate"):
+            from aos.api.v1.shorts import list_short_likes
+
+            page = list_short_likes(short_id=short.name, limit=1)["data"]
+            self.assertEqual(page["like_count"], 3)
+            items = list(page["items"])
+            cursor = page["next_cursor"]
+            self.assertTrue(cursor)
+            with self.assertRaises(ShortsCursorError):
+                service.list_short_likes(short_id=other.name, cursor=cursor)
+            with self.assertRaises(ShortsCursorError):
+                service.list_short_likes(short_id=short.name, cursor="!" + cursor[1:])
+            frappe.set_user(first)
+            with self.assertRaises(ShortsCursorError):
+                service.list_short_likes(short_id=short.name, cursor=cursor)
+            frappe.set_user(owner)
+            for _ in range(2):
+                page = service.list_short_likes(short_id=short.name, limit=1, cursor=cursor)["data"]
+                items.extend(page["items"])
+                cursor = page["next_cursor"]
+            self.assertIsNone(cursor)
+            self.assertEqual([row["account_id"] for row in items],
+                             [public_account_id_for_user(row.user) for row in expected])
+            first_item = next(row for row in items if row["account_id"] == public_account_id_for_user(first))
+            self.assertTrue(first_item["is_following"])
+            self.assertTrue(first_item["is_verified"])
+            self.assertEqual(set(first_item), {
+                "account_id", "display_name", "username", "avatar", "is_verified", "liked_at",
+                "is_self", "is_following", "is_followed_by", "is_friend", "relationship_status",
+                "action_label", "can_follow", "can_view_profile",
+            })
+            self.assertNotIn(first, str(items))
+            frappe.set_user(second)
+            service.unlike_short(short_id=short.name)
+            frappe.set_user(owner)
+            refreshed = service.list_short_likes(short_id=short.name)["data"]
+            self.assertEqual(refreshed["like_count"], 2)
+            self.assertNotIn(public_account_id_for_user(second), [row["account_id"] for row in refreshed["items"]])
+
+    def test_list_short_likes_filters_blocked_and_unavailable_accounts_before_pagination(self):
+        owner, short = self._published_short("list-likes-filter-owner")
+        viewer = self.make_user("list-likes-filter-viewer")
+        outgoing = self.make_user("list-likes-blocked-out")
+        incoming = self.make_user("list-likes-blocked-in")
+        disabled = self.make_user("list-likes-disabled")
+        suspended = self.make_user("list-likes-suspended")
+        for user in (owner, outgoing, incoming, disabled, suspended, viewer):
+            frappe.set_user(user)
+            frappe.get_doc({
+                "doctype": "AOS Short Like", "short": short.name, "user": user,
+            }).insert(ignore_permissions=True)
+        frappe.set_user("Administrator")
+        frappe.db.set_value("User", disabled, "enabled", 0)
+        frappe.db.set_value("AOS Profile", {"user": suspended}, "account_status", "Suspended")
+        for blocker, blocked in ((viewer, outgoing), (incoming, viewer)):
+            frappe.set_user(blocker)
+            frappe.get_doc({
+                "doctype": "AOS User Block", "blocker_user": blocker, "blocked_user": blocked,
+                "status": "Active", "reason": "Short likes visibility test",
+            }).insert(ignore_permissions=True)
+        frappe.set_user(viewer)
+        with patch("aos.services.shorts.service._rate"):
+            first = service.list_short_likes(short_id=short.name, limit=1)["data"]
+            self.assertTrue(first["next_cursor"])
+            second = service.list_short_likes(short_id=short.name, limit=1, cursor=first["next_cursor"])["data"]
+            self.assertIsNone(second["next_cursor"])
+        self.assertEqual({row["account_id"] for row in first["items"] + second["items"]},
+                         {public_account_id_for_user(owner), public_account_id_for_user(viewer)})
+        self.assertEqual(first["like_count"], 6)
+
+    def test_list_short_likes_enforces_current_short_visibility_and_read_only_contract(self):
+        from aos.services.shorts.errors import ShortsError, ShortsNotFoundError, ShortsPermissionError
+        from aos.api.v1.shorts import list_short_likes
+
+        owner, short = self._published_short("list-likes-access-owner")
+        viewer = self.make_user("list-likes-access-viewer")
+        frappe.set_user(viewer)
+        with patch("aos.services.shorts.service._rate"):
+            empty = service.list_short_likes(short_id=short.name)["data"]
+            self.assertEqual(empty["items"], [])
+            self.assertIsNone(empty["next_cursor"])
+            self.assertEqual(empty["like_count"], 0)
+            self.assertFalse(list_short_likes(short_id=short.name, user=owner)["ok"])
+            for invalid in (0, -1, 51, True, 2.5, "bad"):
+                with self.assertRaises(ShortsError):
+                    service.list_short_likes(short_id=short.name, limit=invalid)
+            for audience in ("followers", "friends", "only_me"):
+                frappe.db.set_value("AOS Short", short.name, "audience", audience)
+                with self.assertRaises(ShortsNotFoundError):
+                    service.list_short_likes(short_id=short.name)
+            frappe.db.set_value("AOS Short", short.name, "audience", "followers")
+            frappe.get_doc({
+                "doctype": "AOS Follow", "follower_user": viewer, "following_user": owner,
+            }).insert(ignore_permissions=True)
+            self.assertTrue(service.list_short_likes(short_id=short.name)["ok"])
+            frappe.db.set_value("AOS Short", short.name, "audience", "everyone")
+            frappe.get_doc({
+                "doctype": "AOS User Block", "blocker_user": viewer, "blocked_user": owner,
+                "status": "Active", "reason": "Short likes creator block test",
+            }).insert(ignore_permissions=True)
+            with self.assertRaises(ShortsNotFoundError):
+                service.list_short_likes(short_id=short.name)
+            frappe.set_user(owner)
+            frappe.db.set_value("AOS Short", short.name, "lifecycle_status", "Draft")
+            self.assertTrue(service.list_short_likes(short_id=short.name)["ok"])
+            frappe.db.set_value("AOS Short", short.name, "lifecycle_status", "Deleted")
+            with self.assertRaises(ShortsNotFoundError):
+                service.list_short_likes(short_id=short.name)
+            frappe.set_user("Guest")
+            with self.assertRaises(ShortsPermissionError):
+                service.list_short_likes(short_id=short.name)
+
     def test_public_profile_reposts_are_scoped_to_profile_owner_and_visibility(self):
         target = self.make_user("reposter")
         creator = self.make_user("repost-creator")

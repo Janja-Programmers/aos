@@ -16,6 +16,7 @@ ENDPOINT_SPECS={
 "feed_for_you":S({"limit","cursor","mode","session_id"}),
 "feed_following":S({"limit","cursor","mode"}),
 "like_short":S({"short_id"},("short_id",SHORT_ID_RE)),"unlike_short":S({"short_id"},("short_id",SHORT_ID_RE)),
+"list_short_likes":S({"short_id","limit","cursor"},("short_id",SHORT_ID_RE)),
 "save_short":S({"short_id"},("short_id",SHORT_ID_RE)),"unsave_short":S({"short_id"},("short_id",SHORT_ID_RE)),"saved_shorts":S({"limit","cursor"}),"liked_shorts":S({"limit","cursor"}),"reposted_shorts":S({"limit","cursor"}),
 "repost_short":S({"short_id","note"},("short_id",SHORT_ID_RE)),"undo_repost_short":S({"short_id"},("short_id",SHORT_ID_RE)),
 "not_interested":S({"short_id"},("short_id",SHORT_ID_RE)),
@@ -30,4 +31,4 @@ ENDPOINT_SPECS={
 "create_segment_reuse_draft":S({"source_short_id","raw_video_media","source_start_ms","source_end_ms","caption","composition_layout","source_framing","creator_framing"},("source_short_id",SHORT_ID_RE)),
 "get_short_metrics":S({"short_id"},("short_id",SHORT_ID_RE)),
 }
-MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","get_profile_likes","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}
+MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","get_profile_likes","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_short_likes","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}
