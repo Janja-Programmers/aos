@@ -63,6 +63,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `liked_shorts` | GET | Session required | Client |
 | `list_comment_replies` | GET | Guest allowed | Client |
 | `list_comments` | GET | Guest allowed | Client |
+| `list_short_likes` | GET | Session required | Client |
 | `list_sounds` | GET | Guest allowed | Client |
 | `my_favorite_sounds` | GET | Session required | Client |
 | `my_shorts` | GET | Session required | Client |
@@ -320,9 +321,21 @@ service **were not executed** here. Those require the staging environment.
 
 ### Public reposts and private download authorization (2026-10-26 follow-up)
 
-The optional `collection=reposted` profile parameter loads relations owned by the **requested account**, not the caller. Guest and authenticated results are filtered to current Published/Approved/Ready content, account availability, audience and block policy. Likes are only visible to the signed-in user through `liked_shorts`; there is no third-party liked-profile collection. Profile reposts use their own signed keyset cursor, ordered by repost creation and relation identity.
+The optional `collection=reposted` profile parameter loads relations owned by the **requested account**, not the caller. Guest and authenticated results are filtered to current Published/Approved/Ready content, account availability, audience and block policy. A user’s collection of liked Shorts remains private through `liked_shorts`; there is no third-party liked-profile collection. The separate `list_short_likes` endpoint lists visible accounts that like one authorized Short. Profile reposts use their own signed keyset cursor, ordered by repost creation and relation identity.
 
 A watermarked Video download is stored as private purpose `short_download`, attached to its parent Short. The general Media `get_url` route remains restricted and must not gain public access to these objects. After `download_short` has authorized the caller, `MediaService.get_authorized_short_download_url` independently validates the current Short download policy, exact active rendition, private purpose and attachment, then creates a ten-minute-or-shorter storage-signed URL. Only successful grants increment the unique idempotency-key-based download counter. This fixes non-owner downloads without widening generic Media permissions.
+
+## List accounts that liked a Short
+
+`GET /api/method/aos.api.v1.shorts.list_short_likes` requires an active authenticated AOS account.
+
+- `short_id`: required canonical `SHR-*` identifier.
+- `limit`: optional integer, 1–50 (default 20).
+- `cursor`: optional opaque signed continuation token from the preceding response; scoped to the requesting account, Short and operation.
+
+The standard success envelope contains `data.short_id`, `data.like_count` (the existing aggregate counter, not a count of visible accounts), `data.items` and `data.next_cursor` (null at the end). Each item has `account_id`, `display_name`, `username`, `avatar`, `is_verified`, `liked_at`, `is_self`, `is_following`, `is_followed_by`, `is_friend`, `relationship_status`, `action_label`, `can_follow` and `can_view_profile`. `liked_at` is the database creation timestamp; internal User identifiers and like record identifiers are not item fields.
+
+The endpoint checks the current Short's visibility and bilateral creator blocks on every request. Non-owners can only list likes on published, approved, technically ready Shorts permitted by audience policy. Owners can see existing likes on their own non-deleted content. This endpoint is read-only and does not create likes. Disabled, deleted, inactive, missing-profile and mutually inaccessible accounts are excluded before pagination. The global aggregate can exceed the number of visible accounts. Results are ordered by like creation and relation name descending, with no offset pagination. A removed like disappears from subsequent requests; newly added likes are available on a fresh first page. Do not cache this viewer-specific response publicly. The service rate limit is 90 requests per minute per authenticated viewer, in addition to the baseline API limit. No schema change is required.
 
 ## Initial production placement and scale-out (2026-11-11)
 

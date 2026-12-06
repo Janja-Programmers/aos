@@ -86,6 +86,12 @@ def unlike_short(**kwargs):
     """Execute the canonical Shorts `unlike_short` client operation."""
     return _call("unlike_short", kwargs)
 
+@frappe.whitelist(methods=['GET'])
+def list_short_likes(**kwargs):
+    """List visible accounts that currently like the requested Short."""
+    return _call("list_short_likes", kwargs)
+
+
 @frappe.whitelist(methods=['POST'])
 def save_short(**kwargs):
     """Execute the canonical Shorts `save_short` client operation."""

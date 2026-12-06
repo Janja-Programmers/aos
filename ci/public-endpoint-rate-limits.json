@@ -1230,6 +1230,12 @@
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
   },
   {
+    "endpoint": "aos.api.v1.shorts.__init__.list_short_likes",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated Short likes listing, rate-limited per viewer and filtered by Short visibility and Social block policy."
+  },
+  {
     "endpoint": "aos.api.v1.shorts.__init__.list_sounds",
     "access": "guest",
     "policy": "baseline_guest",
