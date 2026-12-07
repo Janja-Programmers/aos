@@ -298,6 +298,35 @@ def _rq_retries_left() -> int:
 		return 0
 
 
+_SHORT_EVENTS = frozenset({"aos_new_short", "aos_short_like", "aos_short_comment", "aos_short_mention", "aos_comment_reply", "aos_short_approved", "aos_short_processing_failed", "aos_short_moderation_action", "aos_short_comment_like", "aos_short_repost", "aos_short_duet", "aos_short_stitch"})
+
+
+def _authorize_short_push(payload: dict[str, Any]) -> bool:
+	"""Fresh signed read-only decision from the source domain before each send."""
+	try:
+		request = {key: payload.get(key) for key in ("job_id", "idempotency_key", "dispatch_id", "dispatch_generation", "dispatch_token")}
+		request["operation"] = "authorize_short_delivery"
+		response = _callback(str(payload.get("callback_url") or ""), request)
+		if response is None:
+			raise ValueError("Missing authorization endpoint")
+		response.raise_for_status()
+		value = response.json()
+		envelope = value.get("message", value)
+		decision = envelope.get("data", {}).get("allowed")
+		if envelope.get("ok") is not True or type(decision) is not bool:
+			raise ValueError("Invalid authorization decision")
+		return decision
+	except Exception as exc:
+		# Unreachable or old backend never authorizes sending private content.
+		raise RetryableWorkError("Short notification authorization unavailable") from exc
+
+
+def _privacy_skipped() -> dict[str, Any]:
+	return {"status": "skipped", "success_count": 0, "failure_count": 0,
+		"inactive_token_hashes": [], "provider_responses": [],
+		"retryable_failure_count": 0, "error": "short_authorization_denied"}
+
+
 def _send_push(payload: dict[str, Any]) -> dict[str, Any]:
 	settings = get_settings()
 	tokens = payload.get("tokens") if isinstance(payload.get("tokens"), list) else []
@@ -314,7 +343,18 @@ def _send_push(payload: dict[str, Any]) -> dict[str, Any]:
 			"error": None,
 		}
 
+	short_event = str(payload.get("event") or "") in _SHORT_EVENTS
+	if short_event:
+		# Sanitize old jobs already queued before the backend upgrade as well.
+		payload = {**payload, "title": "AOS", "body": "Open AOS to view an activity update."}
+		data = dict(payload.get("data") or {})
+		data.pop("content", None)
+		data.pop("reason", None)
+		payload["data"] = data
+
 	if settings.dry_run:
+		if short_event and not _authorize_short_push(payload):
+			return _privacy_skipped()
 		return {
 			"status": "delivered",
 			"success_count": len(tokens),
@@ -408,6 +448,24 @@ def _send_push(payload: dict[str, Any]) -> dict[str, Any]:
 				apns=apns_config,
 				webpush=webpush_config,
 			)
+
+			if short_event:
+				try:
+					allowed = _authorize_short_push(payload)
+				except RetryableWorkError:
+					if not (success_count or failure_count):
+						raise
+					# Do not retry already attempted provider chunks on a later
+					# authorization outage. Return the observed partial outcome.
+					allowed = False
+				if not allowed:
+					if not (success_count or failure_count):
+						return _privacy_skipped()
+					return {"status": "delivered" if success_count else "failed",
+						"success_count": success_count, "failure_count": failure_count,
+						"inactive_token_hashes": sorted(set(inactive_hashes)),
+						"provider_responses": provider_responses, "retryable_failure_count": 0,
+						"error": "short_authorization_denied"}
 
 			response = messaging.send_each_for_multicast(message)
 			success_count += int(response.success_count or 0)

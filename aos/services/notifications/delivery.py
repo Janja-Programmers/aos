@@ -329,7 +329,7 @@ def _delivery_suppression_reason(job) -> str | None:
 		if not job.notification or not frappe.db.exists("AOS Notification", job.notification):
 			return "notification_missing"
 		row = frappe.db.get_value(
-			"AOS Notification", job.notification, ["user", "type", "actor"], as_dict=True
+			"AOS Notification", job.notification, ["user", "type", "actor", "payload"], as_dict=True
 		) or {}
 		if _clean(row.get("user")) != _clean(job.user):
 			return "notification_owner_mismatch"
@@ -342,6 +342,7 @@ def _delivery_suppression_reason(job) -> str | None:
 			user=_clean(job.user),
 			notification_type=_clean(row.get("type")),
 			actor=_clean(row.get("actor")) or None,
+			payload=row.get("payload"),
 		)
 
 	if _clean(job.event) != TRANSIENT_INCOMING_CALL_EVENT:
@@ -384,6 +385,49 @@ def _delivery_suppression_reason(job) -> str | None:
 	if account_availability_reason(actor):
 		return "actor_unavailable"
 	return relationship_suppression_reason(_clean(job.user), actor)
+
+
+def authorize_short_notification_delivery(payload: dict[str, Any]) -> bool:
+	"""Signed companion preflight. Read only; never advance callback/outbox state."""
+	from aos.services.shorts.notification_policy import SHORT_NOTIFICATION_TYPES
+
+	if not get_notification_delivery_config().enabled:
+		return False
+	job_id = _clean(payload.get("job_id"))
+	if not job_id or not frappe.db.exists("AOS Notification Delivery Job", job_id):
+		return False
+	job = frappe.get_doc("AOS Notification Delivery Job", job_id)
+	if job.delivery_kind != "persistent" or job.status not in {"Queued", "Dispatching", "Processing"}:
+		return False
+	if not job.notification or not _clean(job.idempotency_key):
+		return False
+	notification_type = frappe.db.get_value("AOS Notification", job.notification, "type")
+	if notification_type not in SHORT_NOTIFICATION_TYPES:
+		return False
+	outbox = frappe.db.get_value(
+		"AOS Transactional Outbox",
+		{"job_doctype": job.doctype, "job_name": job.name},
+		["idempotency_key", "status", "dispatch_generation", "current_dispatch_token",
+		 "proposed_dispatch_generation", "proposed_dispatch_token"], as_dict=True,
+	)
+	if not outbox or outbox.status not in {"Queued", "Published", "Failed", "Dispatch Uncertain", "Reconciliation Pending", "Manual Review"}:
+		return False
+	if not hmac.compare_digest(_clean(payload.get("idempotency_key")), _clean(job.idempotency_key)):
+		return False
+	if not hmac.compare_digest(_clean(payload.get("dispatch_id")), _clean(outbox.idempotency_key)):
+		return False
+	try:
+		generation = int(payload.get("dispatch_generation"))
+	except (TypeError, ValueError):
+		return False
+	token = _clean(payload.get("dispatch_token"))
+	if not token or generation <= 0:
+		return False
+	matches_active = generation == int(outbox.dispatch_generation or 0) and hmac.compare_digest(token, _clean(outbox.current_dispatch_token))
+	matches_proposed = generation == int(outbox.proposed_dispatch_generation or 0) and hmac.compare_digest(token, _clean(outbox.proposed_dispatch_token))
+	if not (matches_active or matches_proposed):
+		return False
+	return _delivery_suppression_reason(job) is None
 
 
 def _safe_callback_reason(value: Any, *, fallback: str | None = None) -> str | None:
@@ -648,8 +692,13 @@ def build_notification_delivery_payload(job) -> dict[str, Any]:
 		if notification_type:
 			data["notification_type"] = str(notification_type)
 	data["event"] = str(job.event or "")
+	title, body = job.title, job.body
+	if str(job.event or "") in {"aos_new_short", "aos_short_like", "aos_short_comment", "aos_short_mention", "aos_comment_reply", "aos_short_approved", "aos_short_processing_failed", "aos_short_moderation_action", "aos_short_comment_like", "aos_short_repost", "aos_short_duet", "aos_short_stitch"}:
+		data.pop("content", None)
+		data.pop("reason", None)
+		title, body = "AOS", "Open AOS to view an activity update."
 	data = _bounded_json_object(data)
-	_validate_fcm_envelope(title=job.title, body=job.body, data=data)
+	_validate_fcm_envelope(title=title, body=body, data=data)
 	return {
 		**dispatch_context,
 		"job_id": job.name,
@@ -659,8 +708,8 @@ def build_notification_delivery_payload(job) -> dict[str, Any]:
 		"channel": job.channel,
 		"user": public_account_id_for_user(job.user) or "recipient",
 		"event": job.event,
-		"title": job.title,
-		"body": job.body,
+		"title": title,
+		"body": body,
 		"data": data,
 		"options": {
 			"priority": job.priority,

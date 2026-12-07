@@ -63,7 +63,7 @@ def maintain_short_integrity(*, limit: int = 500) -> dict[str, int]:
     cutoff = add_to_date(now_datetime(), hours=-2)
 
     stale = frappe.db.sql(
-        """SELECT s.name FROM `tabAOS Short` s
+        """SELECT s.name, s.processing_generation FROM `tabAOS Short` s
              WHERE s.lifecycle_status='Processing'
                AND s.processing_status IN ('Queued','Processing','Retry Waiting')
                AND s.modified<%s
@@ -75,11 +75,25 @@ def maintain_short_integrity(*, limit: int = 500) -> dict[str, int]:
         (cutoff, limit), as_dict=True,
     )
     for row in stale:
+        # Recheck under the same Short lock used by submit/callback paths.
+        try:
+            short = frappe.get_doc("AOS Short", row.name, for_update=True)
+        except frappe.DoesNotExistError:
+            continue
+        if (short.lifecycle_status != "Processing"
+                or short.processing_status not in {"Queued", "Processing", "Retry Waiting"}
+                or int(short.processing_generation or 0) != int(row.processing_generation or 0)
+                or short.modified >= cutoff
+                or frappe.db.exists("AOS Video Processing Job", {"short": row.name,
+                    "status": ["in", ["Queued", "Processing", "Retry Waiting"]]})):
+            continue
         frappe.db.set_value(
             "AOS Short", row.name,
             {"lifecycle_status": "Failed", "processing_status": "Failed", "processing_error": "PROCESSING_JOB_MISSING"},
             update_modified=True,
         )
+        from aos.services.shorts.publication import announce_processing_failure
+        announce_processing_failure(row.name, generation=int(row.processing_generation or 0))
         result["orphan_processing_failed"] += 1
 
     deleted_jobs = frappe.db.sql(

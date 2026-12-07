@@ -540,8 +540,8 @@ def mark_moderation_job_failed(
 	job.save(ignore_permissions=True)
 
 	config = get_moderation_config()
-	if not config.fail_open:
-		_hold_target_for_review(job, error_text)
+	if not config.fail_open or job.target_doctype == "AOS Short":
+		_hold_target_for_review(job, error_text, preserve_prepublication=config.fail_open)
 
 	if not dispatch_failure:
 		mark_outbox_callback(
@@ -678,10 +678,11 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 		return
 	if int(context.get("revision") or 0) != int(short.revision or 0):
 		return
-	if str(short.lifecycle_status) == "Deleted" or str(short.moderation_status) != "Pending":
+	background = str(short.lifecycle_status) == "Published" and str(short.moderation_status) == "Background Pending"
+	prepublication = str(short.lifecycle_status) == "Pending Review" and str(short.moderation_status) == "Pending"
+	if not (background or prepublication):
 		return
-
-	was_visible = bool(context.get("was_visible"))
+	first_publication = not bool(short.posted_on)
 	automated_result = {
 		"decision": decision,
 		"reasons": [str(item)[:200] for item in reasons[:20]],
@@ -692,7 +693,7 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 	short.automated_moderation_result = json.dumps(automated_result, separators=(",", ":"))
 	short.moderation_decided_by = None
 	short.moderation_decided_at = now_datetime()
-	audit_decision = "Approved" if decision == "allow" else "Rejected" if decision == "reject" else "Pending Review"
+	audit_decision = "Approved" if decision == "allow" else "Rejected" if decision == "reject" and not background else "Pending Review"
 	frappe.get_doc({
 		"doctype": "AOS Short Moderation Decision",
 		"short": short.name,
@@ -705,6 +706,20 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 		"decided_at": now_datetime(),
 		"automated_result": json.dumps(automated_result, separators=(",", ":")),
 	}).insert(ignore_permissions=True)
+	if background:
+		# The worker records evidence; it has no ordinary enforcement authority.
+		if decision == "allow":
+			short.moderation_status = "Approved"
+			short.moderation_reason = None
+		else:
+			short.moderation_status = "Flagged"
+			short.moderation_reason = _reason_text(reasons, "Requires manual content review.")
+		short.save(ignore_permissions=True)
+		if decision != "allow":
+			from aos.services.shorts.publication import alert_review
+			alert_review(short, outcome="flagged")
+		_enqueue_short_search_index(short.name, source="short_background_moderation")
+		return
 	if decision == "allow":
 		if str(short.processing_status) not in {"Ready", "Not Required"}:
 			return
@@ -713,21 +728,19 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 		short.moderation_reason = None
 		short.posted_on = short.posted_on or now_datetime()
 		short.save(ignore_permissions=True)
-		from aos.services.shorts.mentions import notify_published_mentions
-		notify_published_mentions(short)
-		_enqueue_short_search_index(short.name, source="short_moderation_allow")
-		if not was_visible:
-			try:
-				from aos.services.notifications.service import NotificationService
-				NotificationService.notify_new_short(actor=short.owner, short_id=short.name)
-			except Exception:
-				frappe.log_error(frappe.get_traceback(), "Short moderation notification failed")
+		from aos.services.shorts.publication import announce_publication
+		announce_publication(short, first_publication=first_publication)
 	elif decision == "reject":
 		short.moderation_status = "Rejected"
 		short.lifecycle_status = "Rejected"
 		short.moderation_reason = _reason_text(reasons, "Rejected by content moderation.")
 		short.save(ignore_permissions=True)
 		_enqueue_short_search_index(short.name, source="short_moderation_reject")
+		from aos.services.notifications.service import NotificationService
+		NotificationService.notify_short_moderation_action(
+			user=short.owner, short_id=short.name, action="reject", reason=None,
+			decision_token=str(short.moderation_generation),
+		)
 	else:
 		short.moderation_status = "Pending"
 		short.lifecycle_status = "Pending Review"
@@ -736,7 +749,7 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 		_enqueue_short_search_index(short.name, source="short_moderation_review")
 
 
-def _hold_target_for_review(job, error_text: str) -> None:
+def _hold_target_for_review(job, error_text: str, *, preserve_prepublication: bool = False) -> None:
 	if job.target_doctype == "AOS Ad":
 		if frappe.db.exists("AOS Ad", job.target_name):
 			frappe.db.set_value(
@@ -751,17 +764,25 @@ def _hold_target_for_review(job, error_text: str) -> None:
 		# human decision from this generic moderation failure handler.
 		return
 	elif job.target_doctype == "AOS Short":
-		if frappe.db.exists("AOS Short", job.target_name):
+		rows = frappe.db.sql("SELECT name FROM `tabAOS Short` WHERE name=%s FOR UPDATE", (job.target_name,))
+		if rows:
 			context = _json_loads(job.context_json, {})
 			short = frappe.get_doc("AOS Short", job.target_name)
 			if (int(context.get("moderation_generation") or 0) == int(short.moderation_generation or 0)
 					and int(context.get("revision") or 0) == int(short.revision or 0)
-					and str(short.moderation_status) == "Pending"):
-				frappe.db.set_value(
-					"AOS Short", job.target_name,
-					{"lifecycle_status": "Pending Review", "moderation_status": "Pending", "moderation_reason": error_text[:1000]},
-					update_modified=True,
-				)
+					and str(short.moderation_status) in {"Pending", "Background Pending"}):
+				if str(short.lifecycle_status) == "Published" and str(short.moderation_status) == "Background Pending":
+					from aos.services.shorts.publication import alert_review
+					short.moderation_status = "Error"
+					short.moderation_reason = "Moderation service could not complete review."
+					short.save(ignore_permissions=True)
+					alert_review(short, outcome="error")
+				elif str(short.lifecycle_status) == "Pending Review" and str(short.moderation_status) == "Pending" and not preserve_prepublication:
+					frappe.db.set_value(
+						"AOS Short", job.target_name,
+						{"moderation_reason": error_text[:1000]},
+						update_modified=True,
+					)
 
 
 def _enqueue_ad_index(ad) -> None:

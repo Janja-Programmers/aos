@@ -351,7 +351,7 @@ def create_short(**kwargs):
 
 def update_short(**kwargs):
     user=_user(); _rate('update',user=user,limit=40); doc=_owned_short(kwargs.get('short_id'),user,lock=True); _check_version(doc,kwargs.get('version'))
-    if doc.lifecycle_status in {'Deleted','Rejected'}: raise ShortsConflictError('Short cannot be edited in its current state.',code='SHORTS_INVALID_STATE')
+    if doc.lifecycle_status in {'Deleted','Rejected','Hidden'}: raise ShortsConflictError('Short cannot be edited in its current state.',code='SHORTS_INVALID_STATE')
     changed=False; moderation_sensitive=False
     if 'caption' in kwargs:
         value=_normalize_caption(kwargs.get('caption'))
@@ -430,11 +430,21 @@ def update_short(**kwargs):
         if cover not in allowed: raise ShortsError('Invalid Short cover.',code='SHORTS_INVALID_REQUEST')
         if str(doc.cover_media or '')!=cover: doc.cover_media=cover; changed=True; moderation_sensitive=True
     if changed:
+        from .publication import background_publication_enabled, begin_moderation
+        if doc.lifecycle_status == 'Published' and moderation_sensitive and doc.moderation_status in {'Flagged','Error'}:
+            raise ShortsConflictError('Content edits require manual review first.', code='SHORTS_INVALID_STATE')
+        # A non-content edit must not orphan the current moderation job. Its
+        # callback is revision-bound, so replace the job for pending content.
+        requeue = doc.lifecycle_status == 'Published' and (
+            doc.moderation_status == 'Background Pending' or (moderation_sensitive and background_publication_enabled())
+        )
         doc.revision=int(doc.revision or 0)+1
-        if doc.lifecycle_status in {'Pending Review','Hidden','Failed'} or (doc.lifecycle_status=='Published' and moderation_sensitive):
+        if not requeue and (doc.lifecycle_status in {'Pending Review','Failed'} or (doc.lifecycle_status=='Published' and moderation_sensitive)):
             doc.lifecycle_status='Draft'; doc.moderation_status='Draft'; doc.moderation_reason=None; doc.moderation_generation=int(doc.moderation_generation or 0)+1
             doc.moderation_decided_by=None; doc.moderation_decided_at=None
         doc.save(ignore_permissions=True); classify_short(doc.name,source='combined')
+        if requeue:
+            begin_moderation(doc, source='short_edit', already_published=True)
     return ok('Short updated.',serialize_owner_short(doc,viewer=user))
 
 
@@ -442,7 +452,7 @@ def submit_short(**kwargs):
     user=_user(); _rate('submit',user=user,limit=15); doc=_owned_short(kwargs.get('short_id'),user,lock=True); _check_version(doc,kwargs.get('version'))
     if doc.lifecycle_status=='Published': return ok('Short is already published.',serialize_owner_short(doc,viewer=user))
     if doc.lifecycle_status=='Pending Review' and doc.moderation_status=='Pending': return ok('Short is already pending review.',serialize_owner_short(doc,viewer=user))
-    if doc.lifecycle_status in {'Deleted','Rejected'}: raise ShortsConflictError('Short cannot be submitted.',code='SHORTS_INVALID_STATE')
+    if doc.lifecycle_status in {'Deleted','Rejected','Hidden'}: raise ShortsConflictError('Short cannot be submitted.',code='SHORTS_INVALID_STATE')
     if doc.content_type=='Photo' and not frappe.db.exists('AOS Short Photo',{'short':doc.name}): raise ShortsConflictError('Photo Short is incomplete.',code='SHORTS_INVALID_STATE')
     classify_short(doc.name,source='combined')
     if doc.content_type=='Video' and doc.processing_status!='Ready':
@@ -450,13 +460,12 @@ def submit_short(**kwargs):
         job=enqueue_processing_job(short=doc,operation='Process',idempotency_key=str(kwargs.get('idempotency_key') or '').strip() or None,force_new_generation=doc.processing_status=='Failed')
         doc.reload(); return ok('Short processing queued.',{'short':serialize_owner_short(doc,viewer=user),'processing_job_id':job.name})
     _begin_moderation(doc)
-    return ok('Short submitted for review.',serialize_owner_short(doc,viewer=user))
+    return ok('Short published.' if doc.lifecycle_status == 'Published' else 'Short submitted for review.',serialize_owner_short(doc,viewer=user))
 
 
 def _begin_moderation(doc):
-    doc.lifecycle_status='Pending Review'; doc.moderation_status='Pending'; doc.moderation_generation=int(doc.moderation_generation or 0)+1; doc.moderation_reason=None; doc.save(ignore_permissions=True)
-    from aos.services.moderation_service import enqueue_short_moderation
-    enqueue_short_moderation(doc.name,source='short_submit')
+    from .publication import begin_moderation
+    begin_moderation(doc, source='short_submit')
 
 
 def delete_short(**kwargs):
@@ -481,7 +490,7 @@ def delete_short(**kwargs):
 
 def retry_processing(**kwargs):
     user=_user(); _rate('retry',user=user,limit=10); doc=_owned_short(kwargs.get('short_id'),user,lock=True)
-    if doc.content_type!='Video' or doc.processing_status!='Failed' or doc.lifecycle_status=='Deleted': raise ShortsConflictError('Short is not eligible for retry.',code='SHORTS_INVALID_STATE')
+    if doc.content_type!='Video' or doc.processing_status!='Failed' or doc.lifecycle_status in {'Deleted','Hidden','Rejected'}: raise ShortsConflictError('Short is not eligible for retry.',code='SHORTS_INVALID_STATE')
     from .processing import enqueue_processing_job
     job=enqueue_processing_job(short=doc,operation='Process',idempotency_key=str(kwargs.get('idempotency_key') or '').strip() or None,force_new_generation=True)
     return ok('Processing retry queued.',{'short_id':doc.name,'processing_job_id':job.name})
@@ -554,7 +563,7 @@ def profile_shorts(**kwargs):
                     FROM `tabAOS Short Repost` r
                     INNER JOIN `tabAOS Short` s ON s.name=r.short
                     WHERE r.user=%(owner)s AND s.lifecycle_status='Published'
-                    AND s.moderation_status='Approved'
+                    AND s.moderation_status IN ('Approved','Background Pending','Flagged','Error')
                     AND s.processing_status IN ('Ready','Not Required') {clause}
                     ORDER BY r.creation DESC,r.name DESC LIMIT %(limit)s""",
                 params, as_dict=True,
@@ -571,7 +580,7 @@ def profile_shorts(**kwargs):
             return frappe.db.sql(
                 f"""SELECT s.*, s.name AS id, s.posted_on AS posted FROM `tabAOS Short` s
                      WHERE s.owner=%(owner)s AND s.lifecycle_status='Published'
-                     AND s.moderation_status='Approved'
+                     AND s.moderation_status IN ('Approved','Background Pending','Flagged','Error')
                      AND s.processing_status IN ('Ready','Not Required') {clause}
                      ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
                 params, as_dict=True,
@@ -618,7 +627,7 @@ def get_profile_likes(**kwargs):
                   COALESCE(SUM(GREATEST(COALESCE(like_count, 0), 0)), 0) AS total_likes
              FROM `tabAOS Short`
             WHERE owner=%s AND lifecycle_status='Published'
-              AND moderation_status='Approved'
+              AND moderation_status IN ('Approved','Background Pending','Flagged','Error')
               AND processing_status IN ('Ready', 'Not Required')
               AND audience='everyone'""",
         (owner,), as_dict=True,
@@ -724,7 +733,7 @@ def search_shorts(**kwargs):
                     END AS relevance
                 FROM `tabAOS Short` s
                 WHERE s.lifecycle_status='Published'
-                  AND s.moderation_status='Approved'
+                  AND s.moderation_status IN ('Approved','Background Pending','Flagged','Error')
                   AND s.processing_status IN ('Ready','Not Required')
                   AND s.posted_on IS NOT NULL
                   {type_filter} {mode_filter}
@@ -762,7 +771,7 @@ def _candidate_rows(*,mode:str|None,viewer:str|None,pool=360):
     feedback=''
     if viewer:
         feedback='AND NOT EXISTS (SELECT 1 FROM `tabAOS Short Feedback` sf WHERE sf.short=s.name AND sf.user=%(viewer)s AND sf.feedback_type=\'not_interested\')'; params['viewer']=viewer
-    return frappe.db.sql(f'''SELECT s.* FROM `tabAOS Short` s WHERE s.lifecycle_status='Published' AND s.moderation_status='Approved' AND s.processing_status IN ('Ready','Not Required') {mode_clause} {feedback} ORDER BY s.ranking_score DESC,s.posted_on DESC,s.name DESC LIMIT %(limit)s''',params,as_dict=True)
+    return frappe.db.sql(f'''SELECT s.* FROM `tabAOS Short` s WHERE s.lifecycle_status='Published' AND s.moderation_status IN ('Approved','Background Pending','Flagged','Error') AND s.processing_status IN ('Ready','Not Required') {mode_clause} {feedback} ORDER BY s.ranking_score DESC,s.posted_on DESC,s.name DESC LIMIT %(limit)s''',params,as_dict=True)
 
 
 def _bounded_affinity(user: str) -> dict[str, Any]:
@@ -1162,7 +1171,7 @@ def feed_following(**kwargs):
         return frappe.db.sql(
             f"""SELECT s.*,s.posted_on AS posted,s.name AS id FROM `tabAOS Short` s
                 INNER JOIN `tabAOS Follow` f ON f.following_user=s.owner AND f.follower_user=%(user)s
-                WHERE s.lifecycle_status='Published' AND s.moderation_status='Approved'
+                WHERE s.lifecycle_status='Published' AND s.moderation_status IN ('Approved','Background Pending','Flagged','Error')
                 AND s.processing_status IN ('Ready','Not Required') {extra}
                 ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
             params, as_dict=True,
@@ -1187,6 +1196,13 @@ def _reaction(doctype,counter,short_id,*,add:bool):
     if doctype=='AOS Short Like' and add and changed and user!=short.owner:
         try: NotificationService.notify_short_like(user=short.owner,actor=user,short_id=short_id,event_identity=str(existing))
         except Exception: frappe.log_error(frappe.get_traceback(),'Short like notification failed')
+    if doctype == 'AOS Short Repost' and add and changed and user != short.owner:
+        from .notification_policy import engagement_notifications_enabled
+        if engagement_notifications_enabled():
+            try:
+                NotificationService.notify_short_repost(user=short.owner, actor=user, short_id=short_id)
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), 'Short repost notification failed')
     count=int(frappe.db.get_value('AOS Short',short_id,counter) or 0)
     return ok('Short reaction updated.',{'short_id':short_id,'active':bool(add),'changed':changed,'count':count})
 
@@ -1233,8 +1249,7 @@ def list_short_likes(**kwargs):
         ["name", "owner", "lifecycle_status", "processing_status", "moderation_status", "audience", "like_count"],
         as_dict=True,
     )
-    # Unlike can_view(), the batch policy also checks bilateral blocks on
-    # everyone-audience posts. Re-evaluate authorization on every page.
+    # Re-evaluate audience and bilateral block authorization on every page.
     if not short or not filter_viewable_rows([short], viewer=viewer):
         raise ShortsNotFoundError()
 
@@ -1414,14 +1429,22 @@ def _serialize_comments(rows, viewer):
 def create_comment(**kwargs):
     user=_user(); _rate('comment',user=user,limit=60); body=str(kwargs.get('comment') or '').strip(); parent=str(kwargs.get('parent_comment_id') or '').strip() or None
     if not body or len(body)>500: raise ShortsError('Invalid comment.',code='SHORTS_INVALID_REQUEST')
+    from .engagement_notifications import notify_comment_mentions
+    from .notification_policy import engagement_notifications_enabled
+
+    mentions = _account_ids(kwargs.get('mention_account_ids'))
     row=frappe.get_doc({'doctype':'AOS Short Comment','short':kwargs.get('short_id'),'user':user,'parent_comment':parent,'comment':body,'status':'active'}); row.insert(ignore_permissions=True)
+    if mentions:
+        _replace_mentions(row.short, mentions, user, comment_id=row.name, source_type='reply' if parent else 'comment')
     short_owner=frappe.db.get_value('AOS Short',row.short,'owner')
+    exact_context = engagement_notifications_enabled()
     try:
         if parent:
             parent_user=frappe.db.get_value('AOS Short Comment',parent,'user')
-            if parent_user and parent_user!=user: NotificationService.notify_comment_reply(user=parent_user,actor=user,comment_id=parent,short_id=row.short,content=body,event_identity=row.name)
-        elif short_owner and short_owner!=user: NotificationService.notify_short_comment(user=short_owner,actor=user,short_id=row.short,content=body,event_identity=row.name)
+            if parent_user and parent_user!=user: NotificationService.notify_comment_reply(user=parent_user,actor=user,comment_id=parent,short_id=row.short,content=body,event_identity=row.name,reply_id=row.name if exact_context else None)
+        elif short_owner and short_owner!=user: NotificationService.notify_short_comment(user=short_owner,actor=user,short_id=row.short,content=body,event_identity=row.name,comment_id=row.name if exact_context else None)
     except Exception: frappe.log_error(frappe.get_traceback(),'Short comment notification failed')
+    notify_comment_mentions(row, mentions)
     return ok('Comment created.',_serialize_comments([row],user)[0])
 
 
@@ -1461,7 +1484,7 @@ def _comment_reaction(comment_id, *, kind, add):
     user = _user()
     # Share one budget across all four actions, including existing clients.
     _rate("comment_like", user=user, limit=120)
-    authorized_comment(comment_id, user, lock=True)
+    comment = authorized_comment(comment_id, user, lock=True)
     target, opposite = (LIKE, DISLIKE) if kind == "like" else (DISLIKE, LIKE)
     existing = reaction_name(target, comment_id, user)
     other = reaction_name(opposite, comment_id, user)
@@ -1476,6 +1499,16 @@ def _comment_reaction(comment_id, *, kind, add):
     elif existing:
         delete_reaction(target, existing, comment_id, user)
         changed = True
+    if kind == "like" and add and not existing:
+        from .notification_policy import engagement_notifications_enabled
+        if engagement_notifications_enabled() and comment.user != user:
+            try:
+                NotificationService.notify_comment_like(
+                    user=comment.user, actor=user, short_id=comment.short, comment_id=comment_id,
+                    is_reply=bool(comment.parent_comment),
+                )
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "Short comment like notification failed")
     # Report the actual final state, including an untouched opposite reaction.
     liked = bool(reaction_name(LIKE, comment_id, user))
     disliked = bool(reaction_name(DISLIKE, comment_id, user))
@@ -1614,7 +1647,7 @@ def _relation_feed(kind, value, kwargs):
             f"""SELECT s.*,s.posted_on AS posted,s.name AS id FROM `tabAOS Short` s
                 INNER JOIN `tab{join[0]}` x ON x.short=s.name
                 WHERE x.{join[1]}=%(value)s AND s.lifecycle_status='Published'
-                  AND s.moderation_status='Approved' AND s.processing_status IN ('Ready','Not Required')
+                  AND s.moderation_status IN ('Approved','Background Pending','Flagged','Error') AND s.processing_status IN ('Ready','Not Required')
                   {clause} ORDER BY s.posted_on DESC,s.name DESC LIMIT %(limit)s""",
             params, as_dict=True,
         )

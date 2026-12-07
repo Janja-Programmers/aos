@@ -111,6 +111,7 @@ def publish_created_after_commit(*, user: str, notification_id: str) -> None:
             user=user,
             notification_type=str(row.get("type") or ""),
             actor=str(row.get("actor") or "").strip() or None,
+            payload=row.get("payload"),
         )
         if reason:
             notification_log(
@@ -172,5 +173,19 @@ def publish_state_after_commit(
         if safe_deleted_count is not None:
             message["deleted_count"] = safe_deleted_count
         _publish(user=user, message=message)
+
+    _after_commit(_callback)
+
+
+def publish_group_state_after_commit(*, user: str, action: Literal["read", "deleted"], notification_id: str) -> None:
+    """A grouped mutation changes multiple rows; clients must refetch both modes.
+
+    Keep the version-1 representative event for older clients, and emit a single
+    private invalidation hint rather than an unbounded event storm.
+    """
+    publish_state_after_commit(user=user, action=action, notification_id=notification_id)
+
+    def _callback() -> None:
+        frappe.publish_realtime(event="aos_notification_center_refresh", message={"version": 1}, user=user)
 
     _after_commit(_callback)

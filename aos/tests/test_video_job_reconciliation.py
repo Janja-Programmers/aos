@@ -54,6 +54,7 @@ class TestVideoJobReconciliation(TestCase):
             patch.object(recovery, "query_companion_job_status", side_effect=state if isinstance(state, Exception) else None, return_value=state) as status,
             patch.object(recovery, "_source_preflight", return_value=available) as preflight,
             patch.object(recovery, "now_datetime", return_value=NOW),
+            patch("aos.services.shorts.publication.announce_processing_failure"),
         ):
             outcome = recovery.reconcile_abandoned_video_job("outbox")
         db.commit.assert_not_called()

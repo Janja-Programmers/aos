@@ -20,7 +20,7 @@ ENDPOINT_SPECS={
 "save_short":S({"short_id"},("short_id",SHORT_ID_RE)),"unsave_short":S({"short_id"},("short_id",SHORT_ID_RE)),"saved_shorts":S({"limit","cursor"}),"liked_shorts":S({"limit","cursor"}),"reposted_shorts":S({"limit","cursor"}),
 "repost_short":S({"short_id","note"},("short_id",SHORT_ID_RE)),"undo_repost_short":S({"short_id"},("short_id",SHORT_ID_RE)),
 "not_interested":S({"short_id"},("short_id",SHORT_ID_RE)),
-"create_comment":S({"short_id","comment","parent_comment_id"},("short_id",SHORT_ID_RE),("parent_comment_id",COMMENT_ID_RE)),"delete_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"list_comments":S({"short_id","limit","cursor"},("short_id",SHORT_ID_RE)),"list_comment_replies":S({"comment_id","limit","cursor"},("comment_id",COMMENT_ID_RE)),"like_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"unlike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),
+"create_comment":S({"short_id","comment","parent_comment_id","mention_account_ids"},("short_id",SHORT_ID_RE),("parent_comment_id",COMMENT_ID_RE)),"delete_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"list_comments":S({"short_id","limit","cursor"},("short_id",SHORT_ID_RE)),"list_comment_replies":S({"comment_id","limit","cursor"},("comment_id",COMMENT_ID_RE)),"like_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"unlike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),
 "dislike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"undislike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),
 "list_comment_likes":S({"comment_id","limit","cursor"},("comment_id",COMMENT_ID_RE)),
 "record_events":S({"events","session_id"}),"record_share":S({"short_id","event_id","channel"},("short_id",SHORT_ID_RE)),

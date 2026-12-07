@@ -324,8 +324,7 @@ class TestNotificationProductionSourceGuards(unittest.TestCase):
         self.assertIn("CATEGORY_TYPES", notification_api)
         self.assertIn("NotificationService.notify_short_mention", mention_producer)
         self.assertIn("can_view(short, viewer=target)", mention_producer)
-        self.assertIn("Published", mention_producer)
-        self.assertIn("Approved", mention_producer)
+        self.assertIn("distribution_eligible(short)", mention_producer)
 
     def test_account_deletion_cancels_delivery_revokes_access_and_defers_private_purge(self):
         tombstone = _source("aos/services/account_deletion_service.py")

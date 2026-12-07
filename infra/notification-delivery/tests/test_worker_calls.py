@@ -288,3 +288,90 @@ def test_mixed_registration_tokens_and_fids_use_the_matching_firebase_target_fie
 	assert fid_message.fids == ["firebase-installation-id"]
 	assert not hasattr(fid_message, "tokens")
 	assert [row["registration_kind"] for row in result["provider_responses"]] == ["token", "fid"]
+
+
+def test_short_push_rechecks_authorization_and_minimizes_queued_payload(monkeypatch):
+	fake_messaging = _FakeMessaging()
+	monkeypatch.setattr(worker, "messaging", fake_messaging)
+	monkeypatch.setattr(worker, "get_settings", _settings)
+	monkeypatch.setattr(worker, "_init_firebase", lambda: None)
+	payload = {
+		"event": "aos_short_comment",
+		"delivery_kind": "persistent",
+		"title": "New Comment",
+		"body": "Sensitive comment text",
+		"data": {
+			"event": "aos_short_comment",
+			"content": "Sensitive comment text",
+			"short_id": "SHR-EXAMPLE",
+		},
+		"tokens": [{"token": "synthetic-token", "registration_kind": "token", "device_type": "android"}],
+	}
+	monkeypatch.setattr(worker, "_authorize_short_push", lambda _payload: False)
+	assert worker._send_push(payload)["status"] == "skipped"
+	assert not fake_messaging.sent
+	monkeypatch.setattr(worker, "_authorize_short_push", lambda _payload: True)
+	assert worker._send_push(payload)["status"] == "delivered"
+	assert len(fake_messaging.sent) == 1
+	message = fake_messaging.sent[0]
+	assert message.notification.title == "AOS"
+	assert message.notification.body == "Open AOS to view an activity update."
+	assert "content" not in message.data
+	assert message.data["short_id"] == "SHR-EXAMPLE"
+
+
+def test_short_authorization_requires_explicit_signed_response(monkeypatch):
+	class Response:
+		def raise_for_status(self):
+			return None
+
+		def json(self):
+			return {"message": {"ok": True, "data": {"allowed": False}}}
+
+	def callback(url, payload):
+		assert url == "https://callback.invalid/notification"
+		assert payload["operation"] == "authorize_short_delivery"
+		assert payload["dispatch_generation"] == 1
+		return Response()
+
+	monkeypatch.setattr(worker, "_callback", callback)
+	payload = {"callback_url": "https://callback.invalid/notification", "dispatch_generation": 1}
+	assert worker._authorize_short_push(payload) is False
+	monkeypatch.setattr(worker, "_callback", lambda *_args: None)
+	with pytest.raises(worker.RetryableWorkError):
+		worker._authorize_short_push(payload)
+
+
+@pytest.mark.parametrize(
+	"event",
+	[
+		"aos_short_approved",
+		"aos_short_processing_failed",
+		"aos_short_moderation_action",
+		"aos_short_comment_like",
+		"aos_short_repost",
+		"aos_short_duet",
+		"aos_short_stitch",
+	],
+)
+def test_short_lifecycle_push_rechecks_owner_and_redacts_reason(monkeypatch, event):
+	fake_messaging = _FakeMessaging()
+	monkeypatch.setattr(worker, "messaging", fake_messaging)
+	monkeypatch.setattr(worker, "get_settings", _settings)
+	monkeypatch.setattr(worker, "_init_firebase", lambda: None)
+	payload = {
+		"event": event,
+		"delivery_kind": "persistent",
+		"title": "Private status",
+		"body": "Private reason",
+		"data": {"event": event, "short_id": "SHR-EXAMPLE", "reason": "Private reason"},
+		"tokens": [{"token": "synthetic-token", "registration_kind": "token", "device_type": "android"}],
+	}
+	monkeypatch.setattr(worker, "_authorize_short_push", lambda _payload: False)
+	assert worker._send_push(payload)["status"] == "skipped"
+	assert not fake_messaging.sent
+	monkeypatch.setattr(worker, "_authorize_short_push", lambda _payload: True)
+	assert worker._send_push(payload)["status"] == "delivered"
+	assert len(fake_messaging.sent) == 1
+	assert fake_messaging.sent[0].notification.title == "AOS"
+	assert "reason" not in fake_messaging.sent[0].data

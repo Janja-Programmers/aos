@@ -1,0 +1,134 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:short_id",
+ "creation": "2026-12-07 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "short_id",
+  "creator",
+  "status",
+  "through_creation",
+  "cursor_creation",
+  "cursor_name",
+  "next_run_at",
+  "attempt_count",
+  "scanned_count",
+  "accepted_count",
+  "suppressed_count",
+  "last_error",
+  "completed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "short_id",
+   "fieldtype": "Data",
+   "label": "Short Id",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "creator",
+   "fieldtype": "Data",
+   "label": "Creator",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "options": "Queued\nCompleted\nCancelled\nFailed",
+   "default": "Queued",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "through_creation",
+   "fieldtype": "Datetime",
+   "label": "Through Creation",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cursor_creation",
+   "fieldtype": "Datetime",
+   "label": "Cursor Creation",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cursor_name",
+   "fieldtype": "Data",
+   "label": "Cursor Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_run_at",
+   "fieldtype": "Datetime",
+   "label": "Next Run At",
+   "read_only": 1,
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "attempt_count",
+   "fieldtype": "Int",
+   "label": "Attempt Count",
+   "read_only": 1,
+   "default": 0
+  },
+  {
+   "fieldname": "scanned_count",
+   "fieldtype": "Int",
+   "label": "Scanned Count",
+   "read_only": 1,
+   "default": 0
+  },
+  {
+   "fieldname": "accepted_count",
+   "fieldtype": "Int",
+   "label": "Accepted Count",
+   "read_only": 1,
+   "default": 0
+  },
+  {
+   "fieldname": "suppressed_count",
+   "fieldtype": "Int",
+   "label": "Suppressed Count",
+   "read_only": 1,
+   "default": 0
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Data",
+   "label": "Last Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-07 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "AOS",
+ "name": "AOS Short Notification Fanout",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "next_run_at",
+ "sort_order": "ASC",
+ "states": []
+}

@@ -12,6 +12,7 @@ from aos.api.shared.public_errors import safe_exception_message
 from aos.api.shared.responses import fail, ok
 from aos.services.notifications.delivery import (
     NotificationDeliveryError,
+    authorize_short_notification_delivery,
     get_notification_delivery_config,
     handle_notification_delivery_callback,
     verify_signature,
@@ -84,6 +85,13 @@ def handle_delivery_callback_impl(**kwargs):
             signature_header=SIGNATURE_HEADER,
             verify_signature=verify_signature,
         )
+        if payload.get("operation") == "authorize_short_delivery":
+            fields = {"operation", "job_id", "idempotency_key", "dispatch_id", "dispatch_generation", "dispatch_token"}
+            if set(payload) != fields:
+                raise NotificationDeliveryError("Invalid notification authorization request")
+            # Same timestamped HMAC boundary as terminal callbacks, but no
+            # callback correlation state or durable job mutation is performed.
+            return ok("Notification authorization checked.", data={"allowed": authorize_short_notification_delivery(payload)})
         _validate_callback_shape(payload)
     except CallbackSecurityError as exc:
         return _security_failure(exc)

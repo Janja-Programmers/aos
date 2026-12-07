@@ -191,6 +191,8 @@ def _finish(job: Any, outbox: Any, short: Any, now: Any, *, error: str, cancelle
             "lifecycle_status": "Failed", "processing_status": "Failed",
             "processing_error": error,
         })
+        from aos.services.shorts.publication import announce_processing_failure
+        announce_processing_failure(short.name, generation=_number(job.generation))
     return "cancelled" if cancelled else "failed"
 
 

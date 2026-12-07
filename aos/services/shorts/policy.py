@@ -12,10 +12,9 @@ import frappe
 from aos.services.social.repository import SocialRepository
 from aos.services.social.serializers import relationship_map
 
-from .constants import REUSE_SEGMENT, REUSE_SIDE_BY_SIDE
+from .constants import PUBLISHED_MODERATION_STATES, REUSE_SEGMENT, REUSE_SIDE_BY_SIDE
 
 _PUBLIC_LIFECYCLE = "Published"
-_PUBLIC_MODERATION = "Approved"
 _READY_PROCESSING = {"Ready", "Not Required"}
 
 
@@ -35,7 +34,7 @@ def technically_ready(short: Any) -> bool:
 def distribution_eligible(short: Any) -> bool:
     return (
         str(_get(short, "lifecycle_status") or "") == _PUBLIC_LIFECYCLE
-        and str(_get(short, "moderation_status") or "") == _PUBLIC_MODERATION
+        and str(_get(short, "moderation_status") or "") in PUBLISHED_MODERATION_STATES
         and technically_ready(short)
     )
 
@@ -59,13 +58,15 @@ def can_view(short: Any, *, viewer: str | None) -> bool:
     if not distribution_eligible(short) or not creator_is_available(owner):
         return False
     audience = str(_get(short, "audience") or "everyone")
-    if audience == "everyone":
-        return True
-    if not viewer or audience == "only_me":
+    if not viewer:
+        return audience == "everyone"
+    if audience == "only_me":
         return False
     rel = relationship_map(repository=SocialRepository(), viewer=viewer, targets=[owner]).get(owner) or {}
     if rel.get("is_blocked"):
         return False
+    if audience == "everyone":
+        return True
     if audience == "followers":
         return bool(rel.get("is_following"))
     if audience == "friends":

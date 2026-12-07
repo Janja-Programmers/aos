@@ -53,7 +53,7 @@ class TestShortsHardenedContract(TestCase):
         self.assertIn("distributable=True", body)
         self.assertNotIn("serialize_owner_short", body)
         self.assertIn("lifecycle_status='Published'", body)
-        self.assertIn("moderation_status='Approved'", body)
+        self.assertIn("moderation_status IN ('Approved','Background Pending','Flagged','Error')", body)
         self.assertIn("processing_status IN ('Ready','Not Required')", body)
 
     def test_public_profile_likes_has_a_short_owned_read_only_contract(self):
@@ -65,7 +65,7 @@ class TestShortsHardenedContract(TestCase):
         for predicate in (
             "resolve_account_reference(account_id)", "creator_is_available(owner)",
             "relationship_map(", "is_blocked", "SUM(GREATEST(COALESCE(like_count, 0), 0))",
-            "lifecycle_status='Published'", "moderation_status='Approved'",
+            "lifecycle_status='Published'", "moderation_status IN ('Approved','Background Pending','Flagged','Error')",
             "processing_status IN ('Ready', 'Not Required')", "audience='everyone'",
         ):
             self.assertIn(predicate, body)

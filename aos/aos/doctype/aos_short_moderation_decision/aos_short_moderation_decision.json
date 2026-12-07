@@ -13,7 +13,8 @@
   "decision_source",
   "decided_by",
   "decided_at",
-  "automated_result"
+  "automated_result",
+  "transition_context"
  ],
  "fields": [
   {
@@ -77,6 +78,12 @@
    "fieldname": "automated_result",
    "fieldtype": "JSON",
    "label": "Automated Result"
+  },
+  {
+   "fieldname": "transition_context",
+   "fieldtype": "JSON",
+   "label": "Transition Context",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
@@ -89,16 +96,12 @@
  "owner": "Administrator",
  "permissions": [
   {
-   "create": 1,
-   "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "System Manager",
-   "share": 1,
-   "write": 1
+   "role": "System Manager"
   }
  ],
  "row_format": "Dynamic",

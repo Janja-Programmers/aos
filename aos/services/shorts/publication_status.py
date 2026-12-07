@@ -36,7 +36,7 @@ def publication_status(short: Any, *, viewer: str) -> dict[str, Any]:
         "id": short.name,
         "lifecycle_status": lifecycle,
         "processing_status": processing,
-        "moderation_status": str(short.moderation_status),
+        "moderation_status": "Pending" if short.moderation_status in {"Background Pending", "Flagged", "Error"} else str(short.moderation_status),
         "stage": "status_only",
         "progress": None,
     }
