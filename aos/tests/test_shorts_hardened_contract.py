@@ -84,6 +84,23 @@ class TestShortsHardenedContract(TestCase):
         options = {kw.arg: ast.literal_eval(kw.value) for kw in decorator.keywords}
         self.assertEqual(options, {"methods": ["GET"]})
 
+    def test_comment_reaction_endpoints_are_explicit_private_and_authenticated(self):
+        from aos.services.shorts.endpoints import MUTATING_ENDPOINTS
+        from aos.services.shorts.identity import COMMENT_ID_RE
+
+        tree = ast.parse((ROOT / "aos/api/v1/shorts/__init__.py").read_text())
+        for name in ("like_comment", "unlike_comment", "dislike_comment", "undislike_comment", "list_comment_likes"):
+            with self.subTest(endpoint=name):
+                spec = ENDPOINT_SPECS[name]
+                is_list = name == "list_comment_likes"
+                self.assertEqual(spec.fields, frozenset({"comment_id", "limit", "cursor"} if is_list else {"comment_id"}))
+                self.assertEqual(spec.id_fields, (("comment_id", COMMENT_ID_RE),))
+                self.assertEqual(name in MUTATING_ENDPOINTS, not is_list)
+                node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+                options = {kw.arg: ast.literal_eval(kw.value) for kw in node.decorator_list[0].keywords}
+                self.assertEqual(options, {"methods": ["GET" if is_list else "POST"]})
+        self.assertNotIn("list_comment_dislikes", ENDPOINT_SPECS)
+
     def test_media_purposes_cover_native_photo_and_derived_video_assets(self):
         for purpose in (
             "short_video_raw", "short_photo", "short_video_playback", "short_video_manifest",

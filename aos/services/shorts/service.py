@@ -1203,12 +1203,8 @@ def undo_repost_short(**kw): return _reaction('AOS Short Repost','repost_count',
 
 def list_short_likes(**kwargs):
     """Read current likes for one visible Short, without exposing internal identities."""
-    from datetime import datetime
-
     from aos.services.accounts.identity import normalize_public_account_id
-    from aos.services.social.serializers import relationship_map
 
-    from .errors import ShortsCursorError
     from .identity import normalize_short_id
 
     viewer = _user()
@@ -1242,16 +1238,34 @@ def list_short_likes(**kwargs):
     if not short or not filter_viewable_rows([short], viewer=viewer):
         raise ShortsNotFoundError()
 
-    scope = f"short_likes:{short_id}:{viewer_account}"
+    return ok("Short likes loaded.", _list_likes_page(
+        kwargs, viewer=viewer, viewer_account=viewer_account, target_id=short_id,
+        doctype="AOS Short Like", target_field="short", scope_prefix="short_likes",
+        like_count=short.get("like_count"), limit=limit,
+    ))
+
+
+def _list_likes_page(kwargs, *, viewer, viewer_account, target_id, doctype, target_field, scope_prefix, like_count, limit):
+    from datetime import datetime
+
+    from aos.services.accounts.identity import normalize_public_account_id
+    from aos.services.social.serializers import relationship_map
+
+    from .errors import ShortsCursorError
+
+    if (doctype, target_field) not in {("AOS Short Like", "short"), ("AOS Short Comment Like", "comment")}:
+        raise ValueError("Unsupported likes collection")
+    scope = f"{scope_prefix}:{target_id}:{viewer_account}"
     raw_cursor = kwargs.get("cursor")
-    params = {"short": short_id, "viewer": viewer, "limit": limit + 1}
+    params = {"target": target_id, "viewer": viewer, "limit": limit + 1}
     clause = ""
     if raw_cursor not in (None, ""):
-        if not isinstance(raw_cursor, str) or len(raw_cursor) > 700:
+        if not isinstance(raw_cursor, str) or len(raw_cursor) > 700 or not re.fullmatch(r"[A-Za-z0-9_-]+", raw_cursor):
             raise ShortsCursorError()
         position = decode_cursor(raw_cursor)
         if (
-            set(position) != {"scope", "created", "id"}
+            encode_cursor(position) != raw_cursor
+            or set(position) != {"scope", "created", "id"}
             or position.get("scope") != scope
             or not isinstance(position.get("created"), str)
             or not isinstance(position.get("id"), str)
@@ -1269,14 +1283,14 @@ def list_short_likes(**kwargs):
         clause = "AND (l.creation < %(created)s OR (l.creation = %(created)s AND l.name < %(id)s))"
 
     # Filter unavailable accounts and both directions of blocks before LIMIT.
-    # The existing (short, creation) index supports this keyset access pattern.
+    # The Short and Comment Like keyset indexes support this access pattern.
     rows = frappe.db.sql(
         f"""SELECT l.name AS id, l.creation AS created, l.user,
                    COALESCE(p.is_verified, 0) AS is_verified
-            FROM `tabAOS Short Like` l
+            FROM `tab{doctype}` l
             INNER JOIN `tabUser` u ON u.name = l.user
             INNER JOIN `tabAOS Profile` p ON p.user = l.user
-            WHERE l.short = %(short)s AND u.enabled = 1
+            WHERE l.{target_field} = %(target)s AND u.enabled = 1
               AND COALESCE(NULLIF(p.account_status, ''), 'Active') = 'Active'
               AND NOT EXISTS (
                   SELECT 1 FROM `tabAOS User Block` b
@@ -1323,12 +1337,12 @@ def list_short_likes(**kwargs):
         encode_cursor({"scope": scope, "created": str(page[-1]["created"]), "id": page[-1]["id"]})
         if len(rows) > limit and page else None
     )
-    return ok("Short likes loaded.", {
-        "short_id": short_id,
-        "like_count": max(0, int(short.get("like_count") or 0)),
+    return {
+        f"{target_field}_id": target_id,
+        "like_count": max(0, int(like_count or 0)),
         "items": items,
         "next_cursor": next_cursor,
-    })
+    }
 
 
 def _user_collection(doctype: str, kwargs: dict, *, label: str):
@@ -1377,10 +1391,24 @@ def not_interested(**kwargs):
     return ok('Feedback recorded.',{'short_id':sid,'feedback':'not_interested'})
 
 
-def _serialize_comments(rows,viewer):
-    users=sorted({str(r.user) for r in rows}); ids=serialize_internal_identity_map(users); comment_ids=[str(r.name) for r in rows]; liked=set()
-    if viewer and viewer!='Guest': liked={str(x.comment) for x in frappe.get_all('AOS Short Comment Like',filters={'user':viewer,'comment':['in',comment_ids]},fields=['comment'],limit=max(1,len(comment_ids)))}
-    return [{'id':r.name,'short_id':r.short,'comment':r.comment,'parent_comment_id':r.parent_comment or None,'root_comment_id':r.root_comment or None,'reply_count':int(r.reply_count or 0),'like_count':int(r.like_count or 0),'liked':r.name in liked,'created_at':r.creation,'author':{'account_id':ids.get(str(r.user),{}).get('account_id'),'display_name':ids.get(str(r.user),{}).get('display_name') or 'AOS User','avatar':ids.get(str(r.user),{}).get('avatar')}} for r in rows]
+def _serialize_comments(rows, viewer):
+    users = sorted({str(r.user) for r in rows})
+    ids = serialize_internal_identity_map(users)
+    comment_ids = [str(r.name) for r in rows]
+    liked, disliked = set(), set()
+    if comment_ids and viewer and viewer != "Guest":
+        filters = {"user": viewer, "comment": ["in", comment_ids]}
+        liked = {str(r.comment) for r in frappe.get_all("AOS Short Comment Like", filters=filters, fields=["comment"], limit=len(comment_ids))}
+        disliked = {str(r.comment) for r in frappe.get_all("AOS Short Comment Dislike", filters=filters, fields=["comment"], limit=len(comment_ids))}
+    return [{
+        "id": r.name, "short_id": r.short, "comment": r.comment,
+        "parent_comment_id": r.parent_comment or None, "root_comment_id": r.root_comment or None,
+        "reply_count": int(r.reply_count or 0), "like_count": int(r.like_count or 0),
+        "liked": r.name in liked, "disliked": r.name in disliked, "created_at": r.creation,
+        "author": {"account_id": ids.get(str(r.user), {}).get("account_id"),
+                   "display_name": ids.get(str(r.user), {}).get("display_name") or "AOS User",
+                   "avatar": ids.get(str(r.user), {}).get("avatar")},
+    } for r in rows]
 
 
 def create_comment(**kwargs):
@@ -1406,7 +1434,7 @@ def delete_comment(**kwargs):
 
 def list_comments(**kwargs):
     viewer=_user(required=False); user=None if viewer=='Guest' else viewer; _rate('comment_list',user=user,limit=180); sid=kwargs.get('short_id'); short=frappe.db.get_value('AOS Short',sid,['name','owner','lifecycle_status','processing_status','moderation_status','audience'],as_dict=True)
-    if not short or not can_view(short,viewer=user): raise ShortsNotFoundError()
+    if not short or not filter_viewable_rows([short], viewer=user): raise ShortsNotFoundError()
     limit=_limit(kwargs.get('limit')); cur=decode_cursor(kwargs.get('cursor')); params={'short':sid,'limit':limit+1}; clause=''
     if cur.get('created') and cur.get('id'): clause='AND (creation < %(created)s OR (creation=%(created)s AND name < %(id)s))'; params.update({'created':cur['created'],'id':cur['id']})
     rows=frappe.db.sql(f'''SELECT * FROM `tabAOS Short Comment` WHERE short=%(short)s AND status='active' AND parent_comment IS NULL {clause} ORDER BY creation DESC,name DESC LIMIT %(limit)s''',params,as_dict=True); more=len(rows)>limit; page=rows[:limit]; nxt=encode_cursor({'created':str(page[-1].creation),'id':page[-1].name}) if more and page else None
@@ -1420,24 +1448,79 @@ def list_comment_replies(**kwargs):
     root_row=frappe.db.get_value('AOS Short Comment',root_id,['name','short','status'],as_dict=True)
     if not root_row or root_row.status!='active': raise ShortsNotFoundError('Comment unavailable.')
     short=frappe.db.get_value('AOS Short',root_row.short,['name','owner','lifecycle_status','processing_status','moderation_status','audience'],as_dict=True)
-    if not short or not can_view(short,viewer=user): raise ShortsNotFoundError()
+    if not short or not filter_viewable_rows([short], viewer=user): raise ShortsNotFoundError()
     limit=_limit(kwargs.get('limit')); cur=decode_cursor(kwargs.get('cursor')); params={'short':root_row.short,'root':root_id,'limit':limit+1}; clause=''
     if cur.get('created') and cur.get('id'): clause='AND (creation > %(created)s OR (creation=%(created)s AND name > %(id)s))'; params.update({'created':cur['created'],'id':cur['id']})
     rows=frappe.db.sql(f'''SELECT * FROM `tabAOS Short Comment` WHERE short=%(short)s AND root_comment=%(root)s AND name<>%(root)s AND status='active' {clause} ORDER BY creation ASC,name ASC LIMIT %(limit)s''',params,as_dict=True); more=len(rows)>limit; page=rows[:limit]; nxt=encode_cursor({'created':str(page[-1].creation),'id':page[-1].name}) if more and page else None
     return ok('Comment replies loaded.',{'root_comment_id':root_id,'items':_serialize_comments(page,user),'next_cursor':nxt})
 
 
-def _comment_like(comment_id,add):
-    user=_user(); _rate('comment_like',user=user,limit=120); existing=frappe.db.get_value('AOS Short Comment Like',{'comment':comment_id,'user':user},'name'); changed=False
-    if add and not existing:
-        try: row=frappe.get_doc({'doctype':'AOS Short Comment Like','comment':comment_id,'user':user}); row.insert(ignore_permissions=True); changed=True
-        except Exception:
-            if not frappe.db.exists('AOS Short Comment Like',{'comment':comment_id,'user':user}): raise
-    elif not add and existing: changed=_delete_once('AOS Short Comment Like',{'comment':comment_id,'user':user})
-    count=int(frappe.db.get_value('AOS Short Comment',comment_id,'like_count') or 0)
-    return ok('Comment reaction updated.',{'comment_id':comment_id,'liked':add,'changed':changed,'like_count':count})
-def like_comment(**kw): return _comment_like(str(kw.get('comment_id') or ''),True)
-def unlike_comment(**kw): return _comment_like(str(kw.get('comment_id') or ''),False)
+def _comment_reaction(comment_id, *, kind, add):
+    from .comment_reactions import DISLIKE, LIKE, authorized_comment, delete_reaction, reaction_name
+
+    user = _user()
+    # Share one budget across all four actions, including existing clients.
+    _rate("comment_like", user=user, limit=120)
+    authorized_comment(comment_id, user, lock=True)
+    target, opposite = (LIKE, DISLIKE) if kind == "like" else (DISLIKE, LIKE)
+    existing = reaction_name(target, comment_id, user)
+    other = reaction_name(opposite, comment_id, user)
+    changed = False
+    if add:
+        if other:
+            delete_reaction(opposite, other, comment_id, user)
+            changed = True
+        if not existing:
+            frappe.get_doc({"doctype": target, "comment": comment_id, "user": user}).insert(ignore_permissions=True)
+            changed = True
+    elif existing:
+        delete_reaction(target, existing, comment_id, user)
+        changed = True
+    # Report the actual final state, including an untouched opposite reaction.
+    liked = bool(reaction_name(LIKE, comment_id, user))
+    disliked = bool(reaction_name(DISLIKE, comment_id, user))
+    count = frappe.db.sql("SELECT like_count FROM `tabAOS Short Comment` WHERE name=%s FOR UPDATE", (comment_id,))[0][0]
+    return ok("Comment reaction updated.", {
+        "comment_id": comment_id, "liked": liked, "disliked": disliked,
+        "changed": changed, "like_count": max(0, int(count or 0)),
+    })
+
+
+def like_comment(**kw):
+    return _comment_reaction(str(kw.get("comment_id") or ""), kind="like", add=True)
+
+
+def unlike_comment(**kw):
+    return _comment_reaction(str(kw.get("comment_id") or ""), kind="like", add=False)
+
+
+def dislike_comment(**kw):
+    return _comment_reaction(str(kw.get("comment_id") or ""), kind="dislike", add=True)
+
+
+def undislike_comment(**kw):
+    return _comment_reaction(str(kw.get("comment_id") or ""), kind="dislike", add=False)
+
+
+def list_comment_likes(**kwargs):
+    from .comment_reactions import active_account, authorized_comment
+
+    viewer = _user()
+    _rate("comment_likes_list", user=viewer, limit=90)
+    raw_limit = kwargs.get("limit")
+    if raw_limit not in (None, "") and (
+        type(raw_limit) is not int and not (isinstance(raw_limit, str) and raw_limit.isascii() and raw_limit.isdigit())
+        or raw_limit in (0, "0")
+    ):
+        raise ShortsError("Invalid limit.")
+    limit = _limit(raw_limit)
+    comment_id = str(kwargs.get("comment_id") or "")
+    comment = authorized_comment(comment_id, viewer)
+    return ok("Comment likes loaded.", _list_likes_page(
+        kwargs, viewer=viewer, viewer_account=active_account(viewer), target_id=comment_id,
+        doctype="AOS Short Comment Like", target_field="comment", scope_prefix="comment_likes",
+        like_count=comment.like_count, limit=limit,
+    ))
 
 
 def record_events(**kwargs):

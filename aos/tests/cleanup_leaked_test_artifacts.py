@@ -106,6 +106,7 @@ def cleanup_leaked_test_artifacts(confirm: str | None = None) -> dict[str, Any]:
         short_tuple = tuple(shorts)
         comments = _names("AOS Short Comment", {"short": ["in", short_tuple]})
         if comments:
+            frappe.db.sql("DELETE FROM `tabAOS Short Comment Dislike` WHERE comment IN %s", (tuple(comments),))
             frappe.db.sql("DELETE FROM `tabAOS Short Comment Like` WHERE comment IN %s", (tuple(comments),))
         sounds = _names("AOS Sound", {"created_from_short": ["in", short_tuple]})
         for doctype in _SHORT_RELATIONS:
@@ -143,6 +144,7 @@ def cleanup_leaked_test_artifacts(confirm: str | None = None) -> dict[str, Any]:
     if users:
         user_tuple = tuple(users)
         for table, predicate in (
+            ("AOS Short Comment Dislike", "user IN %s"),
             ("AOS Short Comment Like", "user IN %s"),
             ("AOS Short Comment", "user IN %s"),
             ("AOS Short Like", "user IN %s"),

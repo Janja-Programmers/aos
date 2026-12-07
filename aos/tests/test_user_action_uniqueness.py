@@ -36,9 +36,9 @@ class TestUserActionUniqueness(AOSFeatureTestMixin, FrappeTestCase):
     def test_unique_indexes_exist(self):
         # Schema checks do not install DDL or commit transaction-local fixtures.
         indexes = [item for item in (*SHORTS_INDEXES, *LIVE_INDEXES) if item[3] and item[1] in {
-            "uq_short_comment_like", "uq_live_active_session", "uq_short_view_identity_day",
+            "uq_short_comment_like", "uq_short_comment_dislike", "uq_live_active_session", "uq_short_view_identity_day",
         }]
-        self.assertEqual(len(indexes), 3)
+        self.assertEqual(len(indexes), 4)
         for doctype, name, _columns, _unique in indexes:
             with self.subTest(index=name):
                 self.assertTrue(self._unique_index_exists(doctype=doctype, constraint_name=name), name)

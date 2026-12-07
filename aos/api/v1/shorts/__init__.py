@@ -164,6 +164,21 @@ def unlike_comment(**kwargs):
     """Execute the canonical Shorts `unlike_comment` client operation."""
     return _call("unlike_comment", kwargs)
 
+@frappe.whitelist(methods=['POST'])
+def dislike_comment(**kwargs):
+    """Execute the canonical Shorts `dislike_comment` client operation."""
+    return _call("dislike_comment", kwargs)
+
+@frappe.whitelist(methods=['POST'])
+def undislike_comment(**kwargs):
+    """Execute the canonical Shorts `undislike_comment` client operation."""
+    return _call("undislike_comment", kwargs)
+
+@frappe.whitelist(methods=['GET'])
+def list_comment_likes(**kwargs):
+    """Execute the canonical Shorts `list_comment_likes` client operation."""
+    return _call("list_comment_likes", kwargs)
+
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 def record_events(**kwargs):
     """Execute the canonical Shorts `record_events` client operation."""

@@ -49,6 +49,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `create_side_by_side_draft` | POST | Session required | Client |
 | `delete_comment` | POST | Session required | Client |
 | `delete_short` | POST | Session required | Client |
+| `dislike_comment` | POST | Session required | Client |
 | `download_short` | POST | Session required | Client |
 | `favorite_sound` | POST | Session required | Client |
 | `feed_following` | GET | Session required | Client |
@@ -61,6 +62,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `like_comment` | POST | Session required | Client |
 | `like_short` | POST | Session required | Client |
 | `liked_shorts` | GET | Session required | Client |
+| `list_comment_likes` | GET | Session required | Client |
 | `list_comment_replies` | GET | Guest allowed | Client |
 | `list_comments` | GET | Guest allowed | Client |
 | `list_short_likes` | GET | Session required | Client |
@@ -80,6 +82,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `search_sounds` | GET | Guest allowed | Client |
 | `sound_shorts` | GET | Guest allowed | Client |
 | `submit_short` | POST | Session required | Client |
+| `undislike_comment` | POST | Session required | Client |
 | `undo_repost_short` | POST | Session required | Client |
 | `unfavorite_sound` | POST | Session required | Client |
 | `unlike_comment` | POST | Session required | Client |
@@ -587,3 +590,12 @@ refuses to start a worker when its database is suspended, so only resume the
 suspension after source identity and Frappe compatibility are verified and no
 old workers remain. Then start the new workers and check replica alignment.
 Do not discard queued work, Redis volumes or saved media.
+
+
+### Comment reactions and Liked By
+
+Authenticated `like_comment`, `unlike_comment`, `dislike_comment` and `undislike_comment` accept only `comment_id`. Each returns `comment_id`, `liked`, `disliked`, `changed`, `like_count`. Like and Dislike are mutually exclusive; selecting one atomically removes the other. Removing an absent reaction is a no-op and does not remove the opposite reaction. All four mutations share 120 requests/minute per viewer. Both comments and replies support reactions. `list_comments`, `list_comment_replies` and comment creation include the viewer-specific `disliked` boolean (false for guests). The dislike count and identities are private server-side records, never returned by the Shorts client API. No notifications, ranking changes or automated moderation are introduced.
+
+`GET /api/method/aos.api.v1.shorts.list_comment_likes` requires an active authenticated account; accepts `comment_id`, optional `limit` (1–50, default 20) and signed `cursor`. Response: `comment_id`, `like_count`, `items`, `next_cursor`. Items use the same public account and relationship projection as `list_short_likes`. Newest first, creation/name keyset order. Cursor scope binds endpoint, comment and viewer; authorization is rechecked on each page. Blocked or unavailable likers are excluded; aggregate count may exceed visible items. An active target and ancestor chain, visible parent Short and unblocked active comment/thread authors are required. Hidden/deleted comments cannot be reacted to or listed. Historical reaction rows on soft-deleted comments are retained but inaccessible.
+
+Migration: synchronize `AOS Short Comment Dislike` and private `dislike_count`, then install `uq_short_comment_dislike` and `idx_short_comment_like_page` through the existing after-migrate schema installer. Existing Like rows are preserved. Direct Desk write permissions on reaction relation records are replaced by read-only System Manager access; client mutations use the authorized service. Mutations serialize on the root thread, then target and Short; transactional API rollback protects switches. No new dependencies.

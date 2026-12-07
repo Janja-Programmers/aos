@@ -21,6 +21,8 @@ ENDPOINT_SPECS={
 "repost_short":S({"short_id","note"},("short_id",SHORT_ID_RE)),"undo_repost_short":S({"short_id"},("short_id",SHORT_ID_RE)),
 "not_interested":S({"short_id"},("short_id",SHORT_ID_RE)),
 "create_comment":S({"short_id","comment","parent_comment_id"},("short_id",SHORT_ID_RE),("parent_comment_id",COMMENT_ID_RE)),"delete_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"list_comments":S({"short_id","limit","cursor"},("short_id",SHORT_ID_RE)),"list_comment_replies":S({"comment_id","limit","cursor"},("comment_id",COMMENT_ID_RE)),"like_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"unlike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),
+"dislike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),"undislike_comment":S({"comment_id"},("comment_id",COMMENT_ID_RE)),
+"list_comment_likes":S({"comment_id","limit","cursor"},("comment_id",COMMENT_ID_RE)),
 "record_events":S({"events","session_id"}),"record_share":S({"short_id","event_id","channel"},("short_id",SHORT_ID_RE)),
 "download_short":S({"short_id","idempotency_key"},("short_id",SHORT_ID_RE)),
 "list_sounds":S({"limit","cursor"}),"search_sounds":S({"q","limit","cursor"}),"get_sound":S({"sound_id"},("sound_id",SOUND_ID_RE)),"sound_shorts":S({"sound_id","limit","cursor"},("sound_id",SOUND_ID_RE)),
@@ -31,4 +33,4 @@ ENDPOINT_SPECS={
 "create_segment_reuse_draft":S({"source_short_id","raw_video_media","source_start_ms","source_end_ms","caption","composition_layout","source_framing","creator_framing"},("source_short_id",SHORT_ID_RE)),
 "get_short_metrics":S({"short_id"},("short_id",SHORT_ID_RE)),
 }
-MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","get_profile_likes","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_short_likes","list_comments","list_comment_replies","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}
+MUTATING_ENDPOINTS={k for k in ENDPOINT_SPECS if k not in {"get_short","my_shorts","profile_shorts","get_profile_likes","feed_for_you","feed_following","saved_shorts","liked_shorts","reposted_shorts","list_short_likes","list_comments","list_comment_replies","list_comment_likes","list_sounds","search_sounds","get_sound","sound_shorts","my_favorite_sounds","hashtag_shorts","search_shorts","get_short_metrics"}}

@@ -1146,6 +1146,12 @@
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
   },
   {
+    "endpoint": "aos.api.v1.shorts.__init__.dislike_comment",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated comment reactions; Shorts shares a 120/min mutation budget and separately limits likes listing to 90/min per viewer."
+  },
+  {
     "endpoint": "aos.api.v1.shorts.__init__.download_short",
     "access": "authenticated",
     "policy": "baseline_authenticated",
@@ -1216,6 +1222,12 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Authenticated owner-only collection listing, protected by Shorts service rate limits and visibility policy."
+  },
+  {
+    "endpoint": "aos.api.v1.shorts.__init__.list_comment_likes",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated comment reactions; Shorts shares a 120/min mutation budget and separately limits likes listing to 90/min per viewer."
   },
   {
     "endpoint": "aos.api.v1.shorts.__init__.list_comment_replies",
@@ -1330,6 +1342,12 @@
     "access": "authenticated",
     "policy": "baseline_authenticated",
     "rationale": "Canonical Shorts client endpoint; domain-specific rate limits are also enforced by the Shorts service."
+  },
+  {
+    "endpoint": "aos.api.v1.shorts.__init__.undislike_comment",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated comment reactions; Shorts shares a 120/min mutation budget and separately limits likes listing to 90/min per viewer."
   },
   {
     "endpoint": "aos.api.v1.shorts.__init__.undo_repost_short",

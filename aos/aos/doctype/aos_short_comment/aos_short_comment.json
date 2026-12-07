@@ -11,6 +11,7 @@
   "root_comment",
   "reply_count",
   "like_count",
+  "dislike_count",
   "status",
   "comment"
  ],
@@ -62,6 +63,14 @@
    "read_only": 1
   },
   {
+   "fieldname": "dislike_count",
+   "fieldtype": "Int",
+   "label": "Dislike Count",
+   "default": "0",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
@@ -81,7 +90,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-20 00:00:00.000000",
+ "modified": "2026-12-07 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "AOS",
  "name": "AOS Short Comment",
@@ -98,6 +107,11 @@
    "role": "System Manager",
    "share": 1,
    "write": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "permlevel": 1
   }
  ],
  "row_format": "Dynamic",
