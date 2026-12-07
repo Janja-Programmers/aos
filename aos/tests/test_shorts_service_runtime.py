@@ -642,6 +642,168 @@ class TestShortsServiceRuntime(AOSFeatureTestMixin, FrappeTestCase):
         self.assertEqual([item["id"] for item in response["data"]["items"]], [reply["data"]["id"]])
         self.assertIsNone(response["data"]["next_cursor"])
 
+    def test_comment_reactions_switch_idempotently_and_keep_dislikes_private(self):
+        owner, short = self._published_short("comment-reactions-owner")
+        viewer = self.make_user("comment-reactions-viewer")
+        from aos.api.v1 import shorts as api
+
+        frappe.set_user(owner)
+        with patch("aos.services.shorts.service._rate"):
+            root = service.create_comment(short_id=short.name, comment="Root reaction test")["data"]["id"]
+            reply = service.create_comment(short_id=short.name, parent_comment_id=root, comment="Reply")["data"]["id"]
+            frappe.set_user(viewer)
+            for cid in (root, reply):
+                for endpoint, liked, disliked, changed in (
+                    (api.like_comment, True, False, True),
+                    (api.like_comment, True, False, False),
+                    (api.dislike_comment, False, True, True),
+                    (api.dislike_comment, False, True, False),
+                    (api.unlike_comment, False, True, False),
+                    (api.like_comment, True, False, True),
+                    (api.undislike_comment, True, False, False),
+                    (api.unlike_comment, False, False, True),
+                    (api.dislike_comment, False, True, True),
+                    (api.undislike_comment, False, False, True),
+                    (api.undislike_comment, False, False, False),
+                    (api.dislike_comment, False, True, True),
+                ):
+                    result = endpoint(comment_id=cid)
+                    self.assertTrue(result["ok"], result)
+                    self.assertEqual(result["data"], {
+                        "comment_id": cid, "liked": liked, "disliked": disliked,
+                        "changed": changed, "like_count": int(liked),
+                    })
+                    self.assertEqual(frappe.db.count("AOS Short Comment Like", {"comment": cid, "user": viewer}), int(liked))
+                    self.assertEqual(frappe.db.count("AOS Short Comment Dislike", {"comment": cid, "user": viewer}), int(disliked))
+                    self.assertEqual(int(frappe.db.get_value("AOS Short Comment", cid, "dislike_count") or 0), int(disliked))
+                self.assertEqual(service.list_comment_likes(comment_id=cid)["data"]["items"], [])
+            for current in (viewer, owner, "Guest"):
+                frappe.set_user(current)
+                root_data = service.list_comments(short_id=short.name)["data"]["items"][0]
+                reply_data = service.list_comment_replies(comment_id=root)["data"]["items"][0]
+                for item in (root_data, reply_data):
+                    self.assertEqual(item["disliked"], current == viewer)
+                    self.assertFalse(item["liked"])
+                    self.assertNotIn("dislike_count", item)
+                    self.assertEqual(item["like_count"], 0)
+
+    def test_comment_reactions_rollback_failed_switch_and_protect_direct_insert(self):
+        from aos.api.v1 import shorts as api
+        from aos.services.shorts.errors import ShortsError
+
+        owner, short = self._published_short("comment-switch-owner")
+        with patch("aos.services.shorts.service._rate"):
+            cid = service.create_comment(short_id=short.name, comment="Switch rollback")["data"]["id"]
+            self.assertTrue(api.like_comment(comment_id=cid)["ok"])
+            # Force a failure after removing the opposite reaction. The API
+            # savepoint must restore both the relation and its counter.
+            with patch(
+                "aos.aos.doctype.aos_short_comment_dislike.aos_short_comment_dislike.validate_insert",
+                side_effect=ShortsError("Injected switch failure."),
+            ):
+                self.assertFalse(api.dislike_comment(comment_id=cid)["ok"])
+            self.assertEqual(frappe.db.count("AOS Short Comment Like", {"comment": cid, "user": owner}), 1)
+            self.assertEqual(frappe.db.count("AOS Short Comment Dislike", {"comment": cid, "user": owner}), 0)
+            self.assertEqual(frappe.db.get_value("AOS Short Comment", cid, "like_count"), 1)
+            with self.assertRaises(ShortsError):
+                frappe.get_doc({"doctype": "AOS Short Comment Dislike", "comment": cid, "user": owner}).insert(ignore_permissions=True)
+            self.assertTrue(api.dislike_comment(comment_id=cid)["ok"])
+
+    def test_comment_reaction_authorization_and_deleted_thread(self):
+        from aos.services.shorts.errors import ShortsNotFoundError, ShortsPermissionError
+        from aos.services.shorts.identity import generate_comment_id
+
+        owner, short = self._published_short("comment-auth-owner")
+        viewer = self.make_user("comment-auth-viewer")
+        author = self.make_user("comment-auth-author")
+        with patch("aos.services.shorts.service._rate"), patch("aos.services.shorts.service.NotificationService"):
+            frappe.set_user(author)
+            cid = service.create_comment(short_id=short.name, comment="Protected root")["data"]["id"]
+            reply = service.create_comment(short_id=short.name, parent_comment_id=cid, comment="Protected reply")["data"]["id"]
+            actions = (service.like_comment, service.unlike_comment, service.dislike_comment, service.undislike_comment, service.list_comment_likes)
+            frappe.set_user(viewer)
+            for action in actions:
+                with self.assertRaises(ShortsNotFoundError):
+                    action(comment_id=generate_comment_id())
+            frappe.db.set_value("AOS Short", short.name, "audience", "only_me")
+            for action in actions:
+                with self.assertRaises(ShortsNotFoundError):
+                    action(comment_id=cid)
+            frappe.db.set_value("AOS Short", short.name, "audience", "everyone")
+            frappe.get_doc({"doctype": "AOS User Block", "blocker_user": viewer, "blocked_user": owner, "status": "Active"}).insert(ignore_permissions=True)
+            for action in actions:
+                with self.assertRaises(ShortsNotFoundError):
+                    action(comment_id=cid)
+            frappe.set_user(author)
+            frappe.get_doc({"doctype": "AOS User Block", "blocker_user": author, "blocked_user": owner, "status": "Active"}).insert(ignore_permissions=True)
+            frappe.set_user(owner)
+            for action in actions:
+                with self.assertRaises(ShortsNotFoundError):
+                    action(comment_id=cid)
+            frappe.set_user(author)
+            service.delete_comment(comment_id=cid)
+            frappe.set_user(viewer)
+            for action in actions:
+                with self.assertRaises(ShortsNotFoundError):
+                    action(comment_id=reply)
+            frappe.set_user("Guest")
+            for action in actions:
+                with self.assertRaises(ShortsPermissionError):
+                    action(comment_id=cid)
+
+    def test_comment_likes_keyset_scope_and_filtered_projection(self):
+        from aos.services.shorts.errors import ShortsCursorError, ShortsError
+        from aos.api.v1 import shorts as api
+
+        owner, short = self._published_short("comment-likes-owner")
+        first = self.make_user("comment-likes-first")
+        second = self.make_user("comment-likes-second")
+        blocked = self.make_user("comment-likes-blocked")
+        with patch("aos.services.shorts.service._rate"):
+            frappe.set_user(owner)
+            cid = service.create_comment(short_id=short.name, comment="List likes")["data"]["id"]
+            reply = service.create_comment(short_id=short.name, parent_comment_id=cid, comment="Another target")["data"]["id"]
+            for user in (owner, first, second, blocked):
+                frappe.set_user(user)
+                self.assertTrue(api.like_comment(comment_id=cid)["ok"])
+            for relation in frappe.get_all("AOS Short Comment Like", filters={"comment": cid}, pluck="name"):
+                frappe.db.set_value("AOS Short Comment Like", relation, "creation", "2026-01-01 00:00:00", update_modified=False)
+            frappe.set_user(blocked)
+            frappe.get_doc({"doctype": "AOS User Block", "blocker_user": blocked, "blocked_user": owner, "status": "Active"}).insert(ignore_permissions=True)
+            frappe.set_user(owner)
+            page = api.list_comment_likes(comment_id=cid, limit=1)["data"]
+            self.assertEqual(page["like_count"], 4)
+            cursor = page["next_cursor"]
+            self.assertTrue(cursor)
+            items = list(page["items"])
+            with self.assertRaises(ShortsCursorError):
+                service.list_comment_likes(comment_id=reply, cursor=cursor)
+            with self.assertRaises(ShortsCursorError):
+                service.list_short_likes(short_id=short.name, cursor=cursor)
+            with self.assertRaises(ShortsCursorError):
+                service.list_comment_likes(comment_id=cid, cursor=cursor + "!")
+            frappe.set_user(first)
+            with self.assertRaises(ShortsCursorError):
+                service.list_comment_likes(comment_id=cid, cursor=cursor)
+            frappe.set_user(owner)
+            for invalid in (0, -1, 51, True, 2.5, "bad"):
+                with self.assertRaises(ShortsError):
+                    service.list_comment_likes(comment_id=cid, limit=invalid)
+            for _ in range(2):
+                page = service.list_comment_likes(comment_id=cid, limit=1, cursor=cursor)["data"]
+                items.extend(page["items"])
+                cursor = page["next_cursor"]
+            self.assertIsNone(cursor)
+            self.assertEqual(len(items), 3)
+            self.assertEqual({item["account_id"] for item in items}, {public_account_id_for_user(user) for user in (owner, first, second)})
+            self.assertNotIn(first, str(items))
+            self.assertNotIn("dislike_count", str(items))
+            frappe.set_user(first)
+            api.dislike_comment(comment_id=cid)
+            frappe.set_user(owner)
+            self.assertEqual(service.list_comment_likes(comment_id=cid)["data"]["like_count"], 3)
+            self.assertNotIn(public_account_id_for_user(first), [item["account_id"] for item in service.list_comment_likes(comment_id=cid)["data"]["items"]])
+
     def test_retry_safe_feedback_and_share_do_not_double_count(self):
         user, short = self._published_short()
         with patch("aos.services.shorts.service._rate"):

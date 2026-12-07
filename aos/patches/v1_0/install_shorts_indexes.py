@@ -44,6 +44,8 @@ INDEXES: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
     ("AOS Short Comment", "idx_short_comment_replies", ("root_comment", "status", "creation", "name"), False),
     ("AOS Short Comment", "idx_short_comment_author", ("user", "status", "creation", "short"), False),
     ("AOS Short Comment Like", "uq_short_comment_like", ("comment", "user"), True),
+    ("AOS Short Comment Like", "idx_short_comment_like_page", ("comment", "creation", "name"), False),
+    ("AOS Short Comment Dislike", "uq_short_comment_dislike", ("comment", "user"), True),
     ("AOS Short Sound", "uq_short_sound", ("short",), True),
     ("AOS Short Sound", "idx_short_sound_usage", ("sound", "short"), False),
     ("AOS Sound Favorite", "uq_sound_favorite", ("sound", "user"), True),

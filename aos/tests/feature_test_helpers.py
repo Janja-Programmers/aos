@@ -649,6 +649,7 @@ class AOSFeatureTestMixin:
                 )
 
                 # User-scoped rows may exist even when the Short itself rolled back.
+                frappe.db.sql("DELETE FROM `tabAOS Short Comment Dislike` WHERE user LIKE %s", (email_like,))
                 frappe.db.sql("DELETE FROM `tabAOS Short Comment Like` WHERE user LIKE %s", (email_like,))
                 frappe.db.sql("DELETE FROM `tabAOS Short Like` WHERE user LIKE %s", (email_like,))
                 frappe.db.sql("DELETE FROM `tabAOS Short Save` WHERE user LIKE %s", (email_like,))
@@ -716,6 +717,7 @@ class AOSFeatureTestMixin:
                         )
                     )
                     if comments:
+                        frappe.db.sql("DELETE FROM `tabAOS Short Comment Dislike` WHERE comment IN %s", (comments,))
                         frappe.db.sql("DELETE FROM `tabAOS Short Comment Like` WHERE comment IN %s", (comments,))
                     sounds = tuple(
                         frappe.get_all(
