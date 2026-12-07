@@ -12,6 +12,8 @@ from collections.abc import Sequence
 import frappe
 
 INDEXES: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
+    ("AOS Short Notification Fanout", "idx_short_fanout_due", ("status", "next_run_at", "name"), False),
+    ("AOS Short Notification Fanout", "idx_short_fanout_creator", ("creator", "name"), False),
     ("AOS Notification", "idx_aos_notification_user_timeline", ("user", "creation", "name"), False),
     ("AOS Notification", "idx_aos_notification_category_timeline", ("user", "type", "creation", "name"), False),
     ("AOS Notification", "idx_aos_notification_unread", ("user", "is_read", "creation"), False),

@@ -84,9 +84,9 @@ def serialize_owner_short(doc, *, viewer: str) -> dict[str, Any]:
     public.update({
         "lifecycle_status": doc.lifecycle_status,
         "processing_status": doc.processing_status,
-        "moderation_status": doc.moderation_status,
+        "moderation_status": "Pending" if doc.moderation_status in {"Background Pending", "Flagged", "Error"} else doc.moderation_status,
         "processing_error": doc.processing_error or None,
-        "moderation_reason": doc.moderation_reason or None,
+        "moderation_reason": None if doc.lifecycle_status == "Published" and doc.moderation_status in {"Background Pending", "Flagged", "Error"} else (doc.moderation_reason or None),
         "version": str(doc.modified or ""),
         "revision": int(doc.revision or 0),
     })

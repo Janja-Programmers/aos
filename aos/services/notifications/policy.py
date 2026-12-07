@@ -6,6 +6,8 @@ already-modeled Notification transport may expose an event to its recipient.
 
 from __future__ import annotations
 
+from typing import Any
+
 import frappe
 
 from aos.api.shared.account_status import get_account_state
@@ -15,9 +17,11 @@ from aos.services.notifications.contracts import NotificationContractError, cont
 
 def account_availability_reason(user: str) -> str | None:
     user = str(user or "").strip()
-    if not user or not frappe.db.exists("User", user):
+    if not user:
         return "missing"
     try:
+        if not frappe.db.exists("User", user):
+            return "missing"
         enabled = frappe.db.get_value("User", user, "enabled")
         if enabled is not None and not bool(int(enabled or 0)):
             return "disabled"
@@ -46,7 +50,7 @@ def relationship_suppression_reason(user: str, actor: str) -> str | None:
 
 
 def persistent_notification_suppression_reason(
-    *, user: str, notification_type: str, actor: str | None
+    *, user: str, notification_type: str, actor: str | None, payload: Any = None
 ) -> str | None:
     recipient_reason = account_availability_reason(user)
     if recipient_reason:
@@ -62,7 +66,13 @@ def persistent_notification_suppression_reason(
         actor_reason = account_availability_reason(actor)
         if actor_reason:
             return "actor_unavailable"
-        return relationship_suppression_reason(user, actor)
+        reason = relationship_suppression_reason(user, actor)
+        if reason:
+            return reason
+    from aos.services.shorts.notification_policy import SHORT_NOTIFICATION_TYPES, suppression_reason
+
+    if notification_type in SHORT_NOTIFICATION_TYPES:
+        return suppression_reason(user=user, actor=actor, notification_type=notification_type, payload=payload)
     return None
 
 

@@ -97,7 +97,7 @@
    "fieldname": "moderation_status",
    "fieldtype": "Select",
    "label": "Moderation Status",
-   "options": "Draft\nPending\nApproved\nRejected\nHidden",
+   "options": "Draft\nPending\nApproved\nRejected\nHidden\nBackground Pending\nFlagged\nError",
    "default": "Draft",
    "reqd": 1,
    "in_list_view": 1,

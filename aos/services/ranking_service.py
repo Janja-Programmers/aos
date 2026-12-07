@@ -165,7 +165,7 @@ class RankingService:
         try:
             shorts = frappe.get_all(
                 "AOS Short",
-                filters={"lifecycle_status": "Published", "moderation_status": "Approved", "processing_status": ["in", ["Ready", "Not Required"]]},
+                filters={"lifecycle_status": "Published", "moderation_status": ["in", ["Approved", "Background Pending", "Flagged", "Error"]], "processing_status": ["in", ["Ready", "Not Required"]]},
                 fields=["name"],
                 limit=limit,
                 order_by="modified desc",

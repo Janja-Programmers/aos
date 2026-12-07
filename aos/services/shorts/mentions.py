@@ -5,7 +5,7 @@ import frappe
 
 from aos.services.accounts.identity import resolve_account_reference
 from aos.services.notifications.service import NotificationService
-from .policy import can_view
+from .policy import can_view, distribution_eligible
 
 
 def notify_published_mentions(short) -> None:
@@ -15,7 +15,7 @@ def notify_published_mentions(short) -> None:
     of unchanged content does not produce duplicate notifications. Re-mention
     after removing a mention creates a new identity.
     """
-    if str(short.lifecycle_status) != "Published" or str(short.moderation_status) != "Approved":
+    if not distribution_eligible(short):
         return
     rows = frappe.get_all(
         "AOS Short Mention", filters={"short": short.name, "source_type": "caption"},

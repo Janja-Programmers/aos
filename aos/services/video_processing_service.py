@@ -25,7 +25,6 @@ from aos.services.shorts.errors import ShortsConflictError
 from aos.services.shorts.constants import (
     CONTENT_TYPE_VIDEO,
     LIFECYCLE_FAILED,
-    LIFECYCLE_PENDING_REVIEW,
     LIFECYCLE_PROCESSING,
     PROCESSING_FAILED,
     PROCESSING_READY,
@@ -717,7 +716,8 @@ def _schedule_retry(job: Any, short: Any, error: str) -> Any | None:
     job.save(ignore_permissions=True)
 
     if attempts >= max_attempts:
-        if str(job.operation) != "Download":
+        if (str(job.operation) != "Download" and str(short.lifecycle_status) == LIFECYCLE_PROCESSING
+                and int(short.processing_generation or 0) == int(job.generation or 0)):
             frappe.db.set_value(
                 "AOS Short", short.name,
                 {
@@ -727,6 +727,8 @@ def _schedule_retry(job: Any, short: Any, error: str) -> Any | None:
                 },
                 update_modified=True,
             )
+            from aos.services.shorts.publication import announce_processing_failure
+            announce_processing_failure(short.name, generation=int(job.generation or 0))
         return None
 
     delay = min(3600, 60 * (2 ** max(0, attempts - 1)))
@@ -859,7 +861,7 @@ def _handle_missing_video_processing_job_callback(
         )
 
     error = str(payload.get("error") or "PROCESSING_JOB_MISSING").strip()[:500]
-    if looks_like_publish_processing and (
+    if looks_like_publish_processing and str(short.lifecycle_status or "") == LIFECYCLE_PROCESSING and (
         supplied_generation <= 0 or supplied_generation == current_generation
     ):
         frappe.db.set_value(
@@ -872,6 +874,8 @@ def _handle_missing_video_processing_job_callback(
             },
             update_modified=True,
         )
+        from aos.services.shorts.publication import announce_processing_failure
+        announce_processing_failure(short.name, generation=current_generation)
 
     mark_outbox_callback(
         job_doctype="AOS Video Processing Job",
@@ -939,7 +943,7 @@ def handle_video_processing_callback(payload: dict[str, Any]):
         )
         return job
 
-    if str(short.lifecycle_status) == "Deleted":
+    if str(short.lifecycle_status) == "Deleted" or (str(job.operation) != "Download" and str(short.lifecycle_status) != LIFECYCLE_PROCESSING):
         job.status = "Cancelled"
         job.active_key = None
         job.completed_at = now_datetime()
@@ -1022,12 +1026,8 @@ def handle_video_processing_callback(payload: dict[str, Any]):
         )
         fresh = frappe.get_doc("AOS Short", short.name, for_update=True)
         if str(fresh.lifecycle_status) == LIFECYCLE_PROCESSING:
-            fresh.lifecycle_status = LIFECYCLE_PENDING_REVIEW
-            fresh.moderation_status = "Pending"
-            fresh.moderation_generation = int(fresh.moderation_generation or 0) + 1
-            fresh.save(ignore_permissions=True)
-            from aos.services.moderation_service import enqueue_short_moderation
-            enqueue_short_moderation(fresh.name, source="short_processing_ready", was_visible=False)
+            from aos.services.shorts.publication import begin_moderation
+            begin_moderation(fresh, source="short_processing_ready")
 
     job.status = "Ready"
     job.response_payload = json.dumps(payload, default=str, separators=(",", ":"))
@@ -1072,7 +1072,9 @@ def recover_video_processing_jobs(*, limit: int = 100) -> int:
             job = frappe.get_doc("AOS Video Processing Job", row.name, for_update=True)
             if str(job.status) != "Retry Waiting" or not job.next_retry_at or job.next_retry_at > now:
                 continue
-            lifecycle = frappe.db.get_value("AOS Short", job.short, "lifecycle_status")
+            current_short = (frappe.get_doc("AOS Short", job.short, for_update=True)
+                             if frappe.db.exists("AOS Short", job.short) else None)
+            lifecycle = current_short.lifecycle_status if current_short else None
             raw_exists = bool(job.raw_video_media and frappe.db.exists("AOS Media Object", job.raw_video_media))
             source_exists = not job.source_short or bool(frappe.db.exists("AOS Short", job.source_short))
             if not lifecycle or lifecycle == "Deleted":
@@ -1099,7 +1101,8 @@ def recover_video_processing_jobs(*, limit: int = 100) -> int:
                         WHERE name=%s AND status='Retry Waiting'""",
                     (now_datetime(), job.name),
                 )
-                if str(job.operation) != "Download":
+                if (str(job.operation) != "Download" and lifecycle == LIFECYCLE_PROCESSING
+                        and int(current_short.processing_generation or 0) == int(job.generation or 0)):
                     frappe.db.set_value(
                         "AOS Short", job.short,
                         {
@@ -1109,6 +1112,8 @@ def recover_video_processing_jobs(*, limit: int = 100) -> int:
                         },
                         update_modified=True,
                     )
+                    from aos.services.shorts.publication import announce_processing_failure
+                    announce_processing_failure(job.short, generation=int(job.generation or 0))
                 continue
             job.status = "Queued"
             job.next_retry_at = None

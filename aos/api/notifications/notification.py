@@ -11,9 +11,13 @@ from aos.api.shared.auth import require_login
 from aos.api.shared.rate_limit import rate_limit
 from aos.api.shared.responses import fail, ok
 from aos.services.accounts.http import set_private_no_store
-from aos.services.notifications.realtime import publish_state_after_commit
+from aos.services.notifications.realtime import publish_group_state_after_commit, publish_state_after_commit
 from aos.services.notifications.contracts import CATEGORY_ALL, CATEGORY_TYPES, NOTIFICATION_TYPES, VALID_CATEGORIES
-from aos.services.notifications.repository import get_unread_count
+from aos.services.notifications.aggregation import (
+    AggregationUnavailable, InvalidAggregationCursor, aggregation_enabled, grouped_count, grouped_page,
+    locked_group_members,
+)
+from aos.services.notifications.repository import count_visible_notifications, get_unread_count, inbox_row_visible
 from aos.services.notifications.serializers import serialize_notifications
 from aos.services.notifications.validation import (
     NotificationInputError,
@@ -34,6 +38,25 @@ from .constants import (
 
 def _input_error(message: str):
     return fail(message, error="INVALID_NOTIFICATION_INPUT", http_status=400)
+
+
+def _grouped_mode(value):
+    if value is None or value is False or str(value) == "0":
+        return False
+    if value is True or str(value) == "1":
+        if aggregation_enabled():
+            return True
+        raise NotificationInputError("Grouped notifications are not enabled.")
+    raise NotificationInputError("grouped must be 0 or 1.")
+
+
+def _unread(user, grouped):
+    return grouped_count(user, unread_only=True) if grouped else get_unread_count(user)
+
+
+def _aggregation_unavailable():
+    return fail("Grouped inbox temporarily unavailable. Retry or use the individual inbox.",
+                error="NOTIFICATION_GROUPS_UNAVAILABLE", http_status=503)
 
 
 def _rollback_savepoint(savepoint: str) -> None:
@@ -127,7 +150,8 @@ def list_notifications_impl(**kwargs):
     if rl:
         return rl
     try:
-        reject_unknown_fields(kwargs, allowed={"category", "limit", "before"})
+        reject_unknown_fields(kwargs, allowed={"category", "limit", "before", "grouped"})
+        grouped = _grouped_mode(kwargs.get("grouped"))
     except NotificationInputError as exc:
         return _input_error(str(exc))
     category, notification_types, category_err = _resolve_category(kwargs.get("category"))
@@ -137,10 +161,14 @@ def list_notifications_impl(**kwargs):
     if limit_err:
         return limit_err
     before = str(kwargs.get("before") or "").strip() or None
-    if before and len(before) > 180:
+    if before and len(before) > (2048 if grouped else 180):
         return _input_error("Invalid 'before' notification for the selected category.")
 
     try:
+        if grouped:
+            items, next_cursor = grouped_page(current_user, category, notification_types, before=before, limit=limit)
+            return ok("Notifications fetched.", data={"category": category, "items": items,
+                "unread_count": _unread(current_user, True), "next_cursor": next_cursor})
         cursor = None
         if before:
             cursor = _get_cursor(
@@ -150,14 +178,22 @@ def list_notifications_impl(**kwargs):
             )
             if not cursor:
                 return _input_error("Invalid 'before' notification for the selected category.")
-        rows = _list_rows(
-            current_user=current_user,
-            notification_types=notification_types,
-            cursor=cursor,
-            limit=limit,
-        )
-        has_more = len(rows) > limit
-        page = rows[:limit]
+        # Fill a page with authorized rows, rather than leaking hidden event IDs
+        # as cursors or returning a prematurely empty page.
+        visible = []
+        while len(visible) <= limit:
+            rows = _list_rows(
+                current_user=current_user,
+                notification_types=notification_types,
+                cursor=cursor,
+                limit=max(100, limit),
+            )
+            visible.extend(row for row in rows if inbox_row_visible(current_user, row))
+            if len(rows) <= max(100, limit):
+                break
+            cursor = rows[-1]
+        has_more = len(visible) > limit
+        page = visible[:limit]
         return ok(
             "Notifications fetched.",
             data={
@@ -167,6 +203,10 @@ def list_notifications_impl(**kwargs):
                 "next_cursor": page[-1].name if has_more and page else None,
             },
         )
+    except InvalidAggregationCursor:
+        return _input_error("Invalid or expired grouped inbox cursor.")
+    except AggregationUnavailable:
+        return _aggregation_unavailable()
     except Exception:
         frappe.log_error(frappe.get_traceback(), "AOS List Notifications Failed")
         return fail("Failed to fetch notifications.", error="INTERNAL_ERROR")
@@ -186,47 +226,53 @@ def mark_notification_read_impl(**kwargs):
     if rl:
         return rl
     try:
-        reject_unknown_fields(kwargs, allowed={"notification_id"})
+        reject_unknown_fields(kwargs, allowed={"notification_id", "grouped"})
+        grouped = _grouped_mode(kwargs.get("grouped"))
         notification_id = require_identifier(kwargs.get("notification_id"), field="notification_id")
     except NotificationInputError as exc:
         return _input_error(str(exc))
+    savepoint = f"aos_notification_read_{uuid.uuid4().hex[:10]}"
     try:
+        frappe.db.savepoint(savepoint)
         rows = frappe.db.sql(
-            """
-            SELECT name, is_read
+            f"""
+            SELECT name, is_read, type, actor, payload, creation
             FROM `tabAOS Notification`
             WHERE name = %s AND user = %s
             LIMIT 1
-            FOR UPDATE
+            {"" if grouped else "FOR UPDATE"}
             """,
             (notification_id, current_user),
             as_dict=True,
         )
         row = rows[0] if rows else None
-        if not row:
+        if not row or not inbox_row_visible(current_user, row):
             return fail("Notification not found.", error="NOTIFICATION_NOT_FOUND", http_status=404)
-        was_unread = not bool(int(row.get("is_read") or 0))
-        if was_unread:
-            frappe.db.set_value(
-                "AOS Notification",
-                {"name": notification_id, "user": current_user, "is_read": 0},
-                "is_read",
-                1,
-                update_modified=False,
+        members = locked_group_members(current_user, row) if grouped else [row]
+        if not any(member["name"] == notification_id for member in members):
+            return fail("Notification not found.", error="NOTIFICATION_NOT_FOUND", http_status=404)
+        unread_ids = [member["name"] for member in members if not bool(int(member.get("is_read") or 0))]
+        if unread_ids:
+            frappe.db.sql(
+                "UPDATE `tabAOS Notification` SET is_read = 1 WHERE user = %(user)s AND name IN %(ids)s AND is_read = 0",
+                {"user": current_user, "ids": tuple(unread_ids)},
             )
-            publish_state_after_commit(
-                user=current_user,
-                action="read",
-                notification_id=notification_id,
-            )
+        unread_count = _unread(current_user, grouped)
+        if unread_ids:
+            publish = publish_group_state_after_commit if grouped else publish_state_after_commit
+            publish(user=current_user, action="read", notification_id=notification_id)
         return ok(
             "Notification marked as read.",
             data={
                 "notification_id": notification_id,
-                "unread_count": get_unread_count(current_user),
+                "unread_count": unread_count,
             },
         )
+    except AggregationUnavailable:
+        _rollback_savepoint(savepoint)
+        return _aggregation_unavailable()
     except Exception:
+        _rollback_savepoint(savepoint)
         frappe.log_error(frappe.get_traceback(), "AOS Mark Notification Read Failed")
         return fail("Failed to update notification.", error="INTERNAL_ERROR")
 
@@ -245,22 +291,31 @@ def mark_all_notifications_read_impl(**kwargs):
     if rl:
         return rl
     try:
-        reject_unknown_fields(kwargs, allowed=set())
+        reject_unknown_fields(kwargs, allowed={"grouped"})
+        grouped = _grouped_mode(kwargs.get("grouped"))
     except NotificationInputError as exc:
         return _input_error(str(exc))
+    savepoint = f"aos_notification_read_all_{uuid.uuid4().hex[:10]}"
     try:
-        unread_before = get_unread_count(current_user)
+        frappe.db.savepoint(savepoint)
+        unread_before = _unread(current_user, grouped)
         if unread_before:
             frappe.db.sql(
                 "UPDATE `tabAOS Notification` SET is_read = 1 WHERE user = %s AND is_read = 0",
                 (current_user,),
             )
+        unread_count = _unread(current_user, grouped)
+        if unread_before:
             publish_state_after_commit(user=current_user, action="read_all")
         return ok(
             "All notifications marked as read.",
-            data={"unread_count": get_unread_count(current_user)},
+            data={"unread_count": unread_count},
         )
+    except AggregationUnavailable:
+        _rollback_savepoint(savepoint)
+        return _aggregation_unavailable()
     except Exception:
+        _rollback_savepoint(savepoint)
         frappe.log_error(frappe.get_traceback(), "AOS Mark All Notifications Read Failed")
         return fail("Failed to update notifications.", error="INTERNAL_ERROR")
 
@@ -279,39 +334,46 @@ def delete_notification_impl(**kwargs):
     if rl:
         return rl
     try:
-        reject_unknown_fields(kwargs, allowed={"notification_id"})
+        reject_unknown_fields(kwargs, allowed={"notification_id", "grouped"})
+        grouped = _grouped_mode(kwargs.get("grouped"))
         notification_id = require_identifier(kwargs.get("notification_id"), field="notification_id")
     except NotificationInputError as exc:
         return _input_error(str(exc))
     savepoint = f"aos_notification_delete_{uuid.uuid4().hex[:10]}"
     try:
+        frappe.db.savepoint(savepoint)
         locked = frappe.db.sql(
-            """
-            SELECT name
+            f"""
+            SELECT name, type, actor, payload, is_read, creation
             FROM `tabAOS Notification`
             WHERE name = %s AND user = %s
             LIMIT 1
-            FOR UPDATE
+            {"" if grouped else "FOR UPDATE"}
             """,
             (notification_id, current_user),
             as_dict=True,
         )
-        if not locked:
+        if not locked or not inbox_row_visible(current_user, locked[0]):
             return fail("Notification not found.", error="NOTIFICATION_NOT_FOUND", http_status=404)
-        frappe.db.savepoint(savepoint)
-        frappe.db.delete("AOS Notification", {"name": notification_id, "user": current_user})
-        publish_state_after_commit(
-            user=current_user,
-            action="deleted",
-            notification_id=notification_id,
-        )
+        members = locked_group_members(current_user, locked[0]) if grouped else locked
+        ids = [member["name"] for member in members]
+        if notification_id not in ids:
+            return fail("Notification not found.", error="NOTIFICATION_NOT_FOUND", http_status=404)
+        frappe.db.sql("DELETE FROM `tabAOS Notification` WHERE user = %(user)s AND name IN %(ids)s",
+                      {"user": current_user, "ids": tuple(ids)})
+        unread_count = _unread(current_user, grouped)
+        publish = publish_group_state_after_commit if grouped else publish_state_after_commit
+        publish(user=current_user, action="deleted", notification_id=notification_id)
         return ok(
             "Notification deleted.",
             data={
                 "notification_id": notification_id,
-                "unread_count": get_unread_count(current_user),
+                "unread_count": unread_count,
             },
         )
+    except AggregationUnavailable:
+        _rollback_savepoint(savepoint)
+        return _aggregation_unavailable()
     except Exception:
         _rollback_savepoint(savepoint)
         frappe.log_error(frappe.get_traceback(), "AOS Delete Notification Failed")
@@ -332,7 +394,8 @@ def clear_notifications_impl(**kwargs):
     if rl:
         return rl
     try:
-        reject_unknown_fields(kwargs, allowed={"category"})
+        reject_unknown_fields(kwargs, allowed={"category", "grouped"})
+        grouped = _grouped_mode(kwargs.get("grouped"))
     except NotificationInputError as exc:
         return _input_error(str(exc))
     category, notification_types, category_err = _resolve_category(kwargs.get("category"))
@@ -340,28 +403,33 @@ def clear_notifications_impl(**kwargs):
         return category_err
     savepoint = f"aos_notification_clear_{uuid.uuid4().hex[:10]}"
     try:
+        frappe.db.savepoint(savepoint)
         filters = _build_notification_filters(
             current_user=current_user,
             notification_types=notification_types,
         )
-        deleted_count = frappe.db.count("AOS Notification", filters=filters)
-        if deleted_count:
-            frappe.db.savepoint(savepoint)
+        deleted_count = (grouped_count(current_user, notification_types) if grouped
+                         else count_visible_notifications(current_user, notification_types))
+        if frappe.db.count("AOS Notification", filters=filters):
+            individual_deleted_count = count_visible_notifications(current_user, notification_types) if grouped else deleted_count
             frappe.db.delete("AOS Notification", filters)
-            publish_state_after_commit(
-                user=current_user,
-                action="cleared",
-                category=category,
-                deleted_count=deleted_count,
-            )
+        else:
+            individual_deleted_count = 0
+        unread_count = _unread(current_user, grouped)
+        if individual_deleted_count:
+            publish_state_after_commit(user=current_user, action="cleared", category=category,
+                                       deleted_count=individual_deleted_count)
         return ok(
             "Notifications cleared." if deleted_count else "No notifications to clear.",
             data={
                 "category": category,
                 "deleted_count": deleted_count,
-                "unread_count": get_unread_count(current_user),
+                "unread_count": unread_count,
             },
         )
+    except AggregationUnavailable:
+        _rollback_savepoint(savepoint)
+        return _aggregation_unavailable()
     except Exception:
         _rollback_savepoint(savepoint)
         frappe.log_error(frappe.get_traceback(), "AOS Clear Notifications Failed")

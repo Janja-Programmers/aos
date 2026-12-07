@@ -172,6 +172,8 @@ def _purge_wishlist_batch(*, user: str, limit: int) -> int:
 def _purge_notifications_batch(*, user: str, limit: int) -> int:
     return _delete_name_batch(
         "AOS Notification", where_sql="user = %s", params=(user,), limit=limit
+    ) + _delete_name_batch(
+        "AOS Short Notification Fanout", where_sql="creator = %s", params=(user,), limit=limit
     )
 
 
@@ -417,6 +419,7 @@ def _remaining_bounded_private_rows(user: str) -> int:
         ("AOS Social Suggestion Dismissal", "viewer_user = %s OR suggested_user = %s", (user, user)),
         ("AOS Wishlist", "user = %s", (user,)),
         ("AOS Notification", "user = %s", (user,)),
+        ("AOS Short Notification Fanout", "creator = %s", (user,)),
         ("AOS Saved Search", "user = %s", (user,)),
         ("AOS Auth Identity", "user = %s", (user,)),
         ("AOS Auth Challenge", "user = %s", (user,)),

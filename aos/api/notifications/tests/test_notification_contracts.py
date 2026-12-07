@@ -37,6 +37,13 @@ class TestNotificationContracts(unittest.TestCase):
                 "comment_reply",
                 "live_started",
                 "media_processing_failed",
+                "short_comment_like",
+                "short_repost",
+                "short_duet",
+                "short_stitch",
+                "short_approved",
+                "short_processing_failed",
+                "short_moderation_action",
             },
         )
         self.assertEqual(

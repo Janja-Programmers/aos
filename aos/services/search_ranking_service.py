@@ -752,7 +752,7 @@ def reindex_active_ads(limit: int = 1000, enqueue: bool = True) -> dict[str, Any
 def reindex_visible_shorts(limit: int = 1000, enqueue: bool = True) -> dict[str, Any]:
 	rows = frappe.get_all(
 		"AOS Short",
-		filters={"lifecycle_status": "Published", "moderation_status": "Approved", "processing_status": ["in", ["Ready", "Not Required"]]},
+		filters={"lifecycle_status": "Published", "moderation_status": ["in", ["Approved", "Background Pending", "Flagged", "Error"]], "processing_status": ["in", ["Ready", "Not Required"]]},
 		fields=["name"],
 		limit=max(1, int(limit)),
 		order_by="modified desc",

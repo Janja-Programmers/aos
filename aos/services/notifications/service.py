@@ -161,6 +161,11 @@ class NotificationService:
     ):
         """Create the durable push-delivery job inside the caller transaction."""
         push_payload = dict(payload or {})
+        # Short content previews belong in the authorized inbox, not on lock screens.
+        if event in {"aos_new_short", "aos_short_like", "aos_short_comment", "aos_short_mention", "aos_comment_reply", "aos_short_approved", "aos_short_processing_failed", "aos_short_moderation_action", "aos_short_comment_like", "aos_short_repost", "aos_short_duet", "aos_short_stitch"}:
+            push_payload.pop("content", None)
+            push_payload.pop("reason", None)
+            title, body = "AOS", "Open AOS to view an activity update."
         if event:
             push_payload["event"] = event
 
@@ -197,6 +202,7 @@ class NotificationService:
         android_channel_id: str | None = None,
         android_notification_priority: str | None = None,
         dedupe_key: str | None = None,
+        strict: bool = False,
     ):
         """Persist one canonical notification and its outbox intent atomically.
 
@@ -219,6 +225,8 @@ class NotificationService:
                 title=title, body=body, dedupe_key=dedupe_key
             )
         except NotificationContractError as exc:
+            if strict:
+                raise
             notification_log(
                 "notification.intent_rejected",
                 notification_type=notification_type,
@@ -228,9 +236,11 @@ class NotificationService:
             return None
 
         policy_reason = persistent_notification_suppression_reason(
-            user=user, notification_type=notification_type, actor=actor
+            user=user, notification_type=notification_type, actor=actor, payload=clean_payload
         )
         if policy_reason:
+            if strict and policy_reason in {"recipient_unavailable", "relationship_unavailable", "short_authorization_unavailable"}:
+                raise RuntimeError("Notification authorization unavailable")
             notification_log(
                 "notification.intent_suppressed",
                 account_id=public_account_id_for_user(user),
@@ -256,7 +266,16 @@ class NotificationService:
                 cls._rollback_savepoint(savepoint)
                 return None
 
-            # Always ensure the durable delivery job/outbox exists. The job has a
+            existing = bool(getattr(doc.flags, "aos_dedupe_existing", False))
+            # Shorts intents are committed atomically with their delivery jobs.
+            # Do not recreate an expired delivery job for a retained deduplicated
+            # notification (delivery retention is shorter than inbox retention).
+            from aos.services.shorts.notification_policy import SHORT_NOTIFICATION_TYPES
+
+            if existing and notification_type in SHORT_NOTIFICATION_TYPES:
+                return doc
+
+            # Always ensure the durable delivery job/outbox exists for other domains. The job has a
             # deterministic idempotency key derived from the persistent
             # notification, so a duplicate producer retry repairs partial
             # divergence without creating a second push job.
@@ -272,7 +291,6 @@ class NotificationService:
                 android_notification_priority=android_notification_priority,
                 notification_id=doc.name,
             )
-            existing = bool(getattr(doc.flags, "aos_dedupe_existing", False))
             if not existing:
                 # Realtime is a post-commit foreground transport only. It must
                 # never escape a rolled-back business mutation and duplicate
@@ -289,6 +307,8 @@ class NotificationService:
             return doc
         except Exception as exc:
             cls._rollback_savepoint(savepoint)
+            if strict:
+                raise
             notification_log(
                 "notification.intent_failed",
                 account_id=public_account_id_for_user(user),
@@ -768,6 +788,26 @@ class NotificationService:
         if not actor or not short_id:
             return None
 
+        # The opt-in durable path persists work in the publication transaction.
+        from aos.services.shorts.notification_fanout import durable_fanout_enabled, enqueue_publication_fanout
+
+        if durable_fanout_enabled():
+            return enqueue_publication_fanout(actor=actor, short_id=short_id)
+
+        # Existing fallback until coordinated activation.
+        from aos.services.shorts.policy import distribution_eligible
+
+        try:
+            short = frappe.db.get_value(
+                "AOS Short", short_id,
+                ["owner", "audience", "lifecycle_status", "moderation_status", "processing_status"],
+                as_dict=True,
+            )
+            if not short or short.owner != actor or short.audience not in {"everyone", "followers", "friends"} or not distribution_eligible(short):
+                return None
+        except Exception:
+            return None
+
         followers = SocialRepository().list_active_followers_for_event(
             target=actor,
             limit=MAX_SOCIAL_EVENT_FANOUT,
@@ -803,12 +843,22 @@ class NotificationService:
         return None
 
     @classmethod
-    def notify_short_approved(cls, *, user: str, short_id: str, decision_token: str):
+    def notify_short_approved(cls, *, user: str, short_id: str):
         return cls.notify(
             user=user, type="short_approved", title="Short Published",
-            body="Your Short was approved and is now visible.",
+            body="Your Short is published and available according to your audience settings.",
             payload={"short_id": short_id}, event="aos_short_approved",
-            dedupe_key=f"short:approved:{short_id}:{decision_token}",
+            dedupe_key=f"short:published:{short_id}",
+        )
+
+    @classmethod
+    def notify_short_processing_failed(cls, *, user: str, short_id: str, generation: int):
+        return cls.notify(
+            user=user, type="short_processing_failed", title="Short Processing Failed",
+            body="Your Short could not be processed. Open your Short to review or retry.",
+            payload={"short_id": short_id, "processing_generation": str(generation)},
+            event="aos_short_processing_failed",
+            dedupe_key=f"short:processing-failed:{short_id}:{generation}",
         )
 
     @classmethod
@@ -817,13 +867,19 @@ class NotificationService:
     ):
         clean_action = str(action or "updated").strip().lower()
         clean_reason = " ".join(str(reason or "").replace("\x00", "").split())[:500]
-        title = "Short Hidden" if clean_action == "hide" else "Short Needs Changes"
-        body = "Your Short was hidden." if clean_action == "hide" else "Your Short was not approved."
+        copy = {
+            "hide": ("Short Hidden", "Your Short was hidden."),
+            "reject": ("Short Rejected", "Your Short was not approved or has been removed from publication."),
+            "restore": ("Short Restored", "Your Short is available according to your audience settings."),
+        }
+        if clean_action not in copy:
+            return None
+        title, body = copy[clean_action]
         if clean_reason:
             body = f"{body} Reason: {clean_reason}"
         return cls.notify(
             user=user, type="short_moderation_action", title=title, body=body,
-            payload={"short_id": short_id, "action": clean_action, "reason": clean_reason},
+            payload={"short_id": short_id, "action": clean_action, "reason": clean_reason, "moderation_generation": str(decision_token)},
             event="aos_short_moderation_action",
             dedupe_key=f"short:moderation:{short_id}:{clean_action}:{decision_token}",
         )
@@ -857,7 +913,7 @@ class NotificationService:
                 "actor": actor_public_id,
             },
             event="aos_short_like",
-            dedupe_key=(f"short:like:{event_identity}:{user}" if event_identity else None),
+            dedupe_key=f"short:like-pair:{short_id}:{actor_public_id}",
         )
 
     @classmethod
@@ -868,6 +924,7 @@ class NotificationService:
         actor: str,
         short_id: str,
         content: str | None = None,
+        comment_id: str | None = None,
         event_identity: str | None = None,
     ):
         """
@@ -894,6 +951,7 @@ class NotificationService:
                 "short_id": short_id,
                 "actor": actor_public_id,
                 "content": preview,
+                "comment_id": comment_id,
             },
             event="aos_short_comment",
             dedupe_key=(f"short:comment:{event_identity}:{user}" if event_identity else None),
@@ -933,7 +991,10 @@ class NotificationService:
             actor=actor,
             payload=payload,
             event="aos_short_mention",
-            dedupe_key=(f"short:mention:{event_identity}:{user}" if event_identity else None),
+            dedupe_key=(
+                f"short:mention:{event_identity}:{public_account_id_for_user(user) if comment_id else user}"
+                if event_identity else None
+            ),
         )
 
     @classmethod
@@ -945,6 +1006,7 @@ class NotificationService:
         comment_id: str,
         short_id: str | None = None,
         content: str | None = None,
+        reply_id: str | None = None,
         event_identity: str | None = None,
     ):
         """
@@ -961,6 +1023,7 @@ class NotificationService:
             "comment_id": comment_id,
             "actor": actor_public_id,
             "content": preview,
+            "reply_id": reply_id,
         }
 
         if short_id:
@@ -979,6 +1042,40 @@ class NotificationService:
             payload=payload,
             event="aos_comment_reply",
             dedupe_key=(f"short:reply:{event_identity}:{user}" if event_identity else None),
+        )
+
+    @classmethod
+    def notify_comment_like(cls, *, user: str, actor: str, short_id: str, comment_id: str, is_reply: bool = False):
+        actor_id = public_account_id_for_user(actor)
+        return cls.notify(
+            user=user, actor=actor, type="short_comment_like", title="New Comment Like",
+            body=f"{cls._display_name(actor)} liked your {'reply' if is_reply else 'comment'}",
+            payload={"short_id": short_id, "comment_id": comment_id, "actor": actor_id},
+            event="aos_short_comment_like", dedupe_key=f"short:comment-like:{comment_id}:{actor_id}",
+        )
+
+    @classmethod
+    def notify_short_repost(cls, *, user: str, actor: str, short_id: str):
+        actor_id = public_account_id_for_user(actor)
+        return cls.notify(
+            user=user, actor=actor, type="short_repost", title="New Repost",
+            body=f"{cls._display_name(actor)} reposted your short",
+            payload={"short_id": short_id, "actor": actor_id},
+            event="aos_short_repost", dedupe_key=f"short:repost:{short_id}:{actor_id}",
+        )
+
+    @classmethod
+    def notify_short_reuse(cls, *, user: str, actor: str, short_id: str, source_short_id: str, reuse_type: str):
+        from aos.services.shorts.constants import REUSE_SEGMENT, REUSE_SIDE_BY_SIDE
+
+        kind = {REUSE_SIDE_BY_SIDE: "duet", REUSE_SEGMENT: "stitch"}.get(reuse_type)
+        if not kind:
+            return None
+        return cls.notify(
+            user=user, actor=actor, type=f"short_{kind}", title=f"New {kind.title()}",
+            body=f"{cls._display_name(actor)} created a {kind} with your short",
+            payload={"short_id": short_id, "source_short_id": source_short_id, "actor": public_account_id_for_user(actor)},
+            event=f"aos_short_{kind}", dedupe_key=f"short:reuse:{short_id}",
         )
 
     # LIVE

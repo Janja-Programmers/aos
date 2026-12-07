@@ -190,6 +190,239 @@ class TestNotificationDatabase(AOSFeatureTestMixin, FrappeTestCase):
         self.assertNotIn(self.owner, repr(message))
         self.assertNotIn(self.actor, repr(message))
 
+    def test_short_notifications_respect_audience_and_current_inbox_access(self):
+        from aos.services.notifications.delivery import _delivery_suppression_reason
+        from types import SimpleNamespace
+
+        frappe.set_user(self.actor)
+        short = self.make_short(owner=self.actor)
+        frappe.get_doc({"doctype": "AOS Follow", "following_user": self.actor,
+                        "follower_user": self.owner}).insert(ignore_permissions=True)
+        # Use the real publication producer with a mocked transport only.
+        def publish():
+            with patch("aos.services.notifications.service.NotificationService._deliver"), patch(
+                "aos.services.notifications.service.publish_created_after_commit"
+            ):
+                NotificationService.notify_new_short(actor=self.actor, short_id=short.name)
+
+        for audience in ("only_me", "friends"):
+            frappe.db.set_value("AOS Short", short.name, "audience", audience)
+            publish()
+            self.assertFalse(frappe.db.exists("AOS Notification", {"user": self.owner, "type": "new_short"}))
+        frappe.db.set_value("AOS Short", short.name, "audience", "followers")
+        publish()
+        notification_id = frappe.db.get_value("AOS Notification", {"user": self.owner, "type": "new_short"}, "name")
+        self.assertTrue(notification_id)
+        job = SimpleNamespace(user=self.owner, delivery_kind="persistent", notification=notification_id, event="aos_new_short")
+        self.assertIsNone(_delivery_suppression_reason(job))
+        frappe.set_user(self.owner)
+        with self._without_inbox_limits():
+            visible = list_notifications_impl(category="activity", limit=1)
+            self.assertEqual(visible["data"]["items"][0]["id"], notification_id)
+            self.assertEqual(visible["data"]["unread_count"], 1)
+            frappe.db.set_value("AOS Short", short.name, "audience", "only_me")
+            hidden = list_notifications_impl(category="activity", limit=1)
+            self.assertEqual(hidden["data"]["items"], [])
+            self.assertEqual(hidden["data"]["unread_count"], 0)
+            self.assertIsNone(hidden["data"]["next_cursor"])
+            self.assertEqual(mark_notification_read_impl(notification_id=notification_id)["error"], "NOTIFICATION_NOT_FOUND")
+            self.assertEqual(delete_notification_impl(notification_id=notification_id)["error"], "NOTIFICATION_NOT_FOUND")
+        self.assertIsNotNone(_delivery_suppression_reason(job))
+
+    def test_durable_short_fanout_cutoff_and_private_transition(self):
+        from frappe.utils import add_to_date, now_datetime
+        from aos.services.shorts import notification_fanout as fanout
+
+        frappe.set_user(self.actor)
+        short = self.make_short(owner=self.actor)
+        old = frappe.get_doc({"doctype": "AOS Follow", "following_user": self.actor,
+                              "follower_user": self.owner}).insert(ignore_permissions=True)
+        new = frappe.get_doc({"doctype": "AOS Follow", "following_user": self.actor,
+                              "follower_user": self.other}).insert(ignore_permissions=True)
+        cutoff = now_datetime()
+        frappe.db.set_value("AOS Follow", old.name, "creation", add_to_date(cutoff, seconds=-1))
+        frappe.db.set_value("AOS Follow", new.name, "creation", add_to_date(cutoff, seconds=1))
+        frappe.db.set_value("AOS Short", short.name, "posted_on", cutoff)
+        with patch.dict(frappe.conf, {"aos_shorts_durable_fanout": True}), patch.object(
+            NotificationService, "_deliver"
+        ), patch("aos.services.notifications.service.publish_created_after_commit"):
+            NotificationService.notify_new_short(actor=self.actor, short_id=short.name)
+            NotificationService.notify_new_short(actor=self.actor, short_id=short.name)
+            self.assertEqual(frappe.db.count(fanout.DOCTYPE, {"short_id": short.name}), 1)
+            job = frappe.get_doc(fanout.DOCTYPE, short.name, for_update=True)
+            self.assertEqual(fanout._process_locked(job), "completed")
+            self.assertEqual(frappe.db.get_value(fanout.DOCTYPE, short.name, "scanned_count"), 1)
+            self.assertTrue(frappe.db.exists("AOS Notification", {"user": self.owner, "type": "new_short"}))
+            self.assertFalse(frappe.db.exists("AOS Notification", {"user": self.other, "type": "new_short"}))
+            # A later privacy change must suppress already-persisted notifications.
+            frappe.db.set_value("AOS Short", short.name, "audience", "only_me")
+            from aos.services.notifications.repository import get_unread_count
+            self.assertEqual(get_unread_count(self.owner), 0)
+
+    def test_grouped_short_likes_privacy_read_delete_and_later_event(self):
+        from datetime import timedelta
+        from frappe.utils import now_datetime
+
+        frappe.set_user(self.owner)
+        short = self.make_short(owner=self.owner)
+        third = self.make_user("third-group-actor")
+        ensure_public_account_id(third)
+        hour = (now_datetime() - timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+
+        def like(actor, minute):
+            frappe.set_user(actor)
+            relation = frappe.get_doc({"doctype": "AOS Short Like", "short": short.name,
+                                       "user": actor}).insert(ignore_permissions=True)
+            doc = NotificationService.notify_short_like(user=self.owner, actor=actor, short_id=short.name)
+            self.assertTrue(doc)
+            frappe.db.set_value("AOS Notification", doc.name, "creation", hour + timedelta(minutes=minute),
+                                update_modified=False)
+            return doc.name, relation.name
+
+        with patch.dict(frappe.conf, {"aos_shorts_notification_aggregation": True}), patch.object(
+            NotificationService, "_deliver"
+        ), patch("aos.services.notifications.service.publish_created_after_commit"), patch(
+            "aos.api.notifications.notification.publish_group_state_after_commit"
+        ), self._without_inbox_limits():
+            first, first_like = like(self.actor, 1)
+            second, _ = like(self.other, 2)
+            frappe.set_user(self.owner)
+            individual = list_notifications_impl(category="activity")["data"]
+            self.assertEqual(individual["unread_count"], 2)
+            grouped = list_notifications_impl(category="activity", grouped=1)["data"]
+            self.assertEqual(grouped["unread_count"], 1)
+            self.assertEqual(len(grouped["items"]), 1)
+            self.assertEqual(grouped["items"][0]["id"], second)
+            self.assertEqual(grouped["items"][0]["aggregation"]["actor_count"], 2)
+            self.assertNotIn(self.actor, repr(grouped["items"]))
+            later, _ = like(third, 3)
+            frappe.set_user(self.owner)
+            self.assertTrue(mark_notification_read_impl(notification_id=second, grouped=1)["ok"])
+            for name in (first, second):
+                self.assertEqual(int(frappe.db.get_value("AOS Notification", name, "is_read")), 1)
+            self.assertEqual(int(frappe.db.get_value("AOS Notification", later, "is_read")), 0)
+            # Suppress an actor before the group mutation: retained hidden rows are not consumed.
+            frappe.db.delete("AOS Short Like", {"name": first_like})
+            result = delete_notification_impl(notification_id=second, grouped=1)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(frappe.db.exists("AOS Notification", first))
+            self.assertFalse(frappe.db.exists("AOS Notification", second))
+            self.assertTrue(frappe.db.exists("AOS Notification", later))
+            refreshed = list_notifications_impl(category="activity", grouped=1)["data"]
+            self.assertEqual(refreshed["unread_count"], 1)
+            self.assertEqual(refreshed["items"][0]["aggregation"]["actor_count"], 1)
+            self.assertEqual(refreshed["items"][0]["id"], later)
+            frappe.db.set_value("AOS Short", short.name, "audience", "only_me")
+            self.assertEqual(list_notifications_impl(category="activity", grouped=1)["data"]["items"], [])
+            self.assertEqual(delete_notification_impl(notification_id=later, grouped=1)["error"],
+                             "NOTIFICATION_NOT_FOUND")
+
+    def test_short_owner_preview_does_not_authorize_engagement_notifications(self):
+        frappe.set_user(self.owner)
+        short = self.make_short(owner=self.owner)
+        for lifecycle, moderation, audience in (
+            ("Published", "Approved", "only_me"), ("Draft", "Draft", "everyone"),
+            ("Hidden", "Approved", "everyone"),
+        ):
+            frappe.db.set_value("AOS Short", short.name, {
+                "lifecycle_status": lifecycle, "moderation_status": moderation, "audience": audience,
+            })
+            with patch("aos.services.notifications.service.NotificationService._deliver") as deliver:
+                self.assertIsNone(NotificationService.notify_short_like(user=self.owner, actor=self.actor, short_id=short.name))
+                deliver.assert_not_called()
+
+    def test_short_comment_engagement_notification_relation_and_inbox_lifecycle(self):
+        from aos.services.shorts import service
+
+        frappe.set_user(self.owner)
+        short = self.make_short(owner=self.owner)
+        with patch.dict(frappe.conf, {"aos_shorts_engagement_notifications": True}), patch(
+            "aos.services.shorts.service._rate"
+        ), patch.object(NotificationService, "_deliver"), self._without_inbox_limits():
+            comment = service.create_comment(short_id=short.name, comment="Comment for reaction")['data']['id']
+            frappe.set_user(self.actor)
+            self.assertTrue(service.like_comment(comment_id=comment)['ok'])
+            self.assertTrue(service.like_comment(comment_id=comment)['ok'])
+            filters = {"user": self.owner, "actor": self.actor, "type": "short_comment_like"}
+            self.assertEqual(frappe.db.count("AOS Notification", filters), 1)
+            notification = frappe.db.get_value("AOS Notification", filters, "name")
+            frappe.set_user(self.owner)
+            self.assertIn(notification, {row['id'] for row in list_notifications_impl(category="activity")['data']['items']})
+            frappe.set_user(self.actor)
+            self.assertTrue(service.dislike_comment(comment_id=comment)['ok'])
+            frappe.set_user(self.owner)
+            self.assertNotIn(notification, {row['id'] for row in list_notifications_impl(category="activity")['data']['items']})
+            frappe.set_user(self.actor)
+            self.assertTrue(service.like_comment(comment_id=comment)['ok'])
+            self.assertEqual(frappe.db.count("AOS Notification", filters), 1)
+            frappe.db.set_value("AOS Short", short.name, "audience", "only_me")
+            frappe.set_user(self.owner)
+            self.assertNotIn(notification, {row['id'] for row in list_notifications_impl(category="activity")['data']['items']})
+
+    def test_comment_mentions_replies_and_repost_use_canonical_context(self):
+        from aos.services.shorts import service
+        from aos.services.notifications.repository import inbox_row_visible
+
+        frappe.set_user(self.owner)
+        short = self.make_short(owner=self.owner)
+        with patch.dict(frappe.conf, {"aos_shorts_engagement_notifications": True}), patch(
+            "aos.services.shorts.service._rate"
+        ), patch.object(NotificationService, "_deliver"), self._without_inbox_limits():
+            root = service.create_comment(short_id=short.name, comment="Parent")['data']['id']
+            frappe.set_user(self.actor)
+            target = ensure_public_account_id(self.other)
+            reply = service.create_comment(short_id=short.name, parent_comment_id=root, comment="Mention in reply",
+                                           mention_account_ids=[target, target])['data']['id']
+            self.assertEqual(frappe.db.count("AOS Short Mention", {"comment": reply, "mentioned_account": target}), 1)
+            service.repost_short(short_id=short.name)
+            frappe.set_user(self.owner)
+            items = list_notifications_impl(category="activity")['data']['items']
+            reply_event = next(row for row in items if row['type'] == 'comment_reply')
+            self.assertEqual(reply_event['payload']['comment_id'], root)
+            self.assertEqual(reply_event['payload']['reply_id'], reply)
+            repost = next(row for row in items if row['type'] == 'short_repost')
+            frappe.set_user(self.other)
+            mention = next(row for row in list_notifications_impl(category="activity")['data']['items'] if row['type'] == 'short_mention')
+            self.assertEqual(mention['payload']['comment_id'], reply)
+            self.assertEqual(mention['payload']['source_type'], 'reply')
+            frappe.set_user(self.actor)
+            service.undo_repost_short(short_id=short.name)
+            service.delete_comment(comment_id=reply)
+            for recipient, event in ((self.owner, reply_event), (self.owner, repost), (self.other, mention)):
+                row = frappe.db.get_value("AOS Notification", event['id'], ["type", "actor", "payload"], as_dict=True)
+                self.assertFalse(inbox_row_visible(recipient, row))
+
+    def test_public_short_link_denies_blocked_authenticated_viewer(self):
+        from aos.services.shorts.policy import can_view
+
+        frappe.set_user(self.actor)
+        short = self.make_short(owner=self.actor)
+        self.assertTrue(can_view(short, viewer=self.owner))
+        self.assertTrue(can_view(short, viewer=None))
+        frappe.get_doc({"doctype": "AOS User Block", "blocker_user": self.actor,
+                        "blocked_user": self.owner, "status": "Active"}).insert(ignore_permissions=True)
+        self.assertFalse(can_view(short, viewer=self.owner))
+        self.assertTrue(can_view(short, viewer=self.actor))
+
+    def test_signed_delivery_preflight_is_read_only_and_requires_exact_fields(self):
+        from aos.api.notifications.callback import handle_delivery_callback_impl
+
+        payload = {"operation": "authorize_short_delivery", "job_id": "fixture-job",
+                   "idempotency_key": "fixture-key", "dispatch_id": "fixture-key",
+                   "dispatch_generation": 1, "dispatch_token": "fixture-token"}
+        with patch("aos.api.notifications.callback.read_signed_json_callback_payload", return_value=payload), patch(
+            "aos.api.notifications.callback.authorize_short_notification_delivery", return_value=False
+        ) as authorize, patch("aos.api.notifications.callback.execute_callback_atomically") as mutate:
+            response = handle_delivery_callback_impl()
+            self.assertTrue(response["ok"])
+            self.assertIs(response["data"]["allowed"], False)
+            authorize.assert_called_once_with(payload)
+            mutate.assert_not_called()
+            payload["unexpected"] = True
+            response = handle_delivery_callback_impl()
+            self.assertEqual(response["error"], "DELIVERY_CALLBACK_INVALID")
+            mutate.assert_not_called()
+
     def test_realtime_creation_rechecks_social_block_before_foreground_delivery(self):
         with patch("aos.services.notifications.realtime._after_commit") as after_commit:
             with patch("aos.services.notifications.service.NotificationService._deliver"):

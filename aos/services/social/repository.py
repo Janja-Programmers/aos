@@ -432,6 +432,7 @@ class SocialRepository:
         limit: int,
         after_creation: str | None = None,
         after_name: str | None = None,
+        through_creation: str | None = None,
     ) -> list[dict[str, str]]:
         bounded = max(1, min(int(limit or 1), 500))
         params: dict[str, object] = {"target": target, "limit": bounded}
@@ -442,6 +443,10 @@ class SocialRepository:
               AND (f.creation > %(after_creation)s
                    OR (f.creation = %(after_creation)s AND f.name > %(after_name)s))
             """
+        cutoff_sql = ""
+        if through_creation is not None:
+            params["through_creation"] = through_creation
+            cutoff_sql = "AND f.creation <= %(through_creation)s"
         rows = frappe.db.sql(
             f"""
             SELECT f.follower_user AS user, f.creation, f.name
@@ -458,6 +463,7 @@ class SocialRepository:
                       OR (b.blocked_user = %(target)s AND b.blocker_user = f.follower_user))
               )
               {cursor_sql}
+              {cutoff_sql}
             ORDER BY f.creation ASC, f.name ASC
             LIMIT %(limit)s
             """,

@@ -8,11 +8,12 @@ from frappe.model.document import Document
 from frappe.utils import now_datetime
 
 from aos.services.shorts.identity import generate_short_id
+from aos.services.shorts.constants import MODERATION_STATES, PUBLISHED_MODERATION_STATES
 
 _CONTENT_TYPES = {"Video", "Photo"}
 _LIFECYCLE = {"Draft", "Processing", "Pending Review", "Published", "Rejected", "Hidden", "Failed", "Deleted"}
 _PROCESSING = {"Not Required", "Queued", "Processing", "Retry Waiting", "Ready", "Failed", "Cancelled"}
-_MODERATION = {"Draft", "Pending", "Approved", "Rejected", "Hidden"}
+_MODERATION = set(MODERATION_STATES)
 _AUDIENCES = {"everyone", "followers", "friends", "only_me"}
 
 class AOSShort(Document):
@@ -55,7 +56,7 @@ class AOSShort(Document):
             frappe.throw("Photo Short cannot reference raw video Media")
         if self.lifecycle_status == "Published":
             if self.processing_status not in {"Ready", "Not Required"}: frappe.throw("Short is not technically ready")
-            if self.moderation_status != "Approved": frappe.throw("Short is not approved")
+            if self.moderation_status not in PUBLISHED_MODERATION_STATES: frappe.throw("Invalid published moderation state")
             if not self.posted_on: self.posted_on = now_datetime()
         if self.lifecycle_status == "Deleted" and not self.deleted_at:
             self.deleted_at = now_datetime()
