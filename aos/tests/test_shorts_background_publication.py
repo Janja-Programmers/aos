@@ -65,7 +65,7 @@ class TestShortsBackgroundPublication(TestCase):
             def get_doc(doctype, *args):
                 return audit if isinstance(doctype, dict) else short
             with (
-                patch.object(moderation_service.frappe, "db") as db,
+                patch.object(moderation_service.frappe, "db", new_callable=MagicMock) as db,
                 patch.object(moderation_service.frappe, "get_doc", side_effect=get_doc),
                 patch.object(moderation_service, "_enqueue_short_search_index"),
                 patch.object(publication, "alert_review") as alert,
@@ -85,7 +85,7 @@ class TestShortsBackgroundPublication(TestCase):
             short = self.short(lifecycle_status=lifecycle, moderation_status="Background Pending", moderation_generation=generation)
             job = SimpleNamespace(name="JOB", target_name=short.name, context_json=json.dumps({"revision": 2, "moderation_generation": 3}))
             with (
-                patch.object(moderation_service.frappe, "db") as db,
+                patch.object(moderation_service.frappe, "db", new_callable=MagicMock) as db,
                 patch.object(moderation_service.frappe, "get_doc", return_value=short),
             ):
                 db.exists.return_value = True
@@ -96,7 +96,7 @@ class TestShortsBackgroundPublication(TestCase):
         short = self.short(lifecycle_status="Published", moderation_status="Background Pending")
         job = SimpleNamespace(target_doctype="AOS Short", target_name=short.name, context_json=json.dumps({"revision": 2, "moderation_generation": 3}))
         with (
-            patch.object(moderation_service.frappe, "db") as db,
+            patch.object(moderation_service.frappe, "db", new_callable=MagicMock) as db,
             patch.object(moderation_service.frappe, "get_doc", return_value=short),
             patch.object(publication, "alert_review") as alert,
         ):

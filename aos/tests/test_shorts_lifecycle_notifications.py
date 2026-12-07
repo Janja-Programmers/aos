@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aos.services.notifications.contracts import canonical_event, validate_persistent_payload
 from aos.services.notifications.service import NotificationService
@@ -24,7 +24,7 @@ class TestShortsLifecycleNotifications(TestCase):
 
     def check(self, kind, short, *, user=OWNER, actor=None, enabled=True, **payload):
         with (
-            patch.object(notification_policy.frappe, "db") as db,
+            patch.object(notification_policy.frappe, "db", new_callable=MagicMock) as db,
             patch.object(notification_policy, "lifecycle_notifications_enabled", return_value=enabled),
         ):
             db.get_value.return_value = short
@@ -75,7 +75,7 @@ class TestShortsLifecycleNotifications(TestCase):
 
     def test_failure_producer_does_not_announce_retries_or_stale_generation(self):
         with (
-            patch.object(publication.frappe, "db") as db,
+            patch.object(publication.frappe, "db", new_callable=MagicMock) as db,
             patch.object(NotificationService, "notify_short_processing_failed") as notify,
         ):
             db.get_value.return_value = self.short(lifecycle_status="Processing", processing_status="Retry Waiting")

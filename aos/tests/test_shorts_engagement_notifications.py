@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aos.services.notifications.contracts import canonical_event, validate_persistent_payload
 from aos.services.notifications.service import NotificationService
@@ -35,7 +35,7 @@ class TestShortsEngagementNotifications(TestCase):
         short = short or self.short()
         comments = comments or {COMMENT: self.comment()}
         with (
-            patch.object(notification_policy.frappe, "db") as db,
+            patch.object(notification_policy.frappe, "db", new_callable=MagicMock) as db,
             patch.object(notification_policy, "engagement_notifications_enabled", return_value=enabled),
             patch.object(notification_policy, "creator_is_available", return_value=True),
             patch.object(notification_policy, "is_blocked_between", return_value=blocked),
@@ -124,7 +124,7 @@ class TestShortsEngagementNotifications(TestCase):
         with (
             patch.object(engagement_notifications, "engagement_notifications_enabled", return_value=False) as enabled,
             patch.object(engagement_notifications, "resolve_account_reference", return_value=OWNER) as resolve,
-            patch.object(engagement_notifications.frappe, "db") as db,
+            patch.object(engagement_notifications.frappe, "db", new_callable=MagicMock) as db,
             patch.object(NotificationService, "notify_short_mention") as mention,
             patch.object(NotificationService, "notify_short_reuse") as reuse,
         ):

@@ -2,7 +2,7 @@
 from datetime import datetime
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aos.services.notifications.service import NotificationService
 from aos.services.shorts import notification_fanout as fanout
@@ -38,7 +38,7 @@ class TestShortsNotificationFanout(TestCase):
     def test_creation_is_transactional_and_idempotent(self):
         with (
             patch.object(fanout, "_short", return_value=short()),
-            patch.object(fanout.frappe, "db") as db,
+            patch.object(fanout.frappe, "db", new_callable=MagicMock) as db,
             patch.object(fanout.frappe, "get_doc") as get,
             patch.object(fanout, "now_datetime", return_value=NOW),
         ):
@@ -61,7 +61,7 @@ class TestShortsNotificationFanout(TestCase):
             patch.object(fanout, "public_account_id_for_user", return_value="ACC-" + "A" * 20),
             patch.object(NotificationService, "_display_name", return_value="Creator"),
             patch.object(NotificationService, "notify", return_value=object()) as notify,
-            patch.object(fanout.frappe, "db") as db,
+            patch.object(fanout.frappe, "db", new_callable=MagicMock) as db,
             patch.object(fanout, "now_datetime", return_value=NOW),
         ):
             repo.return_value.list_active_followers_for_event_page.side_effect = pages
@@ -83,7 +83,7 @@ class TestShortsNotificationFanout(TestCase):
         with (
             patch.object(fanout, "_short", return_value=short(audience="only_me")),
             patch.object(fanout, "SocialRepository") as repo,
-            patch.object(fanout.frappe, "db") as db,
+            patch.object(fanout.frappe, "db", new_callable=MagicMock) as db,
         ):
             self.assertEqual(fanout._process_locked(job()), "cancelled")
             self.assertEqual(db.set_value.call_args.args[2]["status"], "Cancelled")
@@ -93,7 +93,7 @@ class TestShortsNotificationFanout(TestCase):
         for attempts in (0, fanout.MAX_ATTEMPTS - 1):
             current = job(attempt_count=attempts, cursor_name="edge0001")
             with (
-                patch.object(fanout.frappe, "db") as db,
+                patch.object(fanout.frappe, "db", new_callable=MagicMock) as db,
                 patch.object(fanout.frappe, "get_doc", return_value=current),
                 patch.object(task, "_process_locked", side_effect=RuntimeError("failure")),
                 patch.object(task, "now_datetime", return_value=NOW),
@@ -115,7 +115,7 @@ class TestShortsNotificationFanout(TestCase):
 
     def test_completed_job_is_not_reprocessed(self):
         with (
-            patch.object(fanout.frappe, "db") as db,
+            patch.object(fanout.frappe, "db", new_callable=MagicMock) as db,
             patch.object(fanout.frappe, "get_doc", return_value=job(status="Completed")),
             patch.object(task, "_process_locked") as process,
         ):
@@ -132,3 +132,29 @@ class TestShortsNotificationFanout(TestCase):
             for identity in ("old", "new"):
                 NotificationService.notify_short_like(user=OWNER, actor="actor@example.invalid", short_id=SHORT, event_identity=identity)
             self.assertEqual(notify.call_args_list[0].kwargs["dedupe_key"], notify.call_args_list[1].kwargs["dedupe_key"])
+
+    def test_failed_fanout_recovery_requires_effective_record_permissions(self):
+        current = job(status="Failed", cursor_name="edge0001")
+        for grants in ((False,), (True, False), (True, True, False), (True, True, True)):
+            with (
+                self.subTest(grants=grants),
+                patch.object(fanout.frappe, "session", SimpleNamespace(user=OWNER)),
+                patch.object(fanout.frappe, "db", new_callable=MagicMock) as db,
+                patch.object(fanout.frappe, "get_doc", return_value=current) as get,
+                patch.object(fanout, "has_doctype_permission", side_effect=grants) as permitted,
+                patch.object(fanout, "now_datetime", return_value=NOW),
+            ):
+                if all(grants):
+                    fanout.retry_failed_fanout(SHORT)
+                    db.set_value.assert_called_once()
+                    values = db.set_value.call_args.args[2]
+                    self.assertEqual(values["status"], "Queued")
+                    self.assertNotIn("cursor_name", values)
+                    permitted.assert_called_with(user=OWNER, doctype="AOS Short", ptype="write", docname=SHORT)
+                else:
+                    with self.assertRaises(fanout.frappe.PermissionError):
+                        fanout.retry_failed_fanout(SHORT)
+                    db.set_value.assert_not_called()
+                    if not grants[0]:
+                        get.assert_not_called()
+                db.commit.assert_not_called()

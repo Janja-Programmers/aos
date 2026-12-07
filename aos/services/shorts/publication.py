@@ -16,7 +16,7 @@ def alert_review(short, *, outcome: str) -> None:
     """Durable staff inbox alert, under the caller's Short row lock.
 
     Only the built-in Administrator receives this initial staff alert. Other
-    reviewers can use the System Manager-only Short list filtered by status.
+    reviewers can use the permission-protected Short list filtered by status.
     The Short and moderation job retain the evidence; no content in the alert.
     """
     subject = f"Short moderation {outcome} (generation {int(short.moderation_generation or 0)})"

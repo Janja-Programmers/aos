@@ -1,7 +1,7 @@
 """Grouped inbox projection, signed cursors and mutation boundaries."""
 from datetime import datetime, timedelta
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from aos.services.notifications import aggregation as agg
 from aos.services.shorts import cursor as signed_cursor
@@ -45,7 +45,7 @@ class TestShortsNotificationAggregation(TestCase):
         first = row("z", "hidden")
         second = row("y", "visible", minutes=1)
         third = row("x", "visible", minutes=2)
-        with patch.object(agg, "BATCH_SIZE", 2), patch.object(agg.frappe, "db") as db, patch.object(
+        with patch.object(agg, "BATCH_SIZE", 2), patch.object(agg.frappe, "db", new_callable=MagicMock) as db, patch.object(
             agg, "inbox_row_visible", side_effect=lambda user, r: r["actor"] != "hidden"
         ):
             db.sql.side_effect = [[first, second], [third]]
@@ -59,7 +59,7 @@ class TestShortsNotificationAggregation(TestCase):
             self.assertEqual(params["snapshot"], NOW)
 
     def test_scan_budget_fails_without_partial_count(self):
-        with patch.object(agg, "SCAN_LIMIT", 1), patch.object(agg.frappe, "db") as db, patch.object(
+        with patch.object(agg, "SCAN_LIMIT", 1), patch.object(agg.frappe, "db", new_callable=MagicMock) as db, patch.object(
             agg, "inbox_row_visible", return_value=True
         ), patch.object(agg, "count_visible_notifications", return_value=0):
             db.sql.return_value = [row("b", "a"), row("a", "b")]
@@ -119,7 +119,7 @@ class TestShortsNotificationAggregation(TestCase):
         hidden = row("y", "hidden", minutes=2)
         other = row("x", "a", minutes=3, short=OTHER)
         visible = row("w", "b", minutes=4)
-        with patch.object(agg.frappe, "db") as db, patch.object(
+        with patch.object(agg.frappe, "db", new_callable=MagicMock) as db, patch.object(
             agg, "inbox_row_visible", side_effect=lambda u, r: r["actor"] != "hidden"
         ):
             db.sql.return_value = [visible, other, hidden, head]
@@ -134,7 +134,7 @@ class TestShortsNotificationAggregation(TestCase):
 
     def test_individual_projection_locks_one_owned_row(self):
         anchor = row("z", "a", kind="short_comment")
-        with patch.object(agg.frappe, "db") as db, patch.object(agg, "inbox_row_visible", return_value=True):
+        with patch.object(agg.frappe, "db", new_callable=MagicMock) as db, patch.object(agg, "inbox_row_visible", return_value=True):
             db.sql.return_value = [anchor]
             self.assertEqual(agg.locked_group_members(OWNER, anchor), [anchor])
             self.assertEqual(db.sql.call_args.args[1], (OWNER, "z"))
@@ -142,7 +142,7 @@ class TestShortsNotificationAggregation(TestCase):
 
     def test_mutation_budget_fails_before_returning_members(self):
         anchor = row("z", "a")
-        with patch.object(agg, "SCAN_LIMIT", 1), patch.object(agg.frappe, "db") as db:
+        with patch.object(agg, "SCAN_LIMIT", 1), patch.object(agg.frappe, "db", new_callable=MagicMock) as db:
             db.sql.return_value = [anchor, row("y", "b")]
             with self.assertRaises(agg.AggregationUnavailable):
                 agg.locked_group_members(OWNER, anchor)

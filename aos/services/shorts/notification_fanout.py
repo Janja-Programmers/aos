@@ -12,6 +12,7 @@ from aos.api.shared.db import is_duplicate_entry_error
 from aos.services.accounts.identity import public_account_id_for_user
 from aos.services.shorts.policy import creator_is_available, distribution_eligible
 from aos.services.social.repository import SocialRepository
+from aos.utils.doctype_permissions import has_doctype_permission
 
 DOCTYPE = "AOS Short Notification Fanout"
 BATCH_SIZE = 50
@@ -114,8 +115,14 @@ def _process_locked(job) -> str:
 
 def retry_failed_fanout(short_id: str) -> None:
     """Internal operator recovery; not whitelisted; caller owns commit."""
-    frappe.only_for("System Manager")
+    user = frappe.session.user
+    if not has_doctype_permission(user=user, doctype=DOCTYPE, ptype="read"):
+        raise frappe.PermissionError("Fan-out recovery is not allowed.")
     job = frappe.get_doc(DOCTYPE, short_id, for_update=True)
+    if not has_doctype_permission(user=user, doctype=DOCTYPE, ptype="read", doc=job) or not has_doctype_permission(
+        user=user, doctype="AOS Short", ptype="write", docname=job.short_id,
+    ):
+        raise frappe.PermissionError("Fan-out recovery is not allowed.")
     if job.status != "Failed":
         raise ValueError("Only failed fan-out can be retried")
     frappe.db.set_value(DOCTYPE, job.name, {
