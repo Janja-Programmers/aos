@@ -4,13 +4,9 @@
 (() => {
   "use strict";
 
-  const POLICY = Object.freeze({
-    purpose: "category_icon",
-    maxSizeBytes: 5 * 1024 * 1024,
-    allowedMimeTypes: Object.freeze(["image/jpeg", "image/png", "image/webp"]),
-    allowedExtensions: Object.freeze([".jpg", ".jpeg", ".png", ".webp"]),
-  });
+  const PURPOSE = "category_icon";
   const API = Object.freeze({
+    getCapabilities: "aos.api.v1.media.get_capabilities",
     initUpload: "aos.api.v1.media.init_upload",
     confirmUpload: "aos.api.v1.media.confirm_upload",
     getMediaUrl: "aos.api.v1.media.get_media_url",
@@ -182,32 +178,21 @@
     return match ? match[1] : "";
   }
 
-  function contentTypeFor(file) {
-    const declared = String(file.type || "").trim().toLowerCase();
-    if (POLICY.allowedMimeTypes.includes(declared)) {
-      return declared;
-    }
-    return ({
-      ".jpg": "image/jpeg",
-      ".jpeg": "image/jpeg",
-      ".png": "image/png",
-      ".webp": "image/webp",
-    })[extensionFor(file.name)] || "";
-  }
-
-  function validateFileBasics(file) {
+  function validateFileBasics(file, policy) {
     if (!(file instanceof File) || file.size <= 0) {
       throw new Error(__("Choose a valid image file."));
     }
-    if (file.size > POLICY.maxSizeBytes) {
-      throw new Error(__("Category images must not exceed 5 MB."));
+    if (file.size > policy.max_size_bytes) {
+      throw new Error(__("Image exceeds the Media size limit."));
     }
     const extension = extensionFor(file.name);
-    const contentType = contentTypeFor(file);
-    if (!POLICY.allowedExtensions.includes(extension) || !contentType) {
-      throw new Error(__("Choose a JPG, PNG, or WebP image."));
+    const contentType = policy.mime_by_extension[extension];
+    if (!policy.allowed_extensions.includes(extension) || !contentType) {
+      throw new Error(__("Choose an image format supported by Media."));
     }
-    return contentType;
+    // Browser MIME detection is not authoritative. Media checks the actual bytes.
+    const declared = String(file.type || "").trim().toLowerCase();
+    return declared && declared !== "application/octet-stream" ? declared : contentType;
   }
 
   async function sha256Hex(file) {
@@ -266,7 +251,7 @@
     }
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = POLICY.allowedMimeTypes.join(",");
+    input.accept = "image/*";
     input.multiple = false;
     input.addEventListener("change", () => {
       const file = Array.from(input.files || [])[0];
@@ -287,11 +272,12 @@
       if (frm.is_dirty()) {
         await frm.save();
       }
-      const contentType = validateFileBasics(file);
+      const policy = await callAos(API.getCapabilities, { purpose: PURPOSE }, __("Could not load the Media upload policy."), "GET");
+      const contentType = validateFileBasics(file, policy);
       const checksum = await sha256Hex(file);
       setBusy(frm, true, __("Preparing Media upload…"));
       const initialized = await callAos(API.initUpload, {
-        purpose: POLICY.purpose,
+        purpose: PURPOSE,
         filename: file.name,
         content_type: contentType,
         size_bytes: file.size,

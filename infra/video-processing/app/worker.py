@@ -130,7 +130,7 @@ def _probe_video(path: str) -> dict[str, Any]:
 	result = _run(
 		[
 			"ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS, "-select_streams", "V:0",
-			"-show_entries", "stream=codec_name,width,height:format=duration",
+			"-show_entries", "stream=codec_name,width,height:format=duration,format_name",
 			"-of", "json", path,
 		],
 		"Video metadata probe failed",
@@ -147,7 +147,8 @@ def _probe_video(path: str) -> dict[str, Any]:
 		codec = str(stream.get("codec_name") or "").lower()
 	except (IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
 		raise VideoProcessingError("Invalid video metadata") from exc
-	if not math.isfinite(duration) or duration <= 0:
+	if (not math.isfinite(duration) or duration <= 0
+			or str((data.get("format") or {}).get("format_name") or "") in {"mpeg", "mpegts"}):
 		try:
 			return probe_video_file(
 				Path(path), max_duration=float(settings.max_duration_seconds),

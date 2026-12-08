@@ -15,7 +15,7 @@ from aos.services.media.content_validation import (
 from aos.services.media.video_container_probe import ProbeUnavailable
 from aos.services.media.ingest_capacity import format_ingest_slot
 
-_FORMATS = {"image/avif": "AVIF", "image/bmp": "BMP", "image/tiff": "TIFF", "image/gif": "GIF"}
+_FORMATS = {"image/avif": "AVIF", "image/bmp": "BMP", "image/tiff": "TIFF", "image/gif": "GIF", "image/jp2": "JPEG2000", "image/vnd.microsoft.icon": "ICO"}
 
 
 def _heif_command(source: Path, dest: Path | None = None, *, output_limit: int) -> str:

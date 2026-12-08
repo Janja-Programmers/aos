@@ -29,7 +29,7 @@ class CompositionError(RuntimeError):
 def _clip_info(path: str, timeout: int) -> tuple[float, bool]:
     result = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS,
-         "-show_entries", "stream=codec_type,duration:stream_disposition=attached_pic:format=duration", "-of", "json", path],
+         "-show_entries", "stream=codec_type,duration:stream_disposition=attached_pic:format=duration,format_name", "-of", "json", path],
         capture_output=True, text=True, timeout=timeout, check=False,
     )
     try:
@@ -46,7 +46,8 @@ def _clip_info(path: str, timeout: int) -> tuple[float, bool]:
                 duration = float(data.get("format", {}).get("duration") or 0)
             except (TypeError, ValueError):
                 duration = 0.0
-        if not math.isfinite(duration) or duration <= 0:
+        if (not math.isfinite(duration) or duration <= 0
+                or str(data.get("format", {}).get("format_name") or "") in {"mpeg", "mpegts"}):
             settings = get_settings()
             try:
                 duration = float(probe_video_file(

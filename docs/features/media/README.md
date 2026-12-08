@@ -45,6 +45,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `complete_multipart_upload` | POST | Session required | Client |
 | `confirm_upload` | POST | Session required | Client |
 | `delete_media` | POST | Session required | Client |
+| `get_capabilities` | GET | Session required | Client |
 | `get_media_url` | GET | Guest allowed | Client |
 | `init_upload` | POST | Session required | Client |
 | `multipart_part_urls` | POST | Session required | Client |
@@ -245,18 +246,33 @@ Current purpose policy is centralized in `aos/services/media/media_purposes.py`.
 | `profile_image` | Public | Supported still images | 5 MiB | `AOS Profile`, one; 64px minimum, 8000px maximum. |
 | `seller_banner` | Public | Supported still images | 10 MiB | `AOS Seller`, one; minimum 320x120. |
 | `ad_image` | Public | Supported still images | 10 MiB | `AOS Ad`, up to four; 64px minimum. |
-| `ad_video` | Public | MP4/QuickTime | 200 MiB | `AOS Ad`, one; maximum 300 seconds. |
+| `ad_video` | Public | Shared client video registry; normalized MP4 | 200 MiB | `AOS Ad`, one; maximum 300 seconds; optional multipart from 16 MiB; normalize on confirm. |
 | `review_image` | Public | Supported still images | 10 MiB | `AOS Review`, up to five. |
 | `live_cover` | Public | Supported still images | 10 MiB | `AOS Live Stream`, one. |
 | `category_icon` | Public | Supported still images | 5 MiB | `AOS Category`, one; category write permission. |
 | `short_thumbnail` | Public | JPEG/PNG/WebP | 5 MiB | Internal/generated only; `AOS Short`, one. |
 | `sound_upload` | Public | MPEG/MP4/AAC/WAV/Ogg audio | 50 MiB | `AOS Sound`, one; maximum 600 seconds. |
 | `verification_document` | Private | JPEG/PNG/WebP/PDF | 20 MiB | `AOS Verification Request`, up to ten. |
-| `chat_attachment` | Private | image/video/audio/PDF | 50 MiB | `AOS Message`, up to ten. |
+| `chat_attachment` | Private | Shared image/video, audio and allowed documents | 50 MiB | `AOS Message`, up to ten. |
 | `background_removal_source` | Private | Supported still images | 10 MiB | Unattached processing source. |
-| `short_video_raw` | Private | MP4/QuickTime, WebM, MKV, 3GP/3G2, AVI | 300 MiB | `AOS Short`, one; maximum 600 seconds; processing required; multipart at 16 MiB+. |
+| `short_video_raw` | Private | Shared client video registry | 300 MiB | `AOS Short`, one; maximum 600 seconds; processing required; multipart at 16 MiB+. |
 
 Private signed URLs are never stored in DocTypes or logs. Verification-document URLs are additionally capped to ten minutes.
+
+### Unified client format contract (policy 2.0)
+
+`aos/services/media/media_formats.py` owns the shared ordinary client image and video formats, MIME aliases, video codec allowlist and demuxer contract. `media_purposes.py` owns per-purpose size, duration, visibility, attachment and permission rules. `python scripts/sync_media_formats.py` regenerates the isolated video companion registry and probe; CI checks for drift.
+
+- Images: JPEG (`jpg`, `jpeg`, `jfif`, `jpe`), PNG, WebP, HEIC/HEIF (`heic`, `heif`, `hif`), AVIF, BMP, TIFF (`tif`, `tiff`), single-frame GIF, JPEG 2000 (`jp2`, `j2k`) and ICO. Extended still images normalize to WebP. Animated and multi-page uploads remain rejected; RAW/DNG, JPEG XL, SVG and unsupported formats are not advertised.
+- Videos: MP4/M4V, MOV/QT, WebM, MKV, AVI, 3GP/3G2, WMV/ASF, MPG/MPEG/MPE/VOB, TS/MTS/M2TS and FLV. Actual streams must satisfy the bounded codec, dimension and duration checks. A container or extension is not proof of compatibility.
+- Ads and private Chat video uploads normalize to H.264/AAC MP4 (audio optional) before `Uploaded`. New canonical keys end in `.mp4`. Inputs remain in private staging; Chat outputs remain private. Shorts preserves its asynchronous processing, composition, and playback contract. No existing stored media is rewritten.
+- Existing image and video byte limits, privacy rules and attachment counts remain unchanged. Ad video supports opt-in resumable multipart (`upload_mode=auto` selects multipart at 16 MiB or larger, or explicitly request `multipart`). Omitted mode or explicit `direct` retains the direct upload contract for Ads. Flutter/Web should respect the returned `upload_mode` and multipart contract.
+- Ad/Chat normalization is synchronous and bounded to 120 seconds of FFmpeg execution, plus I/O/probes. It uses a host-local admission slot, file/CPU/memory limits and streams the normalized output to object storage. This is not a full asynchronous video-processing migration: large, complex, HDR or high-resolution recordings may fail or exceed request budgets. Validate application/gateway timeouts and capacity in staging; move heavy normalization to a dedicated asynchronous worker before broad production rollout. HDR tone mapping, 8K input, professional RAW image decoding and actual device corpus acceptance remain separate work.
+- APP hosts require `/usr/bin/ffmpeg`, `/usr/bin/ffprobe`, `/usr/bin/prlimit`, Pillow with required decoders and existing HEIF tools. Rebuild the video companion using the generated registry. Explicit pre-existing `VIDEO_ALLOWED_CODECS` overrides can restrict Shorts compatibility; remove an obsolete override or configure a reviewed subset. Do not widen private verification/internal derived media policies.
+
+#### `GET /api/method/aos.api.v1.media.get_capabilities`
+
+Authenticated, rate-limited request with `purpose` (e.g. `ad_video`). The response contains `policy_version`, `allowed_extensions`, `allowed_content_types`, `mime_by_extension`, `mime_aliases`, size/duration/dimension/item limits, `video_processing_mode`, video codec/output policy and multipart settings. `normalize_on_confirm` means confirmation returns a normalized video, not a new job; `feature_async` means the consuming feature owns its existing asynchronous workflow. For mixed Chat attachments video normalization applies only to video files. A role-protected purpose still requires its normal upload permission. Internal purposes are excluded. Backend validation is authoritative even when a client caches this response.
 
 ### Data layer
 

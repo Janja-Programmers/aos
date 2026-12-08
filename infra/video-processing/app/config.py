@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from app.media_formats import VIDEO_CODECS, VIDEO_CODEC_DEFAULT
+
 
 def _clean(value: object | None, default: str = "") -> str:
     text = str(value or "").strip()
@@ -96,7 +98,7 @@ class Settings:
     ffmpeg_timeout_seconds: int = _int("VIDEO_FFMPEG_TIMEOUT_SECONDS", 3600, min_value=60, max_value=7200)
     ffmpeg_threads: int = _int("VIDEO_FFMPEG_THREADS", 2, min_value=1, max_value=16)
     callback_timeout_seconds: int = _int("VIDEO_CALLBACK_TIMEOUT_SECONDS", 60, min_value=5, max_value=300)
-    allowed_video_codecs: tuple[str, ...] = _csv("VIDEO_ALLOWED_CODECS", "h264,hevc,vp8,vp9,av1,mpeg4,h263,mjpeg,mpeg2video")
+    allowed_video_codecs: tuple[str, ...] = tuple(codec for codec in (_csv("VIDEO_ALLOWED_CODECS") or tuple(VIDEO_CODEC_DEFAULT.split(","))) if codec in VIDEO_CODECS)
     callback_allowed_hosts: tuple[str, ...] = field(default_factory=_callback_allowed_hosts)
 
     classification_enabled: bool = _bool("VIDEO_CLASSIFICATION_ENABLED", True)

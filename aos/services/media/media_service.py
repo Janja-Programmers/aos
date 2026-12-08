@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, BinaryIO, Iterable
 
 import frappe
 from frappe.query_builder.functions import Count
@@ -32,6 +32,8 @@ from aos.services.media.content_validation import (
 )
 from aos.services.media.media_purposes import MediaPurpose, get_media_purpose, CHAT_DOCUMENT_EXTENSIONS, EXTENDED_IMAGE_TYPES
 from aos.services.media.image_ingest import normalize_extended_image
+from aos.services.media.media_formats import IMAGE_MIME_BY_EXTENSION, VIDEO_MIME_BY_EXTENSION
+from aos.services.media.video_ingest import normalize_video_file
 from aos.services.media.ingest_capacity import format_ingest_slot
 from aos.services.media.video_container_probe import InvalidVideo, ProbeUnavailable, probe_video_file
 from aos.services.media.observability import media_log
@@ -142,7 +144,7 @@ class MediaService:
         self._assert_purpose_upload_allowed(user=user, policy=policy, system=system)
 
         clean_filename = self._normalize_filename(filename)
-        clean_content_type = self._normalize_content_type(content_type, clean_filename)
+        clean_content_type = self._normalize_content_type(content_type, clean_filename, policy)
         clean_size = self._normalize_size(size_bytes)
         clean_duration = self._validate_duration(policy, duration_seconds)
         if policy.processing_required and policy.max_duration_seconds and clean_duration is None:
@@ -152,6 +154,7 @@ class MediaService:
             )
         clean_checksum = self._normalize_checksum(checksum_sha256)
         validate_filename_extension(clean_filename, policy.allowed_extensions)
+        self._validate_media_extension_type(clean_filename, clean_content_type)
         self._validate_upload_request(
             purpose_rule=policy,
             content_type=clean_content_type,
@@ -252,7 +255,7 @@ class MediaService:
         final_key = self.generate_object_key(
             owner_user=user,
             purpose_rule=policy,
-            filename=self._canonical_upload_filename(clean_filename, clean_content_type),
+            filename=self._canonical_upload_filename(clean_filename, clean_content_type, policy),
         )
         staging_key = (
             final_key
@@ -846,14 +849,19 @@ class MediaService:
                 raise
             raise MediaValidationError(str(exc), code=code) from exc
 
-        final_stat = self._finalize_staged_object(
-            doc=doc,
-            source_bucket=upload_bucket,
-            source_object_key=upload_key,
-            expected_size=validated.size_bytes,
-            finalized_bytes=validated.finalized_bytes,
-            content_type=validated.content_type,
-        )
+        try:
+            final_stat = self._finalize_staged_object(
+                doc=doc,
+                source_bucket=upload_bucket,
+                source_object_key=upload_key,
+                expected_size=validated.size_bytes,
+                finalized_bytes=validated.finalized_bytes,
+                finalized_stream=validated.finalized_stream,
+                content_type=validated.content_type,
+            )
+        finally:
+            if validated.finalized_stream is not None:
+                validated.finalized_stream.close()
 
         previous_values = {
             "status": doc.status,
@@ -926,7 +934,7 @@ class MediaService:
         policy = self._get_purpose_or_raise(purpose)
         clean_duration = self._validate_duration(policy, duration_seconds)
         clean_filename = self._normalize_filename(filename)
-        clean_content_type = self._normalize_content_type(content_type, clean_filename)
+        clean_content_type = self._normalize_content_type(content_type, clean_filename, policy)
         payload = bytes(data or b"")
         validate_filename_extension(clean_filename, policy.allowed_extensions)
         self._validate_upload_request(
@@ -939,6 +947,8 @@ class MediaService:
             claimed_content_type=clean_content_type,
             allowed_content_types=policy.allowed_content_types,
         )
+        if policy.normalize_video_on_confirm and detected.startswith("video/"):
+            raise MediaValidationError("Use the staged upload contract for client video normalization", code="INVALID_FILE")
         checksum, verified_size = sha256_chunks([payload], content_type=detected)
         if verified_size != len(payload):
             raise MediaValidationError("Media size verification failed", code="INVALID_FILE")
@@ -989,7 +999,7 @@ class MediaService:
         object_key = self.generate_object_key(
             owner_user=user,
             purpose_rule=policy,
-            filename=self._canonical_upload_filename(clean_filename, clean_content_type),
+            filename=self._canonical_upload_filename(clean_filename, clean_content_type, policy),
         )
         try:
             stat = self.storage.put_bytes(
@@ -1072,7 +1082,7 @@ class MediaService:
         policy = self._get_purpose_or_raise(purpose)
         clean_duration = self._validate_duration(policy, duration_seconds)
         clean_filename = self._normalize_filename(filename)
-        claimed_type = self._normalize_content_type(content_type, clean_filename)
+        claimed_type = self._normalize_content_type(content_type, clean_filename, policy)
         validate_filename_extension(clean_filename, policy.allowed_extensions)
         clean_bucket = str(bucket or "").strip().strip("/")
         clean_key = str(object_key or "").strip().strip("/")
@@ -2087,11 +2097,26 @@ class MediaService:
         except MediaContentValidationError as exc:
             raise MediaValidationError(str(exc), code=exc.code) from exc
 
-    def _normalize_content_type(self, content_type: str, filename: str) -> str:
+    def _normalize_content_type(self, content_type: str, filename: str, policy: MediaPurpose | None = None) -> str:
         clean = normalize_content_type(content_type)
+        if clean == "application/octet-stream" and policy and policy.client_upload_allowed and policy.media_kind in {"image", "video", "mixed"}:
+            extension = os.path.splitext(filename)[1].lower()
+            clean = IMAGE_MIME_BY_EXTENSION.get(extension) or VIDEO_MIME_BY_EXTENSION.get(extension) or clean
         if not clean:
             raise MediaValidationError("Content type is required", code="UNSUPPORTED_MEDIA_TYPE")
         return clean
+
+    @staticmethod
+    def _validate_media_extension_type(filename: str, content_type: str) -> None:
+        extension = os.path.splitext(filename)[1].lower()
+        expected = IMAGE_MIME_BY_EXTENSION.get(extension) or VIDEO_MIME_BY_EXTENSION.get(extension)
+        if not expected or expected == content_type:
+            return
+        if {expected, content_type} <= {"video/mp4", "video/quicktime", "audio/mp4"}:
+            return
+        if {expected, content_type} <= {"image/heic", "image/heif"}:
+            return
+        raise MediaValidationError("File extension and declared content type differ", code="UNSUPPORTED_MEDIA_TYPE")
 
     def _normalize_checksum(self, checksum: str | None) -> str:
         try:
@@ -2143,7 +2168,7 @@ class MediaService:
         size_bytes: int,
         requested_mode: str | None,
     ) -> str:
-        requested = str(requested_mode or "auto").strip().lower()
+        requested = str(requested_mode or ("auto" if policy.multipart_required_above_threshold else "direct")).strip().lower()
         if requested not in {"auto", "direct", "multipart"}:
             raise MediaValidationError("Invalid upload mode", code="VALIDATION_ERROR")
 
@@ -2152,7 +2177,8 @@ class MediaService:
             and int(getattr(policy, "multipart_threshold_bytes", 0) or 0)
         )
         threshold = int(getattr(policy, "multipart_threshold_bytes", 0) or 0)
-        multipart_required = supports_multipart and threshold > 0 and int(size_bytes) >= threshold
+        above_threshold = supports_multipart and threshold > 0 and int(size_bytes) >= threshold
+        multipart_required = above_threshold and policy.multipart_required_above_threshold
 
         if requested == "multipart" and not supports_multipart:
             raise MediaValidationError(
@@ -2164,7 +2190,7 @@ class MediaService:
                 "Multipart upload is required for this file",
                 code="MULTIPART_REQUIRED",
             )
-        if requested == "multipart" or (requested == "auto" and multipart_required):
+        if requested == "multipart" or (requested == "auto" and above_threshold):
             return "multipart"
         return "direct"
 
@@ -2447,6 +2473,11 @@ class MediaService:
             height = None
             duration_seconds = None
             streamed_video = False
+            if detected.startswith("video/") and purpose_rule.normalize_video_on_confirm:
+                return self._normalize_uploaded_video(
+                    doc=doc, bucket=bucket, object_key=object_key, size_bytes=int(stat.size),
+                    policy=purpose_rule, content_type=detected,
+                )
             if detected.startswith("video/"):
                 # Preserve the bounded range-only path for conventional MP4/MOV.
                 # Fragmented MP4 and other supported containers require a local
@@ -2554,6 +2585,47 @@ class MediaService:
             finalized_bytes=finalized_bytes,
         )
 
+    def _normalize_uploaded_video(self, *, doc, bucket: str, object_key: str, size_bytes: int,
+                                  policy: MediaPurpose, content_type: str) -> _ValidatedObject:
+        digest = hashlib.sha256()
+        total = 0
+        with format_ingest_slot(), tempfile.TemporaryDirectory(prefix="aos-video-normalize-") as directory:
+            source = Path(directory) / "source.video"
+            destination = Path(directory) / "playback.mp4"
+            with source.open("wb") as stream:
+                for chunk in self.storage.iter_chunks(bucket, object_key, chunk_size=CHUNK_SIZE):
+                    total += len(chunk)
+                    if total > size_bytes:
+                        raise MediaValidationError("Uploaded file changed during verification", code="UPLOAD_INCOMPLETE")
+                    digest.update(chunk)
+                    stream.write(chunk)
+            if total != size_bytes:
+                raise MediaValidationError("Uploaded file changed during verification", code="UPLOAD_INCOMPLETE")
+            expected = str(getattr(doc, "expected_checksum", "") or "").strip().lower()
+            if expected and digest.hexdigest() != expected:
+                raise MediaValidationError("Uploaded file checksum does not match", code="CHECKSUM_MISMATCH")
+            with source.open("rb") as stream:
+                validate_magic_type(head=stream.read(64 * 1024), claimed_content_type=content_type,
+                                    allowed_content_types=frozenset({content_type}))
+            try:
+                result = normalize_video_file(source, destination, max_size_bytes=policy.max_size_bytes,
+                                              max_duration_seconds=policy.max_duration_seconds)
+            except InvalidVideo as exc:
+                code = "DURATION_EXCEEDED" if str(exc) == "Video duration exceeds the allowed limit." else "INVALID_FILE"
+                raise MediaContentValidationError(str(exc), code=code) from exc
+            # Linux holds the open file descriptor after the private temp directory
+            # is removed. The confirmation boundary closes it even on storage failure.
+            rendition = destination.open("rb")
+            try:
+                output_digest, output_size = sha256_chunks(iter(lambda: rendition.read(CHUNK_SIZE), b""))
+                rendition.seek(0)
+                return _ValidatedObject(content_type="video/mp4", size_bytes=output_size, source_size_bytes=total,
+                                        checksum_sha256=output_digest, width=result["width"], height=result["height"],
+                                        duration_seconds=result["duration"], finalized_stream=rendition)
+            except BaseException:
+                rendition.close()
+                raise
+
     def _probe_uploaded_video(self, *, bucket: str, object_key: str, size_bytes: int,
                               max_duration: float | None, content_type: str) -> tuple[float, str, int]:
         digest = hashlib.sha256()
@@ -2587,10 +2659,16 @@ class MediaService:
         source_object_key: str,
         expected_size: int,
         finalized_bytes: bytes | None = None,
+        finalized_stream: BinaryIO | None = None,
         content_type: str | None = None,
     ) -> ObjectStat:
         try:
-            if finalized_bytes is not None:
+            if finalized_stream is not None:
+                final_stat = self.storage.put_stream(
+                    bucket=doc.bucket, object_key=doc.object_key, stream=finalized_stream,
+                    length=expected_size, content_type=str(content_type or "application/octet-stream"),
+                )
+            elif finalized_bytes is not None:
                 final_stat = self.storage.put_bytes(
                     bucket=doc.bucket,
                     object_key=doc.object_key,
@@ -3013,7 +3091,9 @@ class MediaService:
         )
 
     @staticmethod
-    def _canonical_upload_filename(filename: str, content_type: str) -> str:
+    def _canonical_upload_filename(filename: str, content_type: str, policy: MediaPurpose | None = None) -> str:
+        if policy and policy.normalize_video_on_confirm and content_type.startswith("video/"):
+            return os.path.splitext(filename)[0] + ".mp4"
         if content_type in EXTENDED_IMAGE_TYPES:
             return os.path.splitext(filename)[0] + ".webp"
         return filename
@@ -3063,6 +3143,7 @@ class _ValidatedObject:
         height: int | None,
         duration_seconds: float | None = None,
         finalized_bytes: bytes | None = None,
+        finalized_stream: BinaryIO | None = None,
     ):
         self.content_type = content_type
         self.size_bytes = size_bytes
@@ -3072,6 +3153,7 @@ class _ValidatedObject:
         self.height = height
         self.duration_seconds = duration_seconds
         self.finalized_bytes = finalized_bytes
+        self.finalized_stream = finalized_stream
 
 
 def serialize_media_doc(doc, *, url: str | None = None, include_private_fields: bool = False) -> dict:
