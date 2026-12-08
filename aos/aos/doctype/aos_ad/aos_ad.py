@@ -67,6 +67,7 @@ class AOSAd(Document):
             self._normalize_content()
             self._validate_owner_boundary()
             self._validate_lifecycle()
+            self._validate_moderation_boundary()
             self._validate_seller_state()
             action = self._status_action()
             lifecycle_only = action in {"expire", "suspend"} and not self._content_requires_full_validation()
@@ -171,6 +172,9 @@ class AOSAd(Document):
         if self.is_new():
             normalize_status(self.status)
             if action == "create":
+                from aos.services.ads.publication import background_enabled
+                if self.status == "Active" and background_enabled() and self.flags.get("aos_moderation_write") and self.moderation_status == "Background Pending":
+                    return
                 if self.status != STATUS_REVIEWING:
                     frappe.throw("New ads must enter the Reviewing state.", exc=frappe.ValidationError)
                 return
@@ -189,6 +193,21 @@ class AOSAd(Document):
             validate_status_transition(old_status, new_status, action=action)
         elif old_status in {"Deleted", "Suspended"} and action != "import":
             frappe.throw("This ad cannot be modified.", exc=frappe.ValidationError)
+
+    def _validate_moderation_boundary(self) -> None:
+        from aos.services.ads.publication import assert_can_activate, background_enabled
+
+        fields = ("moderation_status", "moderation_revision", "moderation_generation", "moderation_reason")
+        previous = self.get_doc_before_save()
+        if previous and not self.flags.get("aos_moderation_write"):
+            if any(self.has_value_changed(field) for field in fields):
+                frappe.throw("Moderation state is service-owned.", exc=frappe.PermissionError)
+            if (background_enabled() or int(previous.moderation_generation or 0)) and any(
+                self.has_value_changed(field) for field in ("title", "description", "category", "details", "images", "video_media", "location")
+            ):
+                frappe.throw("Content changes require the Ads update service.", exc=frappe.PermissionError)
+        if self.status == "Active":
+            assert_can_activate(self)
 
     def _validate_seller_state(self) -> None:
         row = frappe.db.get_value("AOS Seller", self.seller, ["name", "status"], as_dict=True)

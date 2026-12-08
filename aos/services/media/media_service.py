@@ -1268,9 +1268,20 @@ class MediaService:
             # Connectivity/authorization failures are not evidence of a missing object.
             raise MediaStorageError("Storage is temporarily unavailable") from exc
 
+    @staticmethod
+    def _restricted_ad_media_names(rows, *, user: str | None) -> set[str]:
+        from aos.services.ads.visibility import moderation_restricted_media_ads
+
+        return moderation_restricted_media_ads(
+            [getattr(row, "attached_name", None) for row in rows if getattr(row, "attached_doctype", None) == "AOS Ad"],
+            viewer=user,
+        )
+
     def get_public_url(self, media_id: str) -> str:
         doc = self.get_media_doc(media_id)
         if doc.visibility != "Public" or doc.status not in ACTIVE_READABLE_STATUSES:
+            return ""
+        if self._restricted_ad_media_names([doc], user=getattr(frappe.session, "user", None)):
             return ""
         return self._public_url_for_doc(doc)
 
@@ -1292,11 +1303,14 @@ class MediaService:
                 "visibility": "Public",
                 "status": ["in", sorted(ACTIVE_READABLE_STATUSES)],
             },
-            fields=["name", "bucket", "object_key"],
+            fields=["name", "bucket", "object_key", "attached_doctype", "attached_name"],
             limit=max(1, len(unique)),
         )
+        restricted = self._restricted_ad_media_names(rows, user=getattr(frappe.session, "user", None))
         result: dict[str, str] = {}
         for row in rows:
+            if getattr(row, "attached_doctype", None) == "AOS Ad" and row.attached_name in restricted:
+                continue
             try:
                 url = self._public_url_for_doc(row)
             except MediaError:
@@ -1467,10 +1481,17 @@ class MediaService:
             fields=["name", "bucket", "object_key", "attached_name"],
             limit=max(1, len(media_ids)),
         )
+        restricted = set()
+        if attached_doctype == "AOS Ad":
+            from aos.services.ads.visibility import moderation_restricted_media_ads
+
+            restricted = moderation_restricted_media_ads(
+                [row.attached_name for row in rows], viewer=getattr(frappe.session, "user", None),
+            )
         result: dict[tuple[str, str], str] = {}
         for row in rows:
             key = (str(row.name), str(row.attached_name or ""))
-            if key not in expected:
+            if key not in expected or key[1] in restricted:
                 continue
             try:
                 url = self._public_url_for_doc(row)
@@ -1997,6 +2018,8 @@ class MediaService:
 
     def assert_user_can_read(self, doc, user: str | None) -> None:
         if doc.visibility == "Public":
+            if self._restricted_ad_media_names([doc], user=user):
+                raise MediaPermissionError("You cannot access this media", code="MEDIA_ACCESS_DENIED")
             return
         clean_user = str(user or "").strip()
         if not clean_user or clean_user == "Guest":

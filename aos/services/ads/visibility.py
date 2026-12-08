@@ -69,3 +69,30 @@ def require_public_ad_for_viewer(*, public_id: Any, viewer: str = "Guest") -> ob
     if not rows:
         raise AdsNotFoundError("Ad not found.")
     return rows[0]
+
+
+def moderation_restricted_media_ads(ad_names, *, viewer: str | None) -> set[str]:
+    """Return targets whose media URLs must not be issued to this viewer.
+
+    The owner and permission-authorized staff retain evidence access. This
+    does not revoke previously distributed public storage URLs.
+    """
+    names = sorted({str(name or "").strip() for name in ad_names if name})
+    if not names:
+        return set()
+    rows = frappe.get_all("AOS Ad", filters={"name": ["in", names]},
+                          fields=["name", "seller", "status", "moderation_status"], limit=len(names))
+    restricted = [row for row in rows if row.moderation_status in {"Quarantined", "Rejected"}
+                  or row.status == "Declined"
+                  or (row.status == "Reviewing" and row.moderation_status in {"Pending", "Flagged", "Error"})]
+    if not restricted:
+        return set()
+    user = str(viewer or "Guest").strip()
+    if user in {"", "Guest"}:
+        return {row.name for row in restricted}
+    from aos.utils.doctype_permissions import has_doctype_permission
+
+    sellers = sorted({row.seller for row in restricted if row.seller})
+    owned = set(frappe.get_all("AOS Seller", filters={"name": ["in", sellers], "user": user}, pluck="name", limit=len(sellers))) if sellers else set()
+    return {row.name for row in restricted if row.seller not in owned and not has_doctype_permission(
+        user=user, doctype="AOS Ad", ptype="read", docname=row.name)}

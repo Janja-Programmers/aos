@@ -214,9 +214,26 @@ class TestMarketplaceDiscoveryArchitectureContracts(unittest.TestCase):
 
 
     def test_manual_review_can_override_automatic_nonterminal_decisions(self):
-        lifecycle=text('aos/services/ads/lifecycle.py')
-        assert 'frozenset({STATUS_REVIEWING, STATUS_DECLINED}), STATUS_ACTIVE' in lifecycle
-        assert 'frozenset({STATUS_REVIEWING, STATUS_ACTIVE}), STATUS_DECLINED' in lifecycle
+        from aos.services.ads.constants import AD_STATUSES, STATUS_ACTIVE, STATUS_DECLINED, STATUS_REVIEWING
+        from aos.services.ads.errors import AdsConflictError
+        from aos.services.ads.lifecycle import validate_status_transition
+
+        # Background moderation also permits a human to approve an already
+        # active Ad. Test the transition contract, not the spelling of its rules.
+        for action, target, allowed in (
+            ('manual_review_allow', STATUS_ACTIVE, {STATUS_REVIEWING, STATUS_DECLINED, STATUS_ACTIVE}),
+            ('manual_review_reject', STATUS_DECLINED, {STATUS_REVIEWING, STATUS_ACTIVE}),
+        ):
+            for status in sorted(AD_STATUSES):
+                with self.subTest(action=action, status=status):
+                    if status in allowed:
+                        transition = validate_status_transition(status, target, action=action)
+                        self.assertEqual(transition.old_status, status)
+                        self.assertEqual(transition.new_status, target)
+                        self.assertEqual(transition.changed, status != target)
+                    else:
+                        with self.assertRaises(AdsConflictError):
+                            validate_status_transition(status, target, action=action)
 
 
     def test_saved_search_reuses_live_search_query_minimum(self):

@@ -4,14 +4,16 @@ from __future__ import annotations
 import hashlib
 
 import frappe
-from frappe.utils import add_days, today
+from frappe.utils import add_days, today, now_datetime
 
 from aos.api.shared.auth import require_login
 from aos.api.shared.rate_limit import rate_limit
 from aos.api.shared.responses import fail, ok
 from aos.api.shared.validators import resolve_location
 from aos.services.ads.api import run_ads_api
-from aos.services.ads.constants import STATUS_REVIEWING
+from aos.services.ads.constants import STATUS_ACTIVE, STATUS_REVIEWING
+from aos.services.ads.publication import background_enabled, prepare_moderation, dispatch_unavailable
+from aos.services.ads.indexing import enqueue_discovery_refresh
 from aos.services.ads.errors import AdsPermissionError, AdsValidationError
 from aos.services.ads.media import attach_all, prepare_image_rows, prepare_video
 from aos.services.ads.mutations import apply_ad_values
@@ -64,7 +66,11 @@ def create_ad_impl(**kwargs):
 
         ad = frappe.new_doc("AOS Ad")
         ad.flags.aos_status_action = "create"
-        ad.status = STATUS_REVIEWING
+        background = background_enabled()
+        ad.status = STATUS_ACTIVE if background else STATUS_REVIEWING
+        prepare_moderation(ad, background=background)
+        if background:
+            ad.published_on = now_datetime()
         ad.submission_key_hash = key_hash
         ad.expires_on = add_days(today(), get_aos_settings_snapshot().ad_expiry_days)
         apply_ad_values(ad, values, include_market=True)
@@ -78,9 +84,13 @@ def create_ad_impl(**kwargs):
 
         attach_all(user=current_user, ad_name=ad.name, image_ids=[row["media"] for row in image_rows], video_id=video_id)
         moderation_job = enqueue_ad_moderation(ad.name, source="ad_create")
+        if moderation_job is None:
+            dispatch_unavailable(ad)
+        if background:
+            enqueue_discovery_refresh(ad.name, status=ad.status, source="ad_background_publish")
         record_ad_posted_activity(user=current_user, ad_id=ad.name)
         ads_log("created", status=ad.status, outcome="success")
-        return ok("Ad created and queued for review.", data={
+        return ok("Ad published." if background else "Ad created and queued for review.", data={
             "id":ad.public_id,"status":ad.status,"version":str(ad.modified),
             "review_job_queued": bool(getattr(moderation_job,"name",None)),
         })

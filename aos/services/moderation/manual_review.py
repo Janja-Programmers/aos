@@ -61,6 +61,7 @@ def _apply_feature_decision(job, *, decision: str, reason: str, reviewer: str) -
             reason=reason,
             version=str(doc.modified or ""),
             reviewer=reviewer,
+            expected_job=job,
         )
         return
 

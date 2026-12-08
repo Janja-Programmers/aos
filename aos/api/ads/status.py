@@ -16,6 +16,7 @@ from aos.services.ads.lifecycle import transition_for_action
 from aos.services.ads.media import release_all
 from aos.services.ads.mutations import apply_transition, lock_ad
 from aos.services.ads.observability import ads_log
+from aos.services.ads.publication import assert_can_activate
 from aos.services.ads.validation import ensure_known_fields, normalize_identifier, normalize_text
 from aos.services.marketplace_discovery.ids import resolve_ad_name
 from aos.utils.aos_settings import get_aos_settings_snapshot
@@ -51,6 +52,8 @@ def set_ad_status_impl(**kwargs):
         # the exact owner version loaded by the client.
         if transition.changed:
             assert_version(doc, kwargs.get("version"))
+            if transition.new_status == "Active":
+                assert_can_activate(doc)
             apply_transition(doc, transition)
             if action == ACTION_MARK_AVAILABLE and (not doc.expires_on or getdate(doc.expires_on) < getdate(today())):
                 doc.expires_on=add_days(today(), get_aos_settings_snapshot().ad_expiry_days)
