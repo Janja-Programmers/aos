@@ -60,7 +60,7 @@ def list_my_ads_impl(**kwargs):
         rows = frappe.db.sql(
             f"""
             SELECT a.name, a.public_id, a.title, a.country, a.location, loc.location AS location_name,
-                   a.status, a.currency, a.price, a.price_type, a.offer_price, a.offer_start_date,
+                   a.status, a.moderation_status, a.currency, a.price, a.price_type, a.offer_price, a.offer_start_date,
                    a.offer_end_date, a.decline_reason, a.creation, a.modified,
                    CASE
                      WHEN a.offer_price IS NOT NULL AND a.offer_price > 0

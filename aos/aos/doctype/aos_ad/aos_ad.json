@@ -39,6 +39,10 @@
   "reviewed_by",
   "review_source",
   "review_result",
+  "moderation_status",
+  "moderation_revision",
+  "moderation_generation",
+  "moderation_reason",
   "status",
   "column_break_uadk",
   "total_reviews",
@@ -371,6 +375,39 @@
    "label": "Wishlist Count",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "moderation_status",
+   "fieldtype": "Select",
+   "label": "Moderation Status",
+   "options": "\nPending\nBackground Pending\nApproved\nFlagged\nError\nRejected\nQuarantined",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "moderation_revision",
+   "fieldtype": "Int",
+   "label": "Moderation Revision",
+   "default": "0",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "moderation_generation",
+   "fieldtype": "Int",
+   "label": "Moderation Generation",
+   "default": "0",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "moderation_reason",
+   "fieldtype": "Small Text",
+   "label": "Moderation Reason",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "grid_page_length": 50,

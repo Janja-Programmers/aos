@@ -334,6 +334,10 @@ def dispatch_moderation_job(moderation_job_id: str) -> object:
 		job.last_error = "Moderation is disabled"
 		job.completed_at = now_datetime()
 		job.save(ignore_permissions=True)
+		if job.target_doctype == "AOS Ad":
+			from aos.services.ads.publication import apply_failure
+
+			apply_failure(job)
 		complete_outbox_without_callback(
 			job_doctype="AOS Moderation Job",
 			job_name=job.name,
@@ -540,7 +544,7 @@ def mark_moderation_job_failed(
 	job.save(ignore_permissions=True)
 
 	config = get_moderation_config()
-	if not config.fail_open or job.target_doctype == "AOS Short":
+	if not config.fail_open or job.target_doctype in {"AOS Short", "AOS Ad"}:
 		_hold_target_for_review(job, error_text, preserve_prepublication=config.fail_open)
 
 	if not dispatch_failure:
@@ -571,50 +575,9 @@ def _reason_text(reasons: list[Any], fallback: str) -> str:
 
 
 def _apply_ad_decision(job, decision: str, reasons: list[Any]) -> None:
-	from aos.services.ads.lifecycle import validate_status_transition
-	from aos.services.ads.mutations import apply_transition
+	from aos.services.ads.publication import apply_result
 
-	rows = frappe.db.sql("SELECT name FROM `tabAOS Ad` WHERE name=%s FOR UPDATE", (job.target_name,))
-	if not rows:
-		return
-	ad = frappe.get_doc("AOS Ad", job.target_name)
-	if str(job.content_version or "") != str(ad.modified or ""):
-		return
-	if ad.status in {"Deleted", "Sold", "Expired", "Suspended"}:
-		return
-
-	# A moderation callback may only decide content that is still awaiting the
-	# matching review. Generation/callback correlation is enforced by the shared
-	# moderation job boundary; this additional state check prevents a late job
-	# from overwriting a newer seller or moderator decision.
-	if ad.status != "Reviewing":
-		return
-
-	seller_user = frappe.db.get_value("AOS Seller", ad.seller, "user") or ad.seller
-	if decision == "allow":
-		transition = validate_status_transition(ad.status, "Active", action="moderation_allow")
-		apply_transition(ad, transition)
-		ad.decline_reason = None
-		ad.save(ignore_permissions=True)
-		_notify_ad_approved(user=seller_user, ad=ad)
-		_enqueue_ad_index(ad)
-		_enqueue_ad_search_index(ad.name, source="ad_moderation_allow")
-	elif decision == "reject":
-		transition = validate_status_transition(ad.status, "Declined", action="moderation_reject")
-		apply_transition(ad, transition)
-		ad.decline_reason = _reason_text(reasons, "Rejected by content moderation.")
-		ad.save(ignore_permissions=True)
-		_notify_ad_rejected(user=seller_user, ad=ad)
-		_enqueue_ad_index(ad)
-		_enqueue_ad_search_index(ad.name, source="ad_moderation_reject")
-	else:
-		# Reviewing -> Reviewing is intentionally idempotent; retain a bounded
-		# reason for manual review without reopening a public ad.
-		ad.flags.aos_status_action = "moderation_review"
-		ad.decline_reason = _reason_text(reasons, "Requires manual content review.")
-		ad.save(ignore_permissions=True)
-		_enqueue_ad_index(ad)
-		_enqueue_ad_search_index(ad.name, source="ad_moderation_review")
+	apply_result(job, decision, _reason_text(reasons, "Moderation review completed."))
 
 
 def _apply_review_decision(job, decision: str, reasons: list[Any]) -> None:
@@ -751,13 +714,9 @@ def _apply_short_decision(job, decision: str, reasons: list[Any]) -> None:
 
 def _hold_target_for_review(job, error_text: str, *, preserve_prepublication: bool = False) -> None:
 	if job.target_doctype == "AOS Ad":
-		if frappe.db.exists("AOS Ad", job.target_name):
-			frappe.db.set_value(
-				"AOS Ad",
-				job.target_name,
-				{"status": "Reviewing", "decline_reason": error_text},
-				update_modified=True,
-			)
+		from aos.services.ads.publication import apply_failure
+
+		apply_failure(job)
 	elif job.target_doctype == "AOS Review":
 		# Review create/edit already enters Pending before dispatch. On provider
 		# failure, preserve that fail-closed state and never override a later
@@ -852,12 +811,12 @@ def enqueue_ad_moderation(ad_id: str, *, source: str = "ad_create") -> object | 
 		target_doctype="AOS Ad",
 		target_name=ad.name,
 		target_owner=seller_user,
-		content_version=str(ad.modified or ""),
+		content_version=f"{int(ad.moderation_revision or 0)}:{int(ad.moderation_generation or 0)}" if int(ad.moderation_generation or 0) else str(ad.modified or ""),
 		content_kind="ad",
 		source=source,
 		text_items=text_items,
 		media_items=media_items,
-		context={"initial_status": ad.status},
+		context={"initial_status": ad.status, **({"revision": int(ad.moderation_revision or 0), "moderation_generation": int(ad.moderation_generation or 0)} if int(ad.moderation_generation or 0) else {})},
 		enqueue=True,
 	)
 

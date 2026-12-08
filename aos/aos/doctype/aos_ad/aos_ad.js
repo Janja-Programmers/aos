@@ -43,6 +43,7 @@
   function removeReviewButtons(frm) {
     frm.remove_custom_button(__("Approve Ad"), REVIEW_GROUP);
     frm.remove_custom_button(__("Reject Ad"), REVIEW_GROUP);
+    frm.remove_custom_button(__("Retry moderation"), REVIEW_GROUP);
   }
 
   function ensureSavedState(frm) {
@@ -81,7 +82,7 @@
         method: REVIEW_API,
         type: "POST",
         freeze: true,
-        freeze_message: decision === "approve" ? __("Approving Ad...") : __("Rejecting Ad..."),
+        freeze_message: decision === "approve" ? __("Approving Ad...") : decision === "retry" ? __("Retrying moderation...") : __("Rejecting Ad..."),
         args: {
           ad_id: publicId,
           decision,
@@ -92,7 +93,7 @@
       const data = unwrap(response, __("The Ad could not be reviewed."));
       await frm.reload_doc();
       frappe.show_alert({
-        message: decision === "approve" ? __("Ad approved.") : __("Ad rejected."),
+        message: decision === "approve" ? __("Ad approved.") : decision === "retry" ? __("Moderation queued.") : __("Ad rejected."),
         indicator: "green",
       });
       return data;
@@ -113,7 +114,7 @@
       return;
     }
     frappe.confirm(
-      __("Approve this Ad and make it active in the marketplace?"),
+      __("Approve the current Ad content? Sold and expired Ads will retain their listing status."),
       () => submitReview(frm, "approve")
     );
   }
@@ -145,11 +146,17 @@
     }
 
     const status = String(frm.doc.status || "").trim();
-    if (APPROVE_STATUSES.has(status)) {
+    const moderation = String(frm.doc.moderation_status || "");
+    const pending = ["Background Pending", "Flagged", "Error", "Quarantined", "Rejected"].includes(moderation);
+    const inactive = ["Sold", "Expired"].includes(status) && pending;
+    if (APPROVE_STATUSES.has(status) || (status === "Active" && pending) || inactive) {
       frm.add_custom_button(__("Approve Ad"), () => approveAd(frm), REVIEW_GROUP);
     }
-    if (REJECT_STATUSES.has(status)) {
+    if (REJECT_STATUSES.has(status) || inactive) {
       frm.add_custom_button(__("Reject Ad"), () => rejectAd(frm), REVIEW_GROUP);
+    }
+    if (["Active", "Reviewing"].includes(status) && ["Flagged", "Error"].includes(moderation)) {
+      frm.add_custom_button(__("Retry moderation"), () => submitReview(frm, "retry"), REVIEW_GROUP);
     }
   }
 

@@ -527,7 +527,7 @@ def serialize_my_ad_list_item(
             )
         ),
         "version": str(getattr(ad_doc, "modified", "") or ""),
-        "capabilities": owner_capabilities(_norm(getattr(ad_doc, "status", None))),
+        "capabilities": owner_capabilities(_norm(getattr(ad_doc, "status", None)), getattr(ad_doc, "moderation_status", None)),
         "country": _norm(
             getattr(
                 ad_doc,
@@ -668,7 +668,7 @@ def serialize_ad_for_edit(
             None,
         ),
         "version": str(getattr(ad_doc, "modified", "") or ""),
-        "capabilities": owner_capabilities(getattr(ad_doc, "status", None)),
+        "capabilities": owner_capabilities(getattr(ad_doc, "status", None), getattr(ad_doc, "moderation_status", None)),
         "country": getattr(
             ad_doc,
             "country",

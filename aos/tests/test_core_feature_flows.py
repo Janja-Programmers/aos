@@ -165,6 +165,79 @@ class TestCoreFeatureFlows(AOSFeatureTestMixin, FrappeTestCase):
         self.assertEqual(frappe.db.count("AOS Ad Image", {"parent": ad_name}), 1)
 
 
+    def test_background_ad_creation_publishes_with_durable_moderation_intent(self):
+        from aos.services.ads import publication
+        from aos.services.moderation_service import get_moderation_config
+        from dataclasses import replace
+
+        user = self.make_user("ad-background")
+        country, _, _ = self.preference_defaults()
+        category = self.make_category()
+        location = self.make_location(country=country)
+        media = self.make_media(owner=user, purpose="ad_image")
+        frappe.set_user(user)
+        config = replace(get_moderation_config(), enabled=True)
+        with (
+            patch.object(publication, "background_enabled", return_value=True),
+            patch("aos.api.ads.create.background_enabled", return_value=True),
+            patch("aos.api.ads.create.rate_limit", return_value=None),
+            patch("aos.api.ads.create.prepare_image_rows", return_value=[{"media": media.name, "is_primary": 1, "sort_order": 0}]),
+            patch("aos.api.ads.create.prepare_video", return_value=None),
+            patch("aos.api.ads.create.attach_all"),
+            patch("aos.api.ads.create.enqueue_discovery_refresh") as refresh,
+            patch("aos.api.ads.create.record_ad_posted_activity"),
+            patch("aos.services.moderation_service.get_moderation_config", return_value=config),
+            patch("aos.services.transactional_outbox.register_after_commit_publish"),
+        ):
+            response = create_ad_impl(title=f"{self.prefix} Background Ad", description="A valid background moderation listing.",
+                category=category, location=location, price_type="Fixed", price=123,
+                images=[{"media_id": media.name, "is_primary": 1, "sort_order": 0}], idempotency_key=f"{self.prefix}-background-ad")
+        self.assertTrue(response.get("ok"), response)
+        data = response["data"]
+        self.assertEqual(data["status"], "Active")
+        self.assertTrue(data["review_job_queued"])
+        ad_name = frappe.db.get_value("AOS Ad", {"public_id": data["id"]}, "name")
+        self._track_created("created_ad_names", ad_name)
+        ad = frappe.get_doc("AOS Ad", ad_name)
+        self.assertEqual((ad.status, ad.moderation_status), ("Active", "Background Pending"))
+        self.assertEqual((ad.moderation_revision, ad.moderation_generation), (1, 1))
+        self.assertTrue(ad.published_on)
+        job = frappe.db.get_value("AOS Moderation Job", {"target_doctype": "AOS Ad", "target_name": ad.name}, ["name", "content_version"], as_dict=True)
+        self.assertTrue(job)
+        self.assertEqual(job.content_version, "1:1")
+        self.assertTrue(frappe.db.exists("AOS Transactional Outbox", {"job_doctype": "AOS Moderation Job", "job_name": job.name}))
+        refresh.assert_called_once()
+        self.assertEqual(frappe.db.get_value("AOS Seller", ad.seller, "total_ads"), 1)
+
+        # Drive the real aggregate/audit mutations without contacting the AI
+        # service. The shared callback tests cover transport correlation.
+        from aos.services.ads.review import review_ad
+        from aos.services.ads.visibility import require_public_ad_for_viewer
+        from aos.services.ads.errors import AdsNotFoundError
+        durable_job = frappe.get_doc("AOS Moderation Job", job.name)
+        frappe.set_user("Administrator")
+        with (
+            patch.object(publication, "enqueue_discovery_refresh"),
+            patch("aos.services.ads.review.enqueue_discovery_refresh"),
+            patch("aos.services.ads.review.NotificationService.notify_ad_approved"),
+        ):
+            require_public_ad_for_viewer(public_id=ad.public_id)
+            publication.apply_result(durable_job, "reject", "Synthetic high-confidence policy result.")
+            ad.reload()
+            self.assertEqual((ad.status, ad.moderation_status), ("Reviewing", "Quarantined"))
+            self.assertEqual(frappe.db.get_value("AOS Seller", ad.seller, "total_ads"), 0)
+            with self.assertRaises(AdsNotFoundError):
+                require_public_ad_for_viewer(public_id=ad.public_id)
+            self.assertTrue(frappe.db.exists("Notification Log", {"for_user": "Administrator", "document_type": "AOS Ad", "document_name": ad.name}))
+            reviewed = review_ad(public_id=ad.public_id, decision="approve", reason="", version=str(ad.modified), reviewer="Administrator")
+            self.assertEqual((reviewed.status, reviewed.moderation_status), ("Active", "Approved"))
+            self.assertEqual(reviewed.moderation_generation, 2)
+            publication.apply_result(durable_job, "reject", "Stale callback.")
+            reviewed.reload()
+            self.assertEqual((reviewed.status, reviewed.moderation_status), ("Active", "Approved"))
+            self.assertEqual(frappe.db.get_value("AOS Seller", ad.seller, "total_ads"), 1)
+            self.assertEqual(frappe.db.count("AOS Ad Moderation Decision", {"ad": ad.name}), 2)
+
     def test_report_user_uses_canonical_account_id_without_social_side_effects(self):
         reporter = self.make_user("reporter")
         target = self.make_user("reported")

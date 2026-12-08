@@ -20,6 +20,7 @@ from aos.services.ads.lifecycle import validate_status_transition
 from aos.services.ads.media import attach_all, prepare_image_rows, prepare_video, release_removed
 from aos.services.ads.mutations import apply_ad_values, apply_transition, lock_ad
 from aos.services.ads.observability import ads_log
+from aos.services.ads.publication import prepare_moderation, dispatch_unavailable
 from aos.services.ads.validation import ensure_known_fields, normalize_active_update, normalize_full_ad_payload, normalize_identifier, persisted_offer_value
 from aos.services.marketplace_discovery.ids import resolve_ad_name
 from aos.services.moderation_service import enqueue_ad_moderation
@@ -63,8 +64,16 @@ def update_ad_impl(**kwargs):
         if status == STATUS_ACTIVE:
             ensure_known_fields(kwargs, ACTIVE_UPDATE_FIELDS)
             updates = normalize_active_update(kwargs, existing=_existing_values(doc))
+            content_changed = any(field in updates and updates[field] != getattr(doc, field) for field in ("title", "description"))
             apply_ad_values(doc, updates)
+            if content_changed:
+                prepare_moderation(doc, background=True)
             doc.save(ignore_permissions=True)
+            if content_changed:
+                job = enqueue_ad_moderation(doc.name, source="ad_active_update")
+                review_job_queued = bool(getattr(job, "name", None))
+                if job is None:
+                    dispatch_unavailable(doc)
             enqueue_discovery_refresh(doc.name, status=doc.status, source="ad_active_update")
             message = "Ad updated."
         elif status in SELLER_EDITABLE_FULL_STATUSES:
@@ -78,8 +87,9 @@ def update_ad_impl(**kwargs):
             video_id = prepare_video(values.get("video_media"), user=user, ad_name=doc.name)
             values.update({"location":location_name,"images":image_rows,"video_media":video_id})
             transition = validate_status_transition(status, STATUS_REVIEWING, action="seller_resubmit")
+            prepare_moderation(doc, background=False)
             apply_transition(doc, transition)
-            doc.flags.aos_status_action = "seller_resubmit"
+            doc.flags.aos_status_action = transition.action
             doc.decline_reason = None
             doc.reviewed_by = None; doc.reviewed_on = None; doc.review_source = None; doc.review_result = None
             apply_ad_values(doc, values)
@@ -91,6 +101,8 @@ def update_ad_impl(**kwargs):
             enqueue_discovery_refresh(doc.name, status=doc.status, source="ad_resubmit")
             moderation_job = enqueue_ad_moderation(doc.name, source="ad_update_reviewing")
             review_job_queued = bool(getattr(moderation_job,"name",None))
+            if moderation_job is None:
+                dispatch_unavailable(doc)
             message = "Ad updated and queued for review."
         else:
             raise AdsConflictError("This ad cannot be edited in its current status.")
