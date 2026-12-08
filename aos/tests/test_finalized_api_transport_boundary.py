@@ -17,7 +17,7 @@ class TestFinalizedAPITransportBoundary(unittest.TestCase):
         "authentication": ("aos/api/v1/auth/__init__.py", 16),
         "accounts": ("aos/api/v1/accounts/__init__.py", 7),
         "localization": ("aos/api/v1/localization/__init__.py", 3),
-        "media": ("aos/api/v1/media/__init__.py", 10),
+        "media": ("aos/api/v1/media/__init__.py", 11),
         "catalog": ("aos/api/v1/catalog/__init__.py", 3),
     }
 

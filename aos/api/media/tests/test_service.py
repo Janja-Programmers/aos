@@ -757,7 +757,7 @@ class TestMediaService(AOSFeatureTestMixin, FrappeTestCase):
                 self.assertEqual(confirmed.size_bytes, len(stored.payload))
                 self.assertAlmostEqual(float(confirmed.duration_seconds), 1.2, delta=0.08)
 
-    def test_ad_resumable_upload_is_opt_in_for_legacy_clients(self):
+    def test_ad_resumable_upload_is_opt_in_for_direct_upload_clients(self):
         from aos.services.media.media_purposes import MEDIA_PURPOSES
         policy = MEDIA_PURPOSES["ad_video"]
         for requested, expected in ((None, "direct"), ("direct", "direct"), ("auto", "multipart"), ("multipart", "multipart")):

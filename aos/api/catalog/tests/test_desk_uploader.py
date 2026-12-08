@@ -47,7 +47,8 @@ class TestCategoryDeskMediaContract(TestCase):
 
     def test_desk_uploader_uses_only_media_api_and_resolves_preview(self):
         script = CATEGORY_JS.read_text()
-        self.assertIn('purpose: "category_icon"', script)
+        self.assertIn('const PURPOSE = "category_icon";', script)
+        self.assertIn("purpose: PURPOSE", script)
         self.assertIn('getMediaUrl: "aos.api.v1.media.get_media_url"', script)
         self.assertIn('await frm.set_value("image_media", mediaId)', script)
         self.assertIn('await frm.set_value("image_media", "")', script)
@@ -95,7 +96,13 @@ class TestCategoryDeskMediaContract(TestCase):
 
     def test_client_policy_matches_media_category_purpose_contract(self):
         script = CATEGORY_JS.read_text()
-        self.assertIn("5 * 1024 * 1024", script)
-        self.assertIn('"image/jpeg"', script)
-        self.assertIn('"image/png"', script)
-        self.assertIn('"image/webp"', script)
+        self.assertIn('getCapabilities: "aos.api.v1.media.get_capabilities"', script)
+        self.assertIn('await callAos(API.getCapabilities, { purpose: PURPOSE }', script)
+        self.assertIn("validateFileBasics(file, policy)", script)
+        self.assertIn("file.size > policy.max_size_bytes", script)
+        self.assertIn("policy.allowed_extensions.includes(extension)", script)
+        self.assertIn("policy.mime_by_extension[extension]", script)
+        self.assertLess(script.index("await callAos(API.getCapabilities"), script.index("await callAos(API.initUpload"))
+        self.assertNotIn("5 * 1024 * 1024", script)
+        for mime in ("image/jpeg", "image/png", "image/webp"):
+            self.assertNotIn(f'"{mime}"', script)

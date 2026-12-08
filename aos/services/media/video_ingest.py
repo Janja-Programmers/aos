@@ -26,19 +26,23 @@ def normalize_video_file(source: Path, destination: Path, *, max_size_bytes: int
         raise ProbeUnavailable("Video normalization tools are unavailable.")
     max_duration = float(max_duration_seconds or 86400)
     original = probe_video_file(source, max_duration=max_duration)
-    command = [
-        "/usr/bin/prlimit", "--as=2147483648", "--cpu=120", f"--fsize={max_size_bytes}", "--nofile=64", "--",
-        "/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-max_alloc", "134217728",
-        "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS, "-threads", "2", "-i", str(source.resolve()),
-        "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-sn", "-dn", "-filter_threads", "2", "-vf", _OUTPUT_FILTER, "-fpsmax", "60",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2",
-        "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-movflags", "+faststart",
-        "-f", "mp4", "-n", str(destination.resolve()),
-    ]
+    # Only fixed binaries/options, server policy limits and resolved local paths
+    # enter this argument vector. Never accept client arguments or invoke a shell.
     try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=TRANSCODE_TIMEOUT_SECONDS, check=False)
+        result = subprocess.run(
+            [
+                "/usr/bin/prlimit", "--as=2147483648", "--cpu=120", f"--fsize={max_size_bytes}", "--nofile=64", "--",
+                "/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-max_alloc", "134217728",
+                "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS, "-threads", "2", "-i", str(source.resolve()),
+                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+                "-sn", "-dn", "-filter_threads", "2", "-vf", _OUTPUT_FILTER, "-fpsmax", "60",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2",
+                "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-movflags", "+faststart",
+                "-f", "mp4", "-n", str(destination.resolve()),
+            ],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=TRANSCODE_TIMEOUT_SECONDS, check=False, shell=False,
+        )
     except FileNotFoundError as exc:
         raise ProbeUnavailable("Video normalization tools are unavailable.") from exc
     except subprocess.TimeoutExpired as exc:

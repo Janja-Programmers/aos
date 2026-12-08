@@ -61,6 +61,17 @@ class TestUnifiedFormats(TestCase):
         self.assertEqual(shorts["multipart_required_above_bytes"], 16 * 1024 * 1024)
         self.assertNotIn(".heic", describe_media_purpose(MEDIA_PURPOSES["verification_document"])["mime_by_extension"])
 
+    def test_category_capabilities_expose_authoritative_image_policy(self):
+        policy = MEDIA_PURPOSES["category_icon"]
+        capabilities = describe_media_purpose(policy)
+        self.assertEqual(capabilities["purpose"], "category_icon")
+        self.assertEqual(capabilities["max_size_bytes"], policy.max_size_bytes)
+        self.assertEqual(set(capabilities["allowed_extensions"]), CLIENT_IMAGE_EXTENSIONS)
+        self.assertEqual(set(capabilities["mime_by_extension"]), CLIENT_IMAGE_EXTENSIONS)
+        self.assertEqual(set(capabilities["mime_by_extension"].values()), CLIENT_IMAGE_TYPES)
+        self.assertEqual(capabilities["mime_by_extension"][".heic"], "image/heic")
+        self.assertNotIn(".mp4", capabilities["mime_by_extension"])
+
     def test_companion_contract_cannot_drift(self):
         subprocess.run([sys.executable, str(ROOT / "scripts/sync_media_formats.py"), "--check"], check=True)
 
