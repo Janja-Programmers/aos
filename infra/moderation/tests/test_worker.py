@@ -339,3 +339,98 @@ def test_weapon_sale_rejects_even_when_semantic_model_is_noisy(monkeypatch):
 	assert result["scores"]["illegal_goods"] == 0.97
 	assert set(result["labels"]) == {"illegal_goods", "weapons"}
 	assert result["risk_score"] == 0.98
+
+
+def _ad_video_payload():
+	return {
+		"target": {"doctype": "AOS Ad", "content_kind": "ad"},
+		"context": {"ad_video_expected": True},
+		"text_items": [{"field": "title", "text": "ordinary listing"}],
+		"media_items": [
+			{"field": "image", "content_type": "image/jpeg"},
+			{"field": "video", "purpose": "ad_video", "content_type": "video/mp4"},
+		],
+	}
+
+
+def test_ad_video_samples_are_classified_separately_and_audited(monkeypatch):
+	monkeypatch.setattr(worker, "get_settings", moderation_settings)
+	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {"vision": "image:1"}, []))
+	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"] * 6, [0, 1, 2, 3, 4, 5]))
+
+	def classify(*, frames, settings):
+		assert len(frames) == 6
+		assert settings.max_images == 8
+		return [], {"vision": "frame:1"}, []
+
+	monkeypatch.setattr(worker, "classify_video_frames", classify)
+	result = worker._moderate(_ad_video_payload())
+	assert result["decision"] == "allow"
+	assert result["missing_evidence"] == []
+	assert result["model_versions"]["video_vision"] == "frame:1"
+	assert result["model_versions"]["video_evidence"].endswith(";ms=0,1,2,3,4,5")
+
+
+@pytest.mark.parametrize("failure", ["download", "vision", "missing", "disabled", "partial"])
+def test_ad_video_evidence_failure_cannot_allow(monkeypatch, failure):
+	settings = moderation_settings()
+	settings.inspect_media = failure != "disabled"
+	monkeypatch.setattr(worker, "get_settings", lambda: settings)
+	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {}, []))
+	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"], [0]))
+	monkeypatch.setattr(worker, "classify_video_frames", lambda **_: ([], {"vision": "fake"}, []))
+	payload = _ad_video_payload()
+
+	def fail(*args, **kwargs):
+		raise RuntimeError("unavailable")
+
+	if failure == "download":
+		monkeypatch.setattr(worker, "sample_ad_video", fail)
+	elif failure == "vision":
+		monkeypatch.setattr(worker, "classify_video_frames", fail)
+	elif failure == "missing":
+		payload["media_items"].pop()
+	elif failure == "partial":
+		monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"], [0, 1]))
+	result = worker._moderate(payload)
+	assert result["decision"] == "review"
+	assert "video_visual" in result["missing_evidence"]
+	assert "video_evidence" not in result["model_versions"]
+
+
+def test_ad_video_high_confidence_violation_rejects(monkeypatch):
+	monkeypatch.setattr(worker, "get_settings", moderation_settings)
+	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {}, []))
+	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"], [0]))
+	monkeypatch.setattr(
+		worker,
+		"classify_video_frames",
+		lambda **_: (
+			[{"category": "weapons", "confidence": 0.99, "severity": "high"}],
+			{"vision": "fake"},
+			[],
+		),
+	)
+	result = worker._moderate(_ad_video_payload())
+	assert result["decision"] == "reject"
+	assert any(signal["source"] == "video_frame" for signal in result["signals"])
+
+
+def test_short_storyboard_does_not_trigger_ad_sampler(monkeypatch):
+	monkeypatch.setattr(worker, "get_settings", moderation_settings)
+	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {}, []))
+	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: pytest.fail("unexpected Ad sampler"))
+	result = worker._moderate(
+		{
+			"target": {"doctype": "AOS Short", "content_kind": "short"},
+			"media_items": [
+				{"field": "raw_video", "content_type": "video/mp4"},
+				{"field": "storyboard", "content_type": "image/jpeg"},
+			],
+		}
+	)
+	assert result["decision"] == "allow"
