@@ -4,8 +4,8 @@ import base64
 import io
 import json
 from types import SimpleNamespace
-import pytest
 
+import pytest
 from app import vision_detector
 from PIL import Image
 
