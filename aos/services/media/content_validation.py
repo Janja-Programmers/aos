@@ -12,6 +12,8 @@ import warnings
 from collections.abc import Callable, Iterable
 from pathlib import PurePath
 
+from aos.services.media.media_formats import MIME_ALIASES
+
 try:
     from PIL import Image, ImageOps, UnidentifiedImageError
 except Exception:  # pragma: no cover - Frappe runtime installs Pillow through dependencies
@@ -105,19 +107,7 @@ def normalize_filename(filename: object) -> str:
 
 def normalize_content_type(value: object) -> str:
     content_type = str(value or "").split(";", 1)[0].strip().lower()
-    aliases = {
-        "image/jpg": "image/jpeg",
-        "image/x-ms-bmp": "image/bmp",
-        "image/x-tiff": "image/tiff",
-        "video/avi": "video/x-msvideo",
-        "video/msvideo": "video/x-msvideo",
-        "video/matroska": "video/x-matroska",
-        "video/3gp": "video/3gpp",
-        "audio/mp3": "audio/mpeg",
-        "audio/x-wav": "audio/wav",
-        "video/x-m4v": "video/mp4",
-    }
-    return aliases.get(content_type, content_type)
+    return MIME_ALIASES.get(content_type, content_type)
 
 
 def normalize_checksum(value: object) -> str:
@@ -179,6 +169,18 @@ def sniff_content_type(head: bytes) -> str | None:
         return "image/webp"
     if data.startswith((b"GIF87a", b"GIF89a")):
         return "image/gif"
+    if data.startswith((b"\x00\x00\x00\x0cjP  \r\n\x87\n", b"\xff\x4f\xff\x51")):
+        return "image/jp2"
+    if data.startswith(b"\x00\x00\x01\x00"):
+        return "image/vnd.microsoft.icon"
+    if data.startswith(b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"):
+        return "video/x-ms-wmv"
+    if data.startswith((b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3")):
+        return "video/mpeg"
+    if len(data) >= 576 and any(all(data[offset + packet * stride] == 0x47 for packet in range(3)) for stride, offset in ((188, 0), (192, 4), (204, 0))):
+        return "video/mp2t"
+    if data.startswith(b"FLV\x01"):
+        return "video/x-flv"
     if data.startswith(b"BM"):
         return "image/bmp"
     if data.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):

@@ -47,6 +47,7 @@ jobs:
       - name: Run non-mutating repository checks
         run: |
           set -Eeuo pipefail
+          python scripts/sync_media_formats.py --check
           mkdir -p "${RUNNER_TEMP}/aos-artifacts/quality"
           AOS_CI_ARTIFACTS="${RUNNER_TEMP}/aos-artifacts" ci/repository-quality.sh \
             2>&1 | tee "${RUNNER_TEMP}/aos-artifacts/quality/checks.log"

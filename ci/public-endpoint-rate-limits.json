@@ -840,6 +840,12 @@
     "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
   },
   {
+    "endpoint": "aos.api.v1.media.__init__.get_capabilities",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Read-only client-purpose capability projection; protected by per-user application rate limit and purpose authorization."
+  },
+  {
     "endpoint": "aos.api.v1.media.__init__.get_media_url",
     "access": "guest",
     "policy": "baseline_guest",

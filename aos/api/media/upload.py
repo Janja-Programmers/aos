@@ -8,6 +8,7 @@ from aos.api.shared.rate_limit import rate_limit, rate_limit_key
 from aos.api.shared.responses import ok
 from aos.services.media.media_service import MediaService, serialize_media_doc
 from aos.services.media.media_purposes import get_media_purpose
+from aos.services.media.media_capabilities import describe_media_purpose
 
 from .constants import (
     CONFIRM_UPLOAD_LIMIT_PER_MINUTE_PER_USER,
@@ -46,14 +47,17 @@ def init_upload_impl(**kwargs):
             "max_size_bytes": int(policy.max_size_bytes) if policy else None,
             "max_duration_seconds": int(policy.max_duration_seconds) if policy and policy.max_duration_seconds else None,
             "processing_required": bool(policy.processing_required) if policy else False,
+            "video_normalization_required": bool(policy and str(doc.content_type).startswith("video/") and (policy.normalize_video_on_confirm or policy.processing_required)),
+            "video_processing_mode": describe_media_purpose(policy)["video_processing_mode"] if policy else None,
             "duration_required": bool(
                 policy and policy.processing_required and policy.max_duration_seconds
             ),
             "multipart_required_above_bytes": (
                 int(policy.multipart_threshold_bytes)
-                if policy and policy.multipart_threshold_bytes
+                if policy and policy.multipart_threshold_bytes and policy.multipart_required_above_threshold
                 else None
             ),
+            "multipart_recommended_above_bytes": policy.multipart_threshold_bytes if policy else None,
             "multipart_part_size_bytes": (
                 int(policy.multipart_part_size_bytes)
                 if policy and policy.multipart_part_size_bytes

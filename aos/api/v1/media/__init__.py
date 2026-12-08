@@ -10,6 +10,8 @@ import frappe
 
 from aos.api.shared.transport import execute_endpoint as _execute_endpoint
 
+from aos.api.media.capabilities import get_capabilities_impl as _get_capabilities_impl
+
 from aos.api.media.upload import (
     abort_multipart_upload_impl as _abort_multipart_upload_impl,
     complete_multipart_upload_impl as _complete_multipart_upload_impl,
@@ -87,3 +89,9 @@ def remove_background(**kwargs):
 def processing_status(**kwargs):
     """Return status/result for asynchronous Media processing."""
     return _execute_endpoint(_processing_status_impl, kwargs)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_capabilities(**kwargs):
+    """Return the versioned upload policy for an authorized client purpose."""
+    return _execute_endpoint(_get_capabilities_impl, kwargs)

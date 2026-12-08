@@ -9,22 +9,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
-VIDEO_TYPES = frozenset({"video/mp4", "video/quicktime"})
-AUDIO_TYPES = frozenset({"audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg"})
-DOCUMENT_TYPES = frozenset({"application/pdf"})
+# Re-export existing constants for downstream compatibility.
+from aos.services.media.media_formats import (
+    AUDIO_EXTENSIONS, AUDIO_TYPES, CLIENT_IMAGE_EXTENSIONS, CLIENT_IMAGE_TYPES,
+    CLIENT_VIDEO_EXTENSIONS, CLIENT_VIDEO_TYPES, DOCUMENT_EXTENSIONS, DOCUMENT_TYPES,
+    EXTENDED_IMAGE_EXTENSIONS, EXTENDED_IMAGE_TYPES, IMAGE_EXTENSIONS, IMAGE_TYPES,
+    SHORT_RAW_VIDEO_EXTENSIONS, SHORT_RAW_VIDEO_TYPES, VIDEO_EXTENSIONS, VIDEO_TYPES,
+)
 
-IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
-# Only raster formats that can be decoded and normalized to a safe still image.
-EXTENDED_IMAGE_TYPES = frozenset({"image/heic", "image/heif", "image/avif", "image/bmp", "image/tiff", "image/gif"})
-EXTENDED_IMAGE_EXTENSIONS = frozenset({".heic", ".heif", ".avif", ".bmp", ".tif", ".tiff", ".gif", ".jfif", ".jpe"})
-CLIENT_IMAGE_TYPES = IMAGE_TYPES | EXTENDED_IMAGE_TYPES
-CLIENT_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS | EXTENDED_IMAGE_EXTENSIONS
-VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v"})
-SHORT_RAW_VIDEO_TYPES = VIDEO_TYPES | frozenset({"video/webm", "video/x-matroska", "video/3gpp", "video/3gpp2", "video/x-msvideo"})
-SHORT_RAW_VIDEO_EXTENSIONS = VIDEO_EXTENSIONS | frozenset({".webm", ".mkv", ".3gp", ".3g2", ".avi"})
-AUDIO_EXTENSIONS = frozenset({".mp3", ".m4a", ".aac", ".wav", ".ogg"})
-DOCUMENT_EXTENSIONS = frozenset({".pdf"})
 # Chat files deliberately do not expand verification-document permissions.
 CHAT_DOCUMENT_MIME_BY_EXTENSION = {
     ".pdf": "application/pdf",
@@ -74,6 +66,7 @@ class MediaPurpose:
     upload_expiry_minutes: int | None = None
     multipart_threshold_bytes: int | None = None
     multipart_part_size_bytes: int | None = None
+    multipart_required_above_threshold: bool = True
     multipart_session_expiry_hours: int = 24
     # Private multipart uploads can safely assemble directly at their canonical
     # object key. This avoids an otherwise redundant full-object server-side
@@ -81,6 +74,7 @@ class MediaPurpose:
     # direct presigned PUTs and public media.
     multipart_upload_to_final: bool = False
     processing_required: bool = False
+    normalize_video_on_confirm: bool = False
     deletion_permitted: bool = True
     replacement_permitted: bool = True
     orphan_retention_days: int = 7
@@ -117,13 +111,18 @@ MEDIA_PURPOSES: dict[str, MediaPurpose] = {
         bucket_type="public",
         prefix="ads/videos",
         visibility="Public",
-        allowed_content_types=VIDEO_TYPES,
-        allowed_extensions=VIDEO_EXTENSIONS,
+        allowed_content_types=CLIENT_VIDEO_TYPES,
+        allowed_extensions=CLIENT_VIDEO_EXTENSIONS,
         max_size_bytes=200 * 1024 * 1024,
         media_kind="video",
         max_items_per_resource=1,
         allowed_attachment_doctypes=frozenset({"AOS Ad"}),
         max_duration_seconds=300,
+        normalize_video_on_confirm=True,
+        multipart_required_above_threshold=False,
+        multipart_threshold_bytes=16 * 1024 * 1024,
+        multipart_part_size_bytes=8 * 1024 * 1024,
+        upload_expiry_minutes=60,
     ),
     "review_image": MediaPurpose(
         key="review_image",
@@ -236,13 +235,14 @@ MEDIA_PURPOSES: dict[str, MediaPurpose] = {
         bucket_type="private",
         prefix="chat/attachments",
         visibility="Private",
-        allowed_content_types=frozenset({*CLIENT_IMAGE_TYPES, *VIDEO_TYPES, *AUDIO_TYPES, *CHAT_DOCUMENT_TYPES}),
-        allowed_extensions=frozenset({*CLIENT_IMAGE_EXTENSIONS, *VIDEO_EXTENSIONS, *AUDIO_EXTENSIONS, *CHAT_DOCUMENT_EXTENSIONS}),
+        allowed_content_types=frozenset({*CLIENT_IMAGE_TYPES, *CLIENT_VIDEO_TYPES, *AUDIO_TYPES, *CHAT_DOCUMENT_TYPES}),
+        allowed_extensions=frozenset({*CLIENT_IMAGE_EXTENSIONS, *CLIENT_VIDEO_EXTENSIONS, *AUDIO_EXTENSIONS, *CHAT_DOCUMENT_EXTENSIONS}),
         max_size_bytes=50 * 1024 * 1024,
         media_kind="mixed",
         max_items_per_resource=10,
         allowed_attachment_doctypes=frozenset({"AOS Message"}),
         require_image_dimensions=False,
+        normalize_video_on_confirm=True,
         replacement_permitted=False,
         orphan_retention_days=3,
     ),
@@ -281,8 +281,8 @@ MEDIA_PURPOSES: dict[str, MediaPurpose] = {
         bucket_type="private",
         prefix="shorts/raw",
         visibility="Private",
-        allowed_content_types=SHORT_RAW_VIDEO_TYPES,
-        allowed_extensions=SHORT_RAW_VIDEO_EXTENSIONS,
+        allowed_content_types=CLIENT_VIDEO_TYPES,
+        allowed_extensions=CLIENT_VIDEO_EXTENSIONS,
         max_size_bytes=300 * 1024 * 1024,
         media_kind="video",
         max_items_per_resource=1,

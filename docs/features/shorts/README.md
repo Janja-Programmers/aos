@@ -482,7 +482,7 @@ preservation and worst-case encode time/storage size on staging before release.
 
 ### Device recording formats
 
-Raw Video Shorts can use supported MP4/M4V, MOV, WebM, MKV, 3GP/3G2 or AVI sources. Recorder WebM and fragmented MP4 duration verification is handled at the Media boundary, with a packet-timeline fallback when container duration metadata is absent. The companion handles the same fallback during processing and emits H.264/AAC playback using 8-bit 4:2:0 video and even dimensions. Photo Shorts remain ordered still images with independent Sound metadata; additional still-image formats are normalized by Media to canonical WebP. Existing audio volume, Sound trimming, and branded download behaviour is retained. See the Media feature documentation for limits and host prerequisites.
+Raw Video Shorts inherit the shared Media client video format registry (including MP4/MOV, WebM/MKV, AVI, 3GP/3G2, WMV/ASF, MPEG, transport streams and FLV). Recorder WebM and fragmented MP4 duration verification is handled at the Media boundary, with a packet-timeline fallback when container duration metadata is absent. The companion handles the same fallback during processing and emits H.264/AAC playback using 8-bit 4:2:0 video and even dimensions. Photo Shorts remain ordered still images with independent Sound metadata; additional still-image formats are normalized by Media to canonical WebP. Existing audio volume, Sound trimming, and branded download behaviour is retained. See the Media feature documentation for limits and host prerequisites.
 
 ### Exhausted dispatch recovery (Video Processing)
 

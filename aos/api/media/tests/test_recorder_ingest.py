@@ -92,7 +92,8 @@ class TestRecorderIngest(TestCase):
         self.assertNotIn("image/heic", MEDIA_PURPOSES["verification_document"].allowed_content_types)
         self.assertNotIn("image/heic", MEDIA_PURPOSES["short_poster"].allowed_content_types)
         self.assertIn("image/heic", MEDIA_PURPOSES["short_photo"].allowed_content_types)
-        self.assertNotIn("video/webm", MEDIA_PURPOSES["ad_video"].allowed_content_types)
+        self.assertIn("video/webm", MEDIA_PURPOSES["ad_video"].allowed_content_types)
+        self.assertIn("video/webm", MEDIA_PURPOSES["chat_attachment"].allowed_content_types)
 
     def test_expensive_ingest_slots_release_and_fail_closed_when_busy(self):
         with format_ingest_slot(), format_ingest_slot():

@@ -21,8 +21,8 @@ class InvalidVideo(ValueError):
     """The uploaded container cannot be verified."""
 
 
-ALLOWED_CODECS = frozenset({"h264", "hevc", "vp8", "vp9", "av1", "mpeg4", "h263", "mjpeg", "mpeg2video"})
-DEMUXERS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi"
+from aos.services.media.media_formats import VIDEO_CODECS as ALLOWED_CODECS, VIDEO_DEMUXERS as DEMUXERS
+
 MAX_PROBE_OUTPUT = 16 * 1024 * 1024
 
 
@@ -110,8 +110,8 @@ def probe_video_file(path: Path, *, max_duration: float = 86400, allowed_codecs=
         raise InvalidVideo("Video aspect ratio exceeds configured limits.")
     values = [_number(format_data.get("duration")), _number(stream.get("duration"))]
     duration = max((value for value in values if value is not None and value > 0), default=0.0)
-    if duration <= 0:
-        duration = _packet_duration(path, index)
+    if duration <= 0 or str(format_data.get("format_name") or "") in {"mpeg", "mpegts"}:
+        duration = max(duration, _packet_duration(path, index))
     if not math.isfinite(duration) or duration <= 0:
         raise InvalidVideo("Video duration is invalid.")
     if duration > max_duration:

@@ -730,6 +730,41 @@ class TestMediaService(AOSFeatureTestMixin, FrappeTestCase):
                 self.assertEqual(confirmed.checksum, hashlib.sha256(payload).hexdigest())
                 self.assertEqual(self.storage.objects[(confirmed.bucket, confirmed.object_key)].payload, payload)
 
+    @skipUnless(all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "prlimit")), "media tools required")
+    def test_ad_and_chat_video_normalize_before_attachment(self):
+        payload = (Path(__file__).parent / "fixtures" / "recorder_live_vp9.webm").read_bytes()
+        for purpose, expected_bucket in (("ad_video", "aos-public"), ("chat_attachment", "aos-private")):
+            with self.subTest(purpose=purpose):
+                doc = self.service.init_upload(
+                    user=self.user, purpose=purpose, filename="recording.webm",
+                    content_type="video/webm", size_bytes=len(payload),
+                    checksum_sha256=hashlib.sha256(payload).hexdigest(),
+                )[0]
+                self.assertEqual(doc.upload_bucket, "aos-private")
+                self.assertTrue(doc.object_key.endswith(".mp4"))
+                self._upload_staging(doc, payload)
+                with patch("frappe.enqueue"):
+                    confirmed = self.service.confirm_upload(user=self.user, media_id=doc.name)
+                stored = self.storage.objects[(confirmed.bucket, confirmed.object_key)]
+                self.assertEqual(confirmed.bucket, expected_bucket)
+                self.assertEqual(confirmed.status, "Uploaded")
+                self.assertEqual(confirmed.content_type, "video/mp4")
+                self.assertEqual(stored.content_type, "video/mp4")
+                self.assertEqual(confirmed.original_filename, "recording.webm")
+                self.assertNotEqual(stored.payload, payload)
+                self.assertEqual(confirmed.checksum, hashlib.sha256(stored.payload).hexdigest())
+                self.assertEqual(confirmed.expected_size_bytes, len(payload))
+                self.assertEqual(confirmed.size_bytes, len(stored.payload))
+                self.assertAlmostEqual(float(confirmed.duration_seconds), 1.2, delta=0.08)
+
+    def test_ad_resumable_upload_is_opt_in_for_legacy_clients(self):
+        from aos.services.media.media_purposes import MEDIA_PURPOSES
+        policy = MEDIA_PURPOSES["ad_video"]
+        for requested, expected in ((None, "direct"), ("direct", "direct"), ("auto", "multipart"), ("multipart", "multipart")):
+            with self.subTest(requested=requested):
+                self.assertEqual(self.service._select_upload_mode(policy=policy, size_bytes=32 * 1024 * 1024,
+                                                                  requested_mode=requested), expected)
+
     @skipUnless(shutil.which("heif-convert") and shutil.which("heif-info") and shutil.which("prlimit"),
                 "HEIF tools required")
     def test_confirm_heic_to_canonical_webp(self):
