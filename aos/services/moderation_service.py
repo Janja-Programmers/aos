@@ -816,7 +816,7 @@ def enqueue_ad_moderation(ad_id: str, *, source: str = "ad_create") -> object | 
 		source=source,
 		text_items=text_items,
 		media_items=media_items,
-		context={"initial_status": ad.status, **({"revision": int(ad.moderation_revision or 0), "moderation_generation": int(ad.moderation_generation or 0)} if int(ad.moderation_generation or 0) else {})},
+		context={"initial_status": ad.status, **({"ad_video_expected": True} if getattr(ad, "video_media", None) else {}), **({"revision": int(ad.moderation_revision or 0), "moderation_generation": int(ad.moderation_generation or 0)} if int(ad.moderation_generation or 0) else {})},
 		enqueue=True,
 	)
 

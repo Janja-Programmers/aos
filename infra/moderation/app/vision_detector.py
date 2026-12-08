@@ -6,7 +6,7 @@ import io
 import hmac
 import json
 import time
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlparse
 
 import requests
@@ -111,6 +111,21 @@ def classify_images(
     images = [item for item in items if str(item.get("content_type") or "").lower().startswith("image/")]
     if not images:
         return [], {}, []
+    selected = images[: settings.max_images]
+    return _classify_sources(
+        (_load_image_bytes(client, item, max_bytes=settings.max_media_bytes) for item in selected),
+        count=len(selected), settings=settings,
+    )
+
+
+def classify_video_frames(*, frames: list[bytes], settings: Any) -> tuple[list[dict[str, Any]], dict[str, str], list[dict[str, Any]]]:
+    """Separate batch from listing images; never silently truncate video samples."""
+    if not frames or len(frames) > min(8, int(settings.max_images)):
+        raise VisionDetectorError("Video evidence exceeds the configured vision batch limit")
+    return _classify_sources(frames, count=len(frames), settings=settings, require_count=True)
+
+
+def _classify_sources(sources: Iterable[bytes], *, count: int, settings: Any, require_count: bool = False) -> tuple[list[dict[str, Any]], dict[str, str], list[dict[str, Any]]]:
     if not str(settings.vision_url or "").strip() or not str(settings.vision_secret or "").strip():
         raise VisionDetectorError("Vision moderation provider is not configured")
 
@@ -119,15 +134,13 @@ def classify_images(
         allowed_hosts=tuple(settings.vision_allowed_hosts or ()),
         environment=settings.environment,
     )
-    selected = images[: settings.max_images]
     per_image_budget = min(
         int(settings.vision_max_image_bytes),
-        max(65536, int(settings.vision_max_total_bytes) // max(1, len(selected))),
+        max(65536, int(settings.vision_max_total_bytes) // max(1, count)),
     )
     encoded: list[str] = []
     total_prepared_bytes = 0
-    for item in selected:
-        source = _load_image_bytes(client, item, max_bytes=settings.max_media_bytes)
+    for source in sources:
         prepared = _prepare_inference_image(
             source,
             max_bytes=per_image_budget,
@@ -138,6 +151,8 @@ def classify_images(
         if total_prepared_bytes > int(settings.vision_max_total_bytes):
             raise VisionDetectorError("Images exceed moderation inference transport limit")
         encoded.append(base64.b64encode(prepared).decode("ascii"))
+    if len(encoded) != count:
+        raise VisionDetectorError("Incomplete vision evidence batch")
     body = json.dumps({"images": encoded}, separators=(",", ":"), sort_keys=True).encode("utf-8")
     timestamp = str(int(time.time()))
     signed = timestamp.encode("ascii") + b"." + body
@@ -155,6 +170,9 @@ def classify_images(
     data = response.json() if response.content else {}
     if str(data.get("status") or "") != "ready" or not isinstance(data.get("signals"), list):
         raise VisionDetectorError("Malformed vision moderation response")
+
+    if require_count and data.get("image_count") != count:
+        raise VisionDetectorError("Provider did not inspect every video frame")
 
     model = str(data.get("model") or "unknown")[:140]
     version = str(data.get("model_version") or "unknown")[:140]

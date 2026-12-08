@@ -5,6 +5,7 @@ import io
 import json
 from types import SimpleNamespace
 
+import pytest
 from app import vision_detector
 from PIL import Image
 
@@ -209,3 +210,43 @@ def test_unsafe_leading_class_returns_real_evidence_without_forcing_review(monke
 			"detector_version": "openclip-v1",
 		}
 	]
+
+
+def test_video_frame_batch_requires_provider_count(monkeypatch):
+	source = _large_source_image()
+	count = 2
+	captured = []
+
+	class Response:
+		content = b"{}"
+
+		def raise_for_status(self):
+			pass
+
+		def json(self):
+			return {
+				"status": "ready",
+				"signals": [],
+				"top_category": "safe",
+				"safe_confidence": 0.8,
+				"top_confidence": 0.8,
+				"image_count": count,
+			}
+
+	def post(*args, **kwargs):
+		captured.extend(json.loads(kwargs["data"])["images"])
+		return Response()
+
+	monkeypatch.setattr(vision_detector.requests, "post", post)
+	vision_detector.classify_video_frames(frames=[source, source], settings=_settings())
+	assert len(captured) == 2
+	count = 1
+	with pytest.raises(vision_detector.VisionDetectorError, match="every video frame"):
+		vision_detector.classify_video_frames(frames=[source, source], settings=_settings())
+
+
+def test_video_frame_batch_is_not_silently_truncated():
+	settings = _settings()
+	settings.max_images = 1
+	with pytest.raises(vision_detector.VisionDetectorError, match="batch limit"):
+		vision_detector.classify_video_frames(frames=[b"one", b"two"], settings=settings)

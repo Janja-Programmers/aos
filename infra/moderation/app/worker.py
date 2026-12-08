@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from typing import Any
 
 import requests
+import urllib3
 from minio import Minio
 
 from app.config import get_settings
@@ -16,7 +17,8 @@ from app.security import build_signature
 from app.policy import POLICY_VERSION, evaluate_policy
 from app.text_detector import detect_text
 from app.semantic_text_detector import SemanticTextDetectorError, classify_text
-from app.vision_detector import VisionDetectorError, classify_images
+from app.vision_detector import VisionDetectorError, classify_images, classify_video_frames
+from app.video_evidence import SAMPLER_VERSION, sample_ad_video
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +36,16 @@ def _minio_client() -> Minio:
 		access_key=settings.minio_access_key,
 		secret_key=settings.minio_secret_key,
 		secure=settings.minio_secure,
+		http_client=urllib3.PoolManager(timeout=urllib3.Timeout(connect=5.0, read=15.0), retries=False),
 	)
 
 
 def _moderate(payload: dict[str, Any]) -> dict[str, Any]:
 	settings = get_settings()
 	text_items = list(payload.get("text_items") or [])[: settings.max_text_items]
-	media_items = list(payload.get("media_items") or [])[: settings.max_images + 4]
+	target = payload.get("target") or {}
+	is_ad = target.get("doctype") == "AOS Ad" and target.get("content_kind") == "ad"
+	media_items = list(payload.get("media_items") or [])[:20 if is_ad else settings.max_images + 4]
 	signals, detector_failures = detect_text(text_items, max_chars=settings.max_text_chars)
 	model_versions: dict[str, str] = {"text": "aos_text_rules:6"}
 	if text_items and settings.semantic_text_enabled:
@@ -73,14 +78,34 @@ def _moderate(payload: dict[str, Any]) -> dict[str, Any]:
 				logger.warning("Vision moderation unavailable category=%s", exc.__class__.__name__)
 				detector_failures.append("image")
 
-	# Moderation never downloads/processes videos independently. Shorts can provide
-	# representative storyboard/poster frames produced by hardened Video Processing.
-	# A video without such authoritative visual evidence is held for human review.
-	if video_items:
+	# Ads use the verified MP4 rendition produced by shared Media. Keep video
+	# sampling in the durable moderation worker, off the publication request.
+	context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+	if is_ad and len(image_items) > min(8, settings.max_images):
+		missing_required_evidence.append("image")
+	if is_ad and (video_items or context.get("ad_video_expected") is True):
+		if not settings.inspect_media or len(video_items) != 1:
+			missing_required_evidence.append("video_visual")
+		else:
+			try:
+				frames, timestamps = sample_ad_video(_minio_client(), video_items[0])
+				if not frames or len(frames) != len(timestamps):
+					raise ModerationProcessingError("Incomplete video evidence")
+				frame_signals, versions, uncertainty = classify_video_frames(frames=frames, settings=settings)
+				signals.extend({**signal, "source": "video_frame"} for signal in frame_signals)
+				vision_uncertainty.extend(uncertainty)
+				model_versions.update({"video_vision": versions.get("vision", "unknown"),
+					"video_evidence": SAMPLER_VERSION + ";ms=" + ",".join(map(str, timestamps))})
+			except Exception as exc:
+				logger.warning("Ad video evidence unavailable category=%s", exc.__class__.__name__)
+				detector_failures.append("video_visual")
+				missing_required_evidence.append("video_visual")
+	elif video_items:
+		# Existing Shorts poster/storyboard contract is unchanged.
 		fields = {str(item.get("field") or "").lower() for item in image_items}
 		if not fields.intersection({"storyboard", "poster", "cover", "video_frame"}):
 			missing_required_evidence.append("video_visual")
-		context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+	if (video_items or (is_ad and context.get("ad_video_expected") is True)):
 		if bool(context.get("transcript_expected")) and not bool(context.get("transcript_supplied")):
 			missing_required_evidence.append("audio_transcript")
 
