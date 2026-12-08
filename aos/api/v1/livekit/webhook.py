@@ -18,7 +18,13 @@ def handle_webhook_impl():
             error="LIVE_WEBHOOK_INVALID",
             http_status=413,
         )
-    raw_bytes = request.stream.read(MAX_WEBHOOK_BYTES + 1)
+    # Frappe caches the request body before API dispatch.
+    # Recover exact signed bytes without re-reading a consumed stream.
+    cached_body = getattr(request, "_cached_data", None)
+    if cached_body is not None:
+        raw_bytes = cached_body
+    else:
+        raw_bytes = request.stream.read(MAX_WEBHOOK_BYTES + 1)
     if len(raw_bytes) > MAX_WEBHOOK_BYTES:
         return fail(
             "LiveKit webhook rejected.",
