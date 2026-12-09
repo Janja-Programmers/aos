@@ -62,6 +62,7 @@ class AccountsPublicContractTests(unittest.TestCase):
             {
                 "get_my_profile",
                 "get_profile",
+                "get_profile_share_preview",
                 "check_username",
                 "resolve_username",
                 "update_my_profile",
@@ -71,6 +72,7 @@ class AccountsPublicContractTests(unittest.TestCase):
         )
         self.assertEqual(methods_by_name["get_my_profile"], ("GET",))
         self.assertEqual(methods_by_name["get_profile"], ("GET",))
+        self.assertEqual(methods_by_name["get_profile_share_preview"], ("GET",))
         self.assertEqual(methods_by_name["check_username"], ("GET",))
         self.assertEqual(methods_by_name["resolve_username"], ("GET",))
         self.assertEqual(methods_by_name["update_my_profile"], ("POST",))

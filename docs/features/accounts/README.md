@@ -46,6 +46,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 | `get_my_preference` | GET | Session required | Client |
 | `get_my_profile` | GET | Session required | Client |
 | `get_profile` | GET | Session required | Client |
+| `get_profile_share_preview` | GET | Guest allowed | Client |
 | `resolve_username` | GET | Session required | Client |
 | `update_my_preference` | POST | Session required | Client |
 | `update_my_profile` | POST | Session required | Client |
@@ -348,3 +349,7 @@ Accounts owns a separate optional canonical public username (`username`, lowerca
 **Acceptance evidence:** Run two-app-node account/session smoke, transactional integrity and replica recovery tests; document RPO/RTO and an independently tested restore before claiming resilience.
 
 The fixed initial procurement is **one existing AX102-1 plus seven planned Hetzner Cloud hosts**; there is no blanket HA or one-million-user capacity claim. See [production architecture and trade-offs](https://github.com/Janja-Programmers/aos/issues/29) and [deployment acceptance gates](https://github.com/Janja-Programmers/aos/issues/57). This section describes a planned placement, not proof of provisioning or authorization to cut over real traffic.
+
+### External profile share preview
+
+`GET aos.api.v1.accounts.get_profile_share_preview` accepts exactly one `account_id` or `username`. It is guest-readable and IP-rate-limited (120/minute). Only active enabled accounts resolve; output is allowlisted to `account_id`, current `username`, `display_name`, and public `avatar` (nullable). No bio, relationship data, private contact fields, session credentials, or private media URLs are returned. The authenticated `get_profile` and `resolve_username` contracts remain unchanged. No-store applies.
