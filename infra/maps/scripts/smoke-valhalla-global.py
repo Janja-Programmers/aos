@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a private Valhalla runtime against representative global routes."""
+"""Validate a private Valhalla runtime against representative global or explicitly regional routes."""
 from __future__ import annotations
 
 import argparse
@@ -26,6 +26,12 @@ CASES = (
 )
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A private operator endpoint must never redirect the route to another host.
+        return None
+
+
 def request_json(url: str, *, timeout: float, payload: dict | None = None) -> dict:
     data = None
     headers = {"Accept": "application/json", "User-Agent": "AOS-Valhalla-Smoke/1.0"}
@@ -33,13 +39,25 @@ def request_json(url: str, *, timeout: float, payload: dict | None = None) -> di
         data = json.dumps(payload, separators=(",", ":")).encode()
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - operator supplied private URL
+        with opener.open(request, timeout=timeout) as response:
             if response.status != 200:
                 raise RuntimeError(f"HTTP {response.status}")
-            decoded = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(str(exc)) from exc
+            raw = response.read(16 * 1024 * 1024 + 1)
+            if len(raw) > 16 * 1024 * 1024:
+                raise RuntimeError("Provider response exceeds size limit")
+            decoded = json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            try:
+                body = json.loads(exc.read(8192))
+                code = body.get("error_code") if isinstance(body, dict) else None
+            except (ValueError, UnicodeError, RecursionError):
+                code = None
+        raise RuntimeError(f"HTTP {exc.code}; provider error code={code if type(code) is int else 'unknown'}") from None
+    except (urllib.error.URLError, TimeoutError, ValueError, RecursionError) as exc:
+        raise RuntimeError(f"Provider request failed: {type(exc).__name__}") from None
     if not isinstance(decoded, dict):
         raise RuntimeError("response was not a JSON object")
     return decoded
@@ -60,10 +78,28 @@ def point(coordinates: tuple[float, float], kind: str = "stop") -> dict:
     return {"latitude": coordinates[0], "longitude": coordinates[1], "kind": kind}
 
 
+def route_cases(scope, motorcycle=False):
+    if scope not in ("global", "kenya"):
+        raise ValueError("Unknown routing smoke scope")
+    for name, mode, origin, destination in CASES if scope == "global" else CASES[:1]:
+        yield name, {"locations": [point(origin), point(destination)], "travel_mode": mode}
+    origin, destination = CASES[0][2:]
+    middle = (-1.2894, 36.8190)
+    for mode in ("walking", "cycling"):
+        yield f"nairobi-{mode}", {"locations": [point(origin), point(destination)], "travel_mode": mode}
+    yield "nairobi-alternatives", {"locations": [point(origin), point(destination)], "alternatives": 2}
+    yield "nairobi-preferences", {"locations": [point(origin), point(destination)], "preferences": {"avoid_tolls": True, "avoid_highways": True, "avoid_ferries": True}}
+    yield "nairobi-stopover", {"locations": [point(origin), point(middle), point(destination)]}
+    yield "nairobi-via", {"locations": [point(origin), point(middle, "via"), point(destination)]}
+    if motorcycle:
+        yield "nairobi-motorcycle", {"locations": [point(origin), point(destination)], "travel_mode": "motorcycle"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:8002")
     parser.add_argument("--timeout", type=float, default=20.0)
+    parser.add_argument("--scope", choices=("global", "kenya"), default="global")
     parser.add_argument("--motorcycle", action="store_true", help="Require motorcycle routing acceptance")
     args = parser.parse_args()
     base = normalize_internal_maps_url(args.base_url, service="Valhalla")
@@ -72,18 +108,17 @@ def main() -> int:
         raise SystemExit("Valhalla /status returned an empty object")
     print("status: PASS")
 
-    for name, mode, origin, destination in CASES:
-        check_route(base, args.timeout, name, {"locations": [point(origin), point(destination)], "travel_mode": mode})
-    origin, destination = CASES[0][2:]
-    middle = (-1.2894, 36.8190)
-    check_route(base, args.timeout, "nairobi-alternatives-preferences", {"locations": [point(origin), point(destination)], "alternatives": 2, "preferences": {"avoid_tolls": True, "avoid_highways": True, "avoid_ferries": True}})
-    check_route(base, args.timeout, "nairobi-stopover", {"locations": [point(origin), point(middle), point(destination)]})
-    check_route(base, args.timeout, "nairobi-via", {"locations": [point(origin), point(middle, "via"), point(destination)]})
-    if args.motorcycle:
-        check_route(base, args.timeout, "nairobi-motorcycle", {"locations": [point(origin), point(destination)], "travel_mode": "motorcycle"})
-
-    print("VALHALLA GLOBAL ROUTING SMOKE: PASS")
-    return 0
+    failed = 0
+    total = 0
+    for name, payload in route_cases(args.scope, args.motorcycle):
+        total += 1
+        try:
+            check_route(base, args.timeout, name, payload)
+        except Exception as exc:
+            print(f"{name}: FAIL ({type(exc).__name__}: {exc})")
+            failed += 1
+    print(f"VALHALLA {args.scope.upper()} ROUTING SMOKE: {'FAIL' if failed else 'PASS'} ({total - failed}/{total})")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

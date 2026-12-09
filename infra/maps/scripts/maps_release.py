@@ -94,6 +94,16 @@ def manifest_key(release_id):
     return f"basemap/releases/{digest(release_id)}/manifest.json"
 
 
+def validate_vector_bounds(bounds, *, global_required=True):
+    require(type(global_required) is bool, "Invalid vector coverage policy")
+    require(isinstance(bounds, list) and len(bounds) == 4, "Invalid bounds")
+    for n, limit in zip(bounds, (180, 90, 180, 90), strict=True):
+        integer(n, -limit * 10**7, limit * 10**7)
+    require(bounds[0] < bounds[2] and bounds[1] < bounds[3], "Invalid bounds ordering")
+    if global_required:
+        require(bounds[0] <= -1700000000 and bounds[2] >= 1700000000 and bounds[1] <= -800000000 and bounds[3] >= 800000000, "Global PMTiles bounds required")
+
+
 def validate_manifest(doc):
     exact(doc, ("schema_version", "release_id", "public_base_url", "datasets", "map_types", "styles", "assets", "capabilities"))
     integer(doc["schema_version"], SCHEMA_VERSION, SCHEMA_VERSION)
@@ -116,11 +126,9 @@ def validate_manifest(doc):
     integer(v["bytes"], HEADER_BYTES, 5 * 1024**4)
     integer(v["min_zoom"], 0, 30)
     integer(v["max_zoom"], v["min_zoom"], 30)
-    bounds = v["bounds_e7"]
-    require(isinstance(bounds, list) and len(bounds) == 4, "Invalid bounds")
-    for n, limit in zip(bounds, (180, 90, 180, 90), strict=True):
-        integer(n, -limit * 10**7, limit * 10**7)
-    require(bounds[0] < bounds[2] and bounds[1] < bounds[3], "Invalid bounds ordering")
+    # Schema V7 already carries actual coverage. Structural validation is independent
+    # of the operator's geographic admission policy, applied at lifecycle entrypoints.
+    validate_vector_bounds(v["bounds_e7"], global_required=False)
     require(v["attribution"] == "© OpenStreetMap contributors", "Missing required attribution")
     validate_layers(v["layers"])
     require(doc["capabilities"] == capabilities(v, terrain, imagery), "Invalid geographic capabilities")
@@ -163,8 +171,7 @@ def inspect_header(data, size, *, minimum=1048576, global_required=True):
     integer(min_zoom, 0, 30)
     integer(max_zoom, min_zoom, 30)
     bounds = list(struct.unpack_from("<4i", data, 102))
-    if global_required:
-        require(bounds[0] <= -1700000000 and bounds[2] >= 1700000000 and bounds[1] <= -800000000 and bounds[3] >= 800000000, "Global PMTiles bounds required")
+    validate_vector_bounds(bounds, global_required=global_required)
     return {"min_zoom": min_zoom, "max_zoom": max_zoom, "bounds_e7": bounds}
 
 
@@ -327,12 +334,12 @@ def validate_style(raw, doc, profile):
     return style
 
 
-def build_release(path: Path, dataset_version: str, public_base_url: str, glyph_dir: Path, terrain_dir: Path | None = None, imagery_dir: Path | None = None):
+def build_release(path: Path, dataset_version: str, public_base_url: str, glyph_dir: Path, terrain_dir: Path | None = None, imagery_dir: Path | None = None, *, global_required=True):
     base = normalize_base(public_base_url)
     checksum, size = file_identity(path)
     with path.open("rb") as stream:
         probe = stream.read(PROBE_BYTES)
-        header = inspect_header(probe, size)
+        header = inspect_header(probe, size, global_required=global_required)
         layers = read_vector_layers(stream, probe)
     vector = {"version": version(dataset_version), "format": "pmtiles", "schema": "openmaptiles", "object": vector_key(dataset_version, checksum), "sha256": checksum, "probe_sha256": sha(probe), "bytes": size, "attribution": "© OpenStreetMap contributors", "layers": layers, **header}
     pack, files = assets.build_pack(glyph_dir, parse_json)
@@ -455,8 +462,8 @@ def public_url(base, key):
     return base + "/" + key.removeprefix("basemap/")
 
 
-def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_dir=None, imagery_dir=None):
-    doc, styles, files = build_release(path, dataset_version, public_base_url, glyph_dir, terrain_dir, imagery_dir)
+def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_dir=None, imagery_dir=None, *, global_required=True):
+    doc, styles, files = build_release(path, dataset_version, public_base_url, glyph_dir, terrain_dir, imagery_dir, global_required=global_required)
     store.upload_vector(path, doc["datasets"]["vector"])
     if terrain_dir is not None:
         from maps_terrain import SOURCES
@@ -485,8 +492,9 @@ def load_release(store, release_id):
     return doc
 
 
-def activate_release(store, release_id, expected_etag, verify_public):
+def activate_release(store, release_id, expected_etag, verify_public, *, global_required=True):
     doc = load_release(store, release_id)
+    validate_vector_bounds(doc["datasets"]["vector"]["bounds_e7"], global_required=global_required)
     store.verify_vector(doc["datasets"]["vector"])
     if "terrain" in doc["datasets"]:
         for descriptor in doc["datasets"]["terrain"]["archives"].values():
@@ -504,7 +512,9 @@ def activate_release(store, release_id, expected_etag, verify_public):
 
 
 class PublicOrigin:
-    def __init__(self, base, origin, timeout=15, session=None):
+    def __init__(self, base, origin, timeout=15, session=None, *, global_required=True):
+        require(type(global_required) is bool, "Invalid vector coverage policy")
+        self.global_required = global_required
         require(isinstance(origin, str) and bool(origin), "MAPS_WEB_ORIGIN is required for CORS verification")
         self.base, self.origin, self.timeout = normalize_base(base), origin, timeout
         if session is None:
@@ -533,6 +543,7 @@ class PublicOrigin:
 
     def verify(self, doc):
         validate_manifest(doc)
+        validate_vector_bounds(doc["datasets"]["vector"]["bounds_e7"], global_required=self.global_required)
         require(doc["public_base_url"] == self.base, "Release public base differs from verifier")
         manifest, headers = self.get(manifest_key(doc["release_id"]))
         require(manifest == canonical(doc), "Public manifest differs from canonical release")
@@ -548,7 +559,7 @@ class PublicOrigin:
             assets.validate_file(pack, path, raw)
         vector = doc["datasets"]["vector"]
         data = self.verify_range(vector)
-        metadata = inspect_header(data, vector["bytes"])
+        metadata = inspect_header(data, vector["bytes"], global_required=self.global_required)
         require(all(vector[k] == val for k, val in metadata.items()), "Public PMTiles header differs from manifest")
         if "terrain" in doc["datasets"]:
             from maps_terrain import inspect_header as terrain_header

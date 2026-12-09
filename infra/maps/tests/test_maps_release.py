@@ -163,6 +163,41 @@ class ReleaseTests(unittest.TestCase):
     def stage(self, version="v1"):
         return m.publish(self.store, self.path, version, "https://maps.example/basemap", self.glyph_dir)
 
+    def test_regional_release_requires_explicit_policy_at_every_gate(self):
+        raw = bytearray(archive())
+        bounds = [339000000, -47000000, 420000000, 52000000]
+        struct.pack_into("<4i", raw, 102, *bounds)
+        self.path.write_bytes(raw)
+        with self.assertRaisesRegex(m.ReleaseError, "Global PMTiles bounds required"):
+            self.stage()
+        self.assertFalse(self.s3.objects)
+        doc = m.publish(self.store, self.path, "kenya", "https://maps.example/basemap", self.glyph_dir, global_required=False)
+        self.assertEqual(doc["datasets"]["vector"]["bounds_e7"], bounds)
+        self.assertEqual(doc["schema_version"], 7)
+        regional = m.PublicOrigin("https://maps.example/basemap", "https://web.example", session=self.session, global_required=False)
+        with self.assertRaisesRegex(m.ReleaseError, "Global PMTiles bounds required"):
+            m.activate_release(self.store, doc["release_id"], "absent", regional.verify)
+        with self.assertRaisesRegex(m.ReleaseError, "Global PMTiles bounds required"):
+            m.activate_release(self.store, doc["release_id"], "absent", self.origin.verify, global_required=False)
+        self.assertNotIn(m.POINTER, self.s3.objects)
+        m.activate_release(self.store, doc["release_id"], "absent", regional.verify, global_required=False)
+        self.assertEqual(regional.verify_active(), doc)
+        with self.assertRaisesRegex(m.ReleaseError, "Global PMTiles bounds required"):
+            self.origin.verify_active()
+        etag = self.store.head(m.POINTER)["ETag"]
+        with self.assertRaisesRegex(m.ReleaseError, "Global PMTiles bounds required"):
+            m.activate_release(self.store, doc["release_id"], etag, regional.verify)
+        self.assertEqual(self.store.head(m.POINTER)["ETag"], etag)
+        m.activate_release(self.store, doc["release_id"], etag, regional.verify, global_required=False)
+        self.assertEqual(regional.verify_active(), doc)
+
+    def test_regional_policy_still_rejects_invalid_bounds(self):
+        for bounds in ([420000000, -47000000, 339000000, 52000000], [339000000, -910000000, 420000000, 52000000]):
+            raw = bytearray(archive())
+            struct.pack_into("<4i", raw, 102, *bounds)
+            with self.assertRaises(m.ReleaseError):
+                m.inspect_header(raw, len(raw), global_required=False)
+
     def test_deterministic_and_retryable_stage_does_not_activate(self):
         one = self.stage()
         self.assertEqual(one, self.stage())

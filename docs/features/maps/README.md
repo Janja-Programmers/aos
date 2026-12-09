@@ -875,3 +875,21 @@ The actual commands and flags for build, stage, verify, activate and rollback ar
 ### Source-level verification boundaries
 
 The acceptance review adds shared public URL validation, route-cache graph revision, stricter private URL validation, disabled inherited proxy settings, browser range-header verification, input recursion handling and bounded unexpected-error diagnostics. Config validation now rejects mismatches between the published asset base and the site setting. No new Frappe dependencies or database migrations are required. Private DNS and egress policy remain essential; string validation cannot establish where DNS resolves. TLS for private services must use an appropriate trusted CA. Source-level checks cannot establish actual CDN range integrity beyond the sampled bytes, global data availability, or client visual quality.
+
+### Kenya staging geographic admission (Phase 7 R2)
+
+Staging may reuse a checksum-verified regional vector archive and regional routing graph. Global coverage remains the default for vector inspection, offline style generation, publication, activation, rollback and public verification. The explicit `--scope regional` option is for staging operators only; never pass it to production release commands. Use separate staging storage/pointer and public origin. Schema V7 is unchanged: `datasets.vector.bounds_e7` describes actual archive bounds and participates in release identity. The geographic policy is an operator admission requirement, not an extra manifest field. A regional release must still pass coordinate range/order, PMTiles structure, metadata, style, asset, object integrity, CORS, range and conditional pointer checks. The immutable `world.pmtiles` object basename remains part of the V7 path contract; it does not assert worldwide coverage. Inspect actual tiles before publishing. A bounding box is not proof of complete coverage within it.
+
+```bash
+python infra/maps/scripts/inspect-vector.py /path/to/kenya.pmtiles --scope regional --metadata-only
+python infra/maps/scripts/build-styles.py /path/to/kenya.pmtiles --scope regional \
+  --dataset-version staging-kenya-20260915 --public-base-url https://staging-maps.example/basemap \
+  --glyph-dir /path/to/approved-glyphs --output /path/to/new-review
+# Supply the staging-only publisher environment and restricted credentials before these steps.
+python infra/maps/scripts/publish-basemap.py stage --scope regional --glyph-dir /path/to/approved-glyphs
+# Activate only after independent review and with the actual current pointer ETag.
+python infra/maps/scripts/publish-basemap.py activate RELEASE_ID --scope regional --expect-current EXPECTED_ETAG
+python infra/maps/scripts/verify-basemap-origin.py --scope regional --expect-release RELEASE_ID
+```
+
+Rollback to another reviewed regional V7 release requires the same explicit scope and current ETag. `verify-map-data.sh --scope regional` also accepts a regional archive when its source/build manifest is configured; `build-world-pmtiles.sh` intentionally remains global-only. For Kenya routing use `smoke-valhalla-global.py --scope kenya` (seven Nairobi cases); default global mode additionally requires the six international routes. Neither mode proves complete coverage or route quality. Valhalla HTTP 400 error 171, 441 or 442 is normalized to `MAP_ROUTE_NOT_FOUND`; 171 may indicate inaccessible edges even inside the graph. The smoke utility reports bounded numeric provider diagnostics and exits nonzero if any selected case fails. The real Kenya archive, licensed glyph pack, storage/public origin and authenticated routing endpoint still require live staging acceptance. Do not use synthetic glyphs for publication.

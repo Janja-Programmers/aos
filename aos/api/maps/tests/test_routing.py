@@ -145,9 +145,61 @@ class TestRouting(unittest.TestCase):
                 serialize_routes(raw, request(alternatives=1))
 
     def test_no_route_error_is_distinct_and_sanitized(self):
-        error = provider_route_not_found(400, {"error_code": 442, "error": "secret provider detail"})
-        self.assertEqual(error.code, "MAP_ROUTE_NOT_FOUND")
-        self.assertEqual(error.http_status, 404)
-        self.assertNotIn("secret", str(error))
+        for code in (171, 441, 442):
+            with self.subTest(code=code):
+                error = provider_route_not_found(400, {"error_code": code, "error": "secret provider detail"})
+                self.assertEqual(error.code, "MAP_ROUTE_NOT_FOUND")
+                self.assertEqual(error.http_status, 404)
+                self.assertNotIn("secret", str(error))
         for status, payload in ((404, {"error_code": 442}), (400, {"error_code": "442"}), (500, {"error_code": 442}), (400, {"error_code": 125}), (400, None)):
             self.assertIsNone(provider_route_not_found(status, payload))
+
+    def test_smoke_scope_cases_and_failure_exit(self):
+        import runpy
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+
+        script = Path(__file__).resolve().parents[4] / "infra/maps/scripts/smoke-valhalla-global.py"
+        module = runpy.run_path(str(script))
+        kenya = dict(module["route_cases"]("kenya"))
+        worldwide = dict(module["route_cases"]("global"))
+        self.assertEqual(len(kenya), 7)
+        self.assertEqual(len(worldwide), 13)
+        self.assertTrue(kenya.keys() <= worldwide.keys())
+        self.assertEqual(kenya["nairobi-walking"]["travel_mode"], "walking")
+        self.assertEqual(kenya["nairobi-cycling"]["travel_mode"], "cycling")
+        self.assertEqual(kenya["nairobi-alternatives"]["alternatives"], 2)
+        self.assertEqual(kenya["nairobi-stopover"]["locations"][1]["kind"], "stop")
+        self.assertEqual(kenya["nairobi-via"]["locations"][1]["kind"], "via")
+        self.assertIn("nairobi-motorcycle", dict(module["route_cases"]("kenya", True)))
+        main = module["main"]
+        seen = []
+
+        def check_route(base, timeout, name, payload):
+            seen.append(name)
+            if name == "africa-nairobi":
+                raise RuntimeError("test provider failure")
+
+        with patch.dict(main.__globals__, {"request_json": lambda *a, **kw: {"status": "ok"}, "check_route": check_route}), patch.object(sys, "argv", [str(script), "--scope", "kenya"]):
+            self.assertEqual(main(), 1)
+        self.assertEqual(seen, list(kenya))
+
+    def test_smoke_http_error_reports_only_numeric_code(self):
+        import io
+        import runpy
+        import urllib.error
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+
+        script = Path(__file__).resolve().parents[4] / "infra/maps/scripts/smoke-valhalla-global.py"
+        module = runpy.run_path(str(script))
+        url = "http://127.0.0.1:8002/route"
+        opener = Mock()
+        body = io.BytesIO(b'{"error_code":171,"error":"sensitive provider text"}')
+        opener.open.side_effect = urllib.error.HTTPError(url, 400, "Bad Request", {}, body)
+        with patch("urllib.request.build_opener", return_value=opener), self.assertRaisesRegex(RuntimeError, "HTTP 400; provider error code=171") as error:
+            module["request_json"](url, timeout=3, payload={"locations": []})
+        self.assertNotIn("sensitive", str(error.exception))
+        self.assertTrue(body.closed)
+        self.assertIsNone(module["NoRedirect"]().redirect_request(None, None, 302, "", {}, "https://example.invalid"))

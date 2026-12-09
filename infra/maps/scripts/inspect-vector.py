@@ -19,11 +19,12 @@ def xyz(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=Path)
+    parser.add_argument("--scope", choices=("global", "regional"), default="global", help="Regional is an explicit staging-only operator policy")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--tile', type=xyz, action='append', help='XYZ tile z/x/y; repeat up to 32 times')
     mode.add_argument('--metadata-only', action='store_true', help='Check header, metadata and root directory without decoding tile contents')
     args = parser.parse_args()
-    print(json.dumps(inspect_samples(args.archive, args.tile or []), sort_keys=True, indent=2))
+    print(json.dumps(inspect_samples(args.archive, args.tile or [], global_required=args.scope == "global"), sort_keys=True, indent=2))
 
 
 if __name__ == '__main__':
