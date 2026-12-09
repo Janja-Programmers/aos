@@ -249,7 +249,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(self.s3.objects[key][0], b"competing writer")
             self.assertFalse(self.s3.uploads)
 
-    def test_explicit_legacy_pointer_replacement_uses_etag_not_old_schema(self):
+    def test_explicit_retired_pointer_replacement_uses_etag_not_old_schema(self):
         self.s3.objects[m.POINTER] = (b'{"version":"old"}', {})
         doc = self.stage()
         with self.assertRaises(Conflict):

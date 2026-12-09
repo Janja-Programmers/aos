@@ -30,7 +30,7 @@ def trip(legs=None, units="kilometers"):
 
 
 class TestRouting(unittest.TestCase):
-    def test_defaults_and_legacy_fields_rejected(self):
+    def test_defaults_and_retired_fields_rejected(self):
         r = request()
         self.assertEqual(r["travel_mode"], "driving")
         self.assertEqual(r["alternatives"], 0)
