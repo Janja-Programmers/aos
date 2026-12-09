@@ -1,0 +1,16 @@
+{
+  "version": "reviewed-regional-dem-v1",
+  "coverage": [8, 128, 128, 128, 128, 10],
+  "provenance": {
+    "dataset": "REPLACE with the reviewed dataset and release identifier",
+    "source_url": "https://example.invalid/source",
+    "source_sha256": "REPLACE with the SHA-256 of the local normalized GeoTIFF",
+    "license": "REPLACE with the applicable license identifier and terms",
+    "license_url": "https://example.invalid/license",
+    "attribution": "REPLACE with the provider-required derivative-data attribution",
+    "vertical_datum": "REPLACE with the verified source vertical datum",
+    "surface": "DSM",
+    "units": "meters",
+    "generator": "aos-terrain-v1"
+  }
+}

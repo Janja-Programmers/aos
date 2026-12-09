@@ -4,6 +4,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "${SCRIPT_DIR}/common.sh"
 load_basemap_manifest
+require_command python3
 require_command docker
 
 SOURCE="${ROOT_DIR}/maps/downloads/${OSM_PLANET_FILENAME}"
@@ -29,7 +30,7 @@ docker run "${docker_args[@]}" \
     --tmpdir="/data/planetiler/tmp" \
     --download --force
 assert_nonempty_file "${TMP}"
-[[ "$(head -c 7 "${TMP}" || true)" == "PMTiles" ]] || fail "Generated file is not PMTiles."
+python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${TMP}" --metadata-only
 atomic_replace "${TMP}" "${DEST}"
 trap - EXIT
 sha256_file "${DEST}" > "${DEST}.sha256"

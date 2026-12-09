@@ -31,10 +31,8 @@ class TestSellerLocationAPI(AOSFeatureTestMixin, FrappeTestCase):
     @staticmethod
     def _resolved_location():
         return {
-            "display_address": "George Street, Sydney NSW, Australia",
-            "locality": "Sydney",
-            "region": "New South Wales",
-            "country_code": "AU",
+            "address": {"formatted": "George Street, Sydney NSW, Australia",
+                        "locality": "Sydney", "region": "New South Wales", "country_code": "AU"},
         }
 
     def test_worldwide_location_is_versioned_and_identical_retry_is_idempotent(self):
@@ -62,10 +60,8 @@ class TestSellerLocationAPI(AOSFeatureTestMixin, FrappeTestCase):
     def test_antimeridian_and_high_latitude_coordinates_are_not_region_restricted(self):
         frappe.set_user(self.owner)
         resolved = {
-            "display_address": "Storefront destination",
-            "locality": "Test Locality",
-            "region": "Test Region",
-            "country_code": "US",
+            "address": {"formatted": "Storefront destination", "locality": "Test Locality",
+                        "region": "Test Region", "country_code": "US"},
         }
         with (
             patch("aos.api.sellers.set_location.rate_limit", return_value=None),

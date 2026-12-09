@@ -35,6 +35,10 @@ def routing_enabled() -> bool:
     return _boolean_config(MAPS_ROUTING_ENABLED_CONFIG_KEY, default=False)
 
 
+def motorcycle_routing_enabled() -> bool:
+    return _boolean_config("maps_motorcycle_routing_enabled", default=False)
+
+
 def _boolean_config(key: str, *, default: bool) -> bool:
     value = frappe.conf.get(key)
     if value is None or value == "":
@@ -44,3 +48,13 @@ def _boolean_config(key: str, *, default: bool) -> bool:
     if isinstance(value, int) and value in {0, 1}:
         return bool(value)
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def geocoder_revision() -> str:
+    """Operator-controlled index generation for invalidating geographic caches."""
+    return str(frappe.conf.get("maps_geocoder_revision") or "unversioned")[:128]
+
+
+def routing_revision() -> str:
+    """Operator-controlled graph generation for invalidating route caches."""
+    return str(frappe.conf.get("maps_routing_revision") or "unversioned")[:128]

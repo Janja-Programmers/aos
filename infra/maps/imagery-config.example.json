@@ -1,0 +1,19 @@
+{
+  "version": "reviewed-regional-imagery-v1",
+  "coverage": [14, 8192, 8192, 8192, 8192, 16],
+  "provenance": {
+    "dataset": "REPLACE with reviewed imagery dataset and release identifier",
+    "source_url": "https://example.invalid/source",
+    "source_sha256": "REPLACE with the SHA-256 of the normalized RGBA GeoTIFF",
+    "license": "REPLACE with reviewed license identifier and terms",
+    "license_url": "https://example.invalid/license",
+    "attribution": "REPLACE with mandatory imagery attribution",
+    "acquired_from": "REPLACE with earliest acquisition date (YYYY-MM-DD)",
+    "acquired_to": "REPLACE with latest acquisition date (YYYY-MM-DD)",
+    "native_resolution_mm": 0,
+    "review_reference": "REPLACE with independently reviewed rights and source evidence reference",
+    "commercial_use_approved": false,
+    "redistribution_approved": false,
+    "generator": "aos-imagery-v1"
+  }
+}

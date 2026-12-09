@@ -1,0 +1,4 @@
+# Shared isolated offline raster build dependencies. No Frappe runtime dependencies.
+# Python 3.13 with GDAL-backed rasterio wheels; validate the target platform.
+numpy==2.3.5
+rasterio==1.5.0

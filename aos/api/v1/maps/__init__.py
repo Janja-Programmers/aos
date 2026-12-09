@@ -10,6 +10,7 @@ import frappe
 
 from aos.api.shared.transport import execute_endpoint as _execute_endpoint
 
+from aos.api.maps.config import get_map_config_impl as _get_map_config_impl
 from aos.api.maps.autocomplete import (
     autocomplete_places_impl as _autocomplete_places_impl,
 )
@@ -54,3 +55,12 @@ def reverse_geocode(**kwargs):
 def calculate_route(**kwargs):
     """Calculate a route between two or more authorized coordinate points."""
     return _execute_endpoint(_calculate_route_impl, kwargs)
+
+
+@frappe.whitelist(
+    allow_guest=True,
+    methods=["GET"],
+)
+def get_map_config(**kwargs):
+    """Discover configured geographic services and the public release pointer."""
+    return _execute_endpoint(_get_map_config_impl, kwargs)

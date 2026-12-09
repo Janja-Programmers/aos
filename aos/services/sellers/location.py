@@ -124,16 +124,17 @@ class SellerLocationService:
 
     @staticmethod
     def _normalize_maps_snapshot(resolved: dict[str, Any]) -> dict[str, str | None]:
+        address = resolved.get("address") or {}
         display_address = normalize_optional_text(
-            resolved.get("display_address"), field="display_address", max_length=500, multiline=False
+            address.get("formatted"), field="display_address", max_length=500, multiline=False
         )
-        country_code = normalize_country_code(resolved.get("country_code"))
+        country_code = normalize_country_code(address.get("country_code"))
         if not display_address or not country_code:
             raise SellerValidationError(
                 "Maps could not resolve a complete seller address.", code="SELLER_LOCATION_UNRESOLVED"
             )
-        locality = normalize_optional_text(resolved.get("locality"), field="locality", max_length=140, multiline=False)
-        region = normalize_optional_text(resolved.get("region"), field="region", max_length=140, multiline=False)
+        locality = normalize_optional_text(address.get("locality"), field="locality", max_length=140, multiline=False)
+        region = normalize_optional_text(address.get("region"), field="region", max_length=140, multiline=False)
         return {
             "display_address": display_address,
             "locality": locality or None,

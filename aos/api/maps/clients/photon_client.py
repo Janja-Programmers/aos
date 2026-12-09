@@ -9,6 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from aos.services.maps.provider_http import read_json
 from aos.services.maps.internal_url import (
 	InvalidInternalMapsURL,
 	build_internal_maps_url,
@@ -37,6 +38,8 @@ class PhotonClient:
 		configured_url = base_url or frappe.conf.get(PHOTON_BASE_URL_CONFIG_KEY) or DEFAULT_PHOTON_BASE_URL
 		self.base_url = _normalize_base_url(configured_url)
 		self._session = requests.Session()
+		# Geographic requests must not leave the private network via environment proxies.
+		self._session.trust_env = False
 		self._session.headers.update({"Accept": "application/json", "User-Agent": "AOS-Maps/1.0"})
 		retry = Retry(
 			total=2,
@@ -102,38 +105,18 @@ class PhotonClient:
 	def _get_json(self, *, endpoint: str, params: dict[str, Any], operation: str) -> Any:
 		url = _build_url(base_url=self.base_url, endpoint=endpoint)
 		try:
-			response = self._session.get(
-				url,
-				params=params,
-				allow_redirects=False,
-				timeout=(MAP_SERVICE_CONNECT_TIMEOUT_SECONDS, PHOTON_REQUEST_TIMEOUT_SECONDS),
-			)
-		except requests.ConnectTimeout as exc:
-			raise PhotonClientError("The geocoding service could not be reached.") from exc
-		except requests.ReadTimeout as exc:
-			raise PhotonClientError("The geocoding service took too long to respond.") from exc
-		except requests.ConnectionError as exc:
-			raise PhotonClientError("The geocoding service is unavailable.") from exc
+			with self._session.get(url, params=params, allow_redirects=False, stream=True,
+				timeout=(MAP_SERVICE_CONNECT_TIMEOUT_SECONDS, PHOTON_REQUEST_TIMEOUT_SECONDS)) as response:
+				if response.status_code != 200:
+					self._log_service_error(operation=operation, status_code=response.status_code)
+					raise PhotonClientError("The geocoding service rejected the request.")
+				return read_json(response, PhotonClientError)
 		except requests.RequestException as exc:
-			raise PhotonClientError("The geocoding request failed.") from exc
+			raise PhotonClientError("The geocoding service is unavailable.") from exc
 
-		if response.status_code != 200:
-			self._log_service_error(operation=operation, status_code=response.status_code, response_body=response.text)
-			if response.status_code == 404:
-				return {"features": []}
-			if response.status_code == 429:
-				raise PhotonClientError("The geocoding service is temporarily busy.")
-			if 500 <= response.status_code <= 599:
-				raise PhotonClientError("The geocoding service is temporarily unavailable.")
-			raise PhotonClientError("The geocoding service rejected the request.")
-		try:
-			return response.json()
-		except requests.JSONDecodeError as exc:
-			self._log_service_error(operation=operation, status_code=response.status_code, response_body=response.text)
-			raise PhotonClientError("The geocoding service returned an invalid response.") from exc
 
 	@staticmethod
-	def _log_service_error(*, operation: str, status_code: int, response_body: str) -> None:
+	def _log_service_error(*, operation: str, status_code: int) -> None:
 		# Provider payloads may contain addresses/coordinates; never log them.
 		frappe.log_error(
 			message=f"Operation: {operation}\nStatus code: {status_code}",
@@ -148,7 +131,9 @@ def get_photon_client() -> PhotonClient:
 def _features(payload: Any, *, operation: str) -> list[dict]:
 	if not isinstance(payload, dict) or not isinstance(payload.get("features"), list):
 		raise PhotonClientError(f"Photon returned an invalid {operation} response.")
-	return [item for item in payload["features"] if isinstance(item, dict)]
+	if len(payload["features"]) > 100:
+		raise PhotonClientError("Photon returned too many results.")
+	return payload["features"]
 
 
 def _normalize_base_url(value: Any) -> str:

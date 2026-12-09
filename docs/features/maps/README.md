@@ -37,6 +37,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 |---|---|---|---|
 | `autocomplete_places` | GET | Guest allowed | Client |
 | `calculate_route` | POST | Session required | Client |
+| `get_map_config` | GET | Guest allowed | Client |
 | `reverse_geocode` | GET | Guest allowed | Client |
 | `search_places` | GET | Guest allowed | Client |
 
@@ -92,7 +93,7 @@ The production path is:
 
 `dated OpenStreetMap planet PBF -> offline Planetiler build -> versioned PMTiles -> S3-compatible object storage -> CDN -> MapLibre clients`
 
-`infra/maps/scripts/download-planet.sh` validates a pinned snapshot SHA-256. `build-world-pmtiles.sh` runs Planetiler as an offline resource-isolated job and atomically publishes the local artifact only after PMTiles validation. `publish-basemap.py` uploads a versioned immutable object first and writes `basemap/current.json` last, so publication is atomic from the client/CDN perspective. Old object versions provide rollback.
+`infra/maps/scripts/download-planet.sh` validates a pinned snapshot SHA-256. `build-world-pmtiles.sh` runs Planetiler as an offline resource-isolated job and atomically publishes the local artifact only after PMTiles validation. `publish-basemap.py stage` creates content-addressed vector, style, geographic asset and release objects without changing the active pointer. `activate` and `rollback` verify the stored vector and style SHA-256, public style and geographic asset bytes, manifest and HTTP range/CORS before conditionally writing `basemap/current.json`.
 
 AOS request/API containers never generate planet tiles. The supplied Nginx Maps origin only exposes `/basemap/*`, supports byte ranges needed by PMTiles, and proxies the private MinIO/object-storage endpoint. That object-origin location deliberately does not inherit the generic application proxy-header snippet: it sends one loopback MinIO `Host`, strips client `Authorization`, does not forward the browser-facing `X-Forwarded-*` chain, and publishes one deterministic `Accept-Ranges: bytes` response header. This prevents malformed duplicate-host S3 requests while preserving PMTiles range semantics. Production should put a globally distributed CDN in front of that origin. Public OpenStreetMap community tile servers are not an AOS production dependency.
 
@@ -321,13 +322,13 @@ Current dynamic data is the explicit seller location already stored on `AOS Sell
 
 `AOS Location`/Localization country reference data is not Maps-owned and is not duplicated.
 
-The repository Maps origin intentionally serves only the immutable `basemap/*` prefix through unsigned GET/HEAD/range requests. Provision that read-only bucket policy explicitly with `publish-basemap.py --policy-only` using short-lived/operator policy credentials. For MinIO, provision or rotate the dedicated publisher identity separately with `provision-basemap-publisher.sh`; it grants bucket listing/location plus multipart/PutObject permissions only for `aos-maps/basemap/*`, with no delete or bucket-policy authority. Normal PMTiles publication then uses the restricted Maps publisher credentials and does not mutate bucket policy. For non-MinIO production object storage/CDNs, use the equivalent origin-access/read and scoped writer policies instead of granting the application runtime administrative storage permissions.
+The repository Maps origin intentionally serves only the immutable `basemap/*` prefix through unsigned GET/HEAD/range requests. Provision that read-only bucket policy explicitly with `publish-basemap.py provision-policy` using short-lived/operator policy credentials. For MinIO, provision or rotate the dedicated publisher identity separately with `provision-basemap-publisher.sh`; it grants bucket listing/location plus multipart/GetObject/PutObject permissions only for `aos-maps/basemap/*`, with no delete or bucket-policy authority. Normal PMTiles publication then uses the restricted Maps publisher credentials and does not mutate bucket policy. For non-MinIO production object storage/CDNs, use the equivalent origin-access/read and scoped writer policies instead of granting the application runtime administrative storage permissions.
 
 Photon provider adaptation reduces browser BCP-47 tags such as `en-GB` to the primary code (`en`) and only forwards languages listed in the private `photon_supported_languages` site setting. Unsupported preferences are omitted so Photon uses its configured default instead of rejecting a geocoding request. Keep `photon_supported_languages` aligned with the languages imported into the active Photon index. The safe default is `en`.
 
 ### Dependencies and ownership boundaries
 
-Authentication supplies the canonical Frappe/AOS session boundary. Guest access is intentional only for global autocomplete/search/reverse geocoding; route endpoints require a session. Maps introduces no token/session system.
+Authentication supplies the canonical Frappe/AOS session boundary. Guest access is intentional only for configuration discovery and global autocomplete/search/reverse geocoding; route endpoints require a session. Maps introduces no token/session system.
 
 Localization owns countries/languages/marketplace locale data. Maps accepts language/country bias but never turns preferred country into map bounds.
 
@@ -337,17 +338,17 @@ Sellers owns Seller-location persistence, owner/public location reads and Seller
 
 ### Provider-neutral place result
 
-A place result uses only normalized AOS fields. `place_id` is `osm:<node|way|relation>:<id>` when a durable OpenStreetMap identity is available; AOS does not expose a Photon document id or Nominatim `place_id` as a stable identity. Results can contain:
+The canonical place result is identical for search and reverse geocoding. `id` is `osm:<node|way|relation>:<id>` for a valid OSM identity, otherwise null. No provider-specific transient identifier is exposed.
 
-- `place_id`, `osm_type`, `osm_id`
-- `name`, `display_address`
-- `latitude`, `longitude`
-- normalized `category`, `type`, `address_type`
-- `locality`, `region`, `postcode`, `country`, `country_code`
-- `bounding_box` and `importance` when supported
-- reverse results may additionally contain normalized road/house-number fields
+```json
+{"id":"osm:node:123","name":"Example Station","category":"transport","feature_type":"station","coordinates":{"latitude":1.0,"longitude":2.0},"address":{"formatted":"Example Station, Example City","street":null,"house_number":null,"neighborhood":null,"locality":"Example City","region":null,"postcode":null,"country":null,"country_code":null},"bounding_box":null}
+```
 
-Clients must treat nullable address components as optional. AOS never stores raw provider payloads merely to preserve search results.
+Categories are `address`, `street`, `locality`, `administrative_area`, `building`, `shopping`, `food`, `healthcare`, `education`, `transport`, `accommodation`, `park`, `landmark`, `fuel`, `banking`, `natural_feature`, `poi`, `other`, `coordinates`. `feature_type` is an optional normalized upstream geographic subtype; do not rely on it for UI category selection. Bounding boxes contain south/west/north/east and `crosses_antimeridian`. Invalid coordinates or missing names/addresses reject provider records; invalid optional bounds are omitted. Null components remain unknown, not invented.
+
+Exact decimal `latitude, longitude` searches return a synthetic coordinate selection (`category: coordinates`, `id: null`, null address fields), without a geocoder or cache. Out-of-range pairs and simultaneous explicit country filtering are rejected. Reverse geocode separately to resolve an address. Both search endpoints support optional paired location bias. Country filters are enforced against normalized result country codes. Exact and prefix name matches are promoted conservatively; distance is a bounded adjustment within each lexical group. Duplicate stable IDs and exact anonymous duplicates are removed. Distinct OSM identities are preserved. This is a heuristic, not a guarantee of relevance; validate with real regional queries.
+
+Provider responses are limited to 2 MiB decoded JSON and 100 results. Empty results can fall back to the configured secondary provider. Malformed or unavailable providers are treated as failures; degraded results are not cached. Set `maps_geocoder_revision` in site configuration whenever the index or language configuration changes to invalidate geocoding cache identities. Raw provider text is not exposed. Cached geographic values still require Redis privacy controls.
 
 ### Public API
 
@@ -359,15 +360,44 @@ Guest allowed. Query: required `q` (2-160 normalized characters), optional `limi
 
 #### `GET /api/method/aos.api.v1.maps.search_places`
 
-Guest allowed. Query: required `q` (2-160), optional `limit` (1-20), `country_code`, `language`. IP limit: 90/minute. Successful normalized lists are cached for 180 seconds. Empty search is a successful empty result, not a provider leak/error.
+Guest allowed. Query: required `q` (2-160), optional `limit` (1-20), `country_code`, `language` and paired `latitude`/`longitude` bias. IP limit: 90/minute. Successful normalized lists are cached for 180 seconds. Empty search is a successful empty result, not a provider leak/error.
 
 #### `GET /api/method/aos.api.v1.maps.reverse_geocode`
 
-Guest allowed. Query: required `latitude`, `longitude`, optional `language`. Coordinates are globally validated. IP limit: 120/minute. Successful normalized result is cached for 3600 seconds using a hashed key. A provider timeout/unavailability produces the stable Maps dependency response; the already-rendered map remains independently usable.
+Guest allowed. Query: required `latitude`, `longitude`, optional `language`. Coordinates are globally validated. IP limit: 120/minute. Response data contains `coordinates` (the requested pin), `place` (the nearest matched geographic object, which may have different coordinates), and `cached`. Successful primary results are cached for 3600 seconds using a hashed key. No match returns `MAP_LOCATION_NOT_FOUND` (404); provider failure returns `MAP_SERVICE_ERROR` (503). Seller location saving continues to persist the originally selected coordinates and consumes the nested address. A provider timeout/unavailability produces the stable Maps dependency response; the already-rendered map remains independently usable.
+
+#### `GET /api/method/aos.api.v1.maps.get_map_config`
+
+Guest allowed; no parameters; 60 requests/minute per IP. Returns `schema_version: 1`, `asset_release_pointer_url` (null if not configured), geocoding flags and limits, routing flags, enabled travel modes and limits, and `availability_basis: configuration_not_health`. Configure `maps_public_base_url` in Frappe site configuration as the public HTTPS `/basemap` URL matching the publisher's `MAPS_PUBLIC_BASE_URL`. The client fetches the pointer and immutable manifest directly from the CDN; the API does not fetch them or advertise imagery/terrain independently. Configuration does not prove operational availability. No provider hostnames or credentials are returned.
 
 #### `POST /api/method/aos.api.v1.maps.calculate_route`
 
-Session required. JSON/form arguments: `locations` (2-10 objects with canonical `latitude`/`longitude`) optional `costing` (`auto`, `pedestrian`, `bicycle`), `units`, `language`. User limit: 60/minute; IP limit: 240/minute. Route responses are cached for 120 seconds. Seller and Chat references must be resolved by their owning domains before routing.
+Session required. User limit: 60/minute; IP limit: 240/minute. Successful route responses are cached for 120 seconds under the canonical request identity and `maps_routing_revision`; change this site setting when activating or rolling back the routing graph. No permanent route history is created. The old `costing` and `units` request fields and singular `route` response are retired. Web and Flutter must switch together with the staging backend.
+
+```json
+{
+  "locations": [
+    {"latitude": -1.286389, "longitude": 36.817223, "kind": "stop"},
+    {"latitude": -1.292066, "longitude": 36.821945, "kind": "stop"}
+  ],
+  "travel_mode": "driving",
+  "alternatives": 2,
+  "language": "en-US",
+  "preferences": {"avoid_tolls": true, "avoid_highways": false, "avoid_ferries": false}
+}
+```
+
+- `locations`: 2–10 points. Origin and destination must be `stop`; intermediate `stop` creates a leg, `via` is a through-point. Omitted `kind` defaults to `stop`.
+- `travel_mode`: `driving` (default), `walking`, `cycling`, `motorcycle`. Motorcycle requires the separate site flag `maps_motorcycle_routing_enabled=1`, set only after the `--motorcycle` smoke test passes. Valhalla motorcycle support is runtime-dependent.
+- `alternatives`: 0–2 additional routes, default 0. Only two-point trips support alternatives. The provider may return fewer or none. Duplicate geometries are removed; no fake routes are generated.
+- `preferences`: actual JSON booleans; missing keys default false. Toll and highway preferences apply only to motorized modes; ferry preference applies to all modes. Avoidance is best-effort, not a guarantee. All values are translated to provider costing options internally.
+- `language`: validated language tag; the returned route language is the provider's effective language if reported, otherwise null.
+
+Response `data`: `travel_mode`, `locations`, `alternatives_requested`, `preferences`, `preference_semantics` (`best_effort`), `recommended_route_id`, `routes`, `cached`. Each route has an ID derived from geometry and mode, integer `distance_meters`, integer `duration_seconds`, `language`, `geometry` (`format: polyline6`, `value`: encoded string), `legs`, nullable `road_features` flags and `traffic.available: false`. Each leg uses the same units and geometry contract and has indexed `maneuvers`. Maneuvers include semantic `type` (e.g. `turn_right`, `roundabout_enter`, `arrive`, `unknown`), instruction, `voice` (`alert`, `before`, `after`), distance/time, leg-local shape indices, street names, signs, optional roundabout exit count and nullable road feature flags. Unknown optional values are null or empty arrays; no lane guidance or speed limits are promised. Renderers must decode polyline6 as latitude/longitude, preserving antimeridian handling. Route-level geometry joins contiguous legs without duplicating shared endpoints; disconnected geometry is rejected rather than drawing fictional connections. The client formats distances and times in its chosen locale.
+
+`MAP_ROUTE_NOT_FOUND` (404) is returned for recognized Valhalla no-path/unreachable errors. Invalid input returns `INVALID_MAP_REQUEST` (422). Disabled motorcycle returns `MAP_TRAVEL_MODE_UNAVAILABLE` (503). Invalid upstream payloads, timeouts or other dependency failures return sanitized `MAP_SERVICE_ERROR` (503). Provider text is never part of public errors. Alternative counts, shapes, maneuver indices, finite metrics and stop/leg consistency are validated before caching.
+
+For runtime acceptance, run the updated `smoke-valhalla-global.py` (add `--motorcycle` before enabling that mode). It exercises the canonical adapter and normalizer, regional routes, preferences, alternatives, stopovers and via points. Fewer alternative routes are legal; inspect representative results before exposing route selection. This does not replace authenticated AOS endpoint and actual frontend navigation acceptance.
 
 Routing is coordinate-only. Consumers resolve private Seller/Chat references under their own authorization policy and send validated coordinates to `calculate_route`. Refreshing a route means another calculation with updated origin and/or destination points; no second routing endpoint exists.
 
@@ -375,13 +405,13 @@ Seller-facing API wrappers remain Seller-owned and are not redefined in this Map
 
 ### Validation, bounding and abuse resistance
 
-Autocomplete/search limits are clamped to safe maxima; queries are length-bounded and control/script-scheme input is rejected. Coordinates must be finite and inside WGS84 ranges. Route bodies are limited to 64 KiB and at most 10 locations. Viewport queries are globally valid but bounded to at most 30 degrees per dimension (2 degrees at high zoom); antimeridian crossing is handled explicitly rather than interpreted as an invalid longitude range.
+Autocomplete/search limits are clamped to safe maxima; queries are length-bounded and control/script-scheme input is rejected. Coordinates must be finite and inside WGS84 ranges. Serialized locations arguments are limited to 64 KiB and at most 10 locations; serialized preferences to 1 KiB. Upstream HTTP response bodies are bounded to 16 MiB of decoded bytes. Viewport queries are globally valid but bounded to at most 30 degrees per dimension (2 degrees at high zoom); antimeridian crossing is handled explicitly rather than interpreted as an invalid longitude range.
 
 Guest geocoding uses per-IP shared rate limiting. Authenticated route operations use both per-user and per-IP shared limits. There is no Maps-specific rate-limit implementation. Clients cannot supply upstream URLs/hosts.
 
 ### Caching
 
-Versioned PMTiles receive one-year immutable object/CDN caching. `current.json` receives short revalidation caching so a new version can be switched atomically. Application search/reverse/route caches have short bounded TTLs and SHA-256-derived keys. Precise coordinate values and search strings are not emitted in cache-key/log text. Private/owner-sensitive seller data is not placed in shared geocoder caches.
+Content-addressed PMTiles and release manifests receive one-year immutable object/CDN caching. `current.json` receives short revalidation caching so a new version can be switched atomically. Application search/reverse/route caches have short bounded TTLs and SHA-256-derived keys. Precise coordinate values and search strings are not emitted in cache-key/log text. Private/owner-sensitive seller data is not placed in shared geocoder caches.
 
 ### Timeouts, retries and failure handling
 
@@ -411,9 +441,9 @@ Staging may deliberately use fewer OpenSearch nodes/resources, but that must nev
 2. Run `download-planet.sh`; a checksum mismatch aborts.
 3. Run `build-world-pmtiles.sh` on a dedicated high-memory/high-disk worker, not an API host under request load.
 4. Validate PMTiles and resulting SHA.
-5. Run `publish-basemap.py`; it uploads `basemap/<MAP_DATA_VERSION>/<filename>` first and `basemap/current.json` last.
-6. Run `verify-basemap-origin.py`; it validates HTTP range/CORS plus the PMTiles v3 header, non-empty MVT tile data, archive size, and global geographic bounds. Then verify representative global tiles before changing client style/config. Smoke/test PMTiles artifacts must never be left behind `current.json`.
-7. Roll back by repointing `current.json`/client manifest to the prior version. Clean old versions only after the rollback retention policy expires.
+5. Set `MAPS_PUBLIC_BASE_URL` to the actual HTTPS public `/basemap` URL. Install the isolated Maps operator dependencies from `infra/maps/requirements-operator.txt`. Run `publish-basemap.py stage --glyph-dir /path/to/approved-glyphs` and record the returned release ID. No pointer changes here.
+6. Run `publish-basemap.py status`; record the exact quoted pointer ETag (or `absent`). Set `MAPS_PUBLIC_BASE_URL` and `MAPS_WEB_ORIGIN`. Run `publish-basemap.py activate <release-id> --expect-current '<quoted-etag>'` (use `absent` for first activation). This verifies the complete authenticated object hash and public manifest/range before a conditional pointer write. It may transfer the entire world archive. Never activate an unverified release.
+7. Run `verify-basemap-origin.py --expect-release <release-id>` after CDN revalidation; then verify representative global tiles. Roll back by running `publish-basemap.py rollback <prior-release-id> --expect-current '<current-quoted-etag>'`, followed by the same public verification. Retain previous immutable releases. Phase 1C requires an approved glyph bundle; actual cross-platform visual acceptance remains outstanding.
 
 World builds require dedicated capacity. Planetiler upstream examples place world PMTiles and temporary build working sets in the many-tens-of-GB range; provision significant additional SSD scratch/headroom instead of sizing only to final artifact size. Build CPU/RAM/disk are isolated from serving containers.
 
@@ -436,7 +466,7 @@ The Compose `photon` service uses a reproducibly built pinned Photon JAR, non-ro
 
 Valhalla runs under the operationally separate `--profile maps-routing`, is digest-pinned, loopback/private-bound, resource-bounded and health-checked. Its runtime mounts `${VALHALLA_GRAPH_CURRENT_PATH:-./maps/valhalla/current}` read-only and bypasses the scripted build entrypoint entirely by launching `valhalla_service /custom_files/valhalla.json <threads>` directly. This is deliberate: the scripted entrypoint updates hash/config files even when graph rebuilding is disabled, which is incompatible with an immutable read-only release. Expensive planet graph builds use the scripted image separately via `infra/maps/scripts/build-valhalla.sh`; serving runtime configuration never mutates the verified release.
 
-MinIO remains the existing shared production-ready object-storage service; Maps receives a dedicated bucket/prefix and restricted credentials for publication. Because the repository's Maps Nginx origin performs unsigned read-only proxy requests, an explicit operator provisioning step (`publish-basemap.py --policy-only`) installs a bucket policy that grants anonymous `s3:GetObject` only for the dedicated `basemap/*` prefix. That step uses separate policy credentials with bucket-policy authority; the ordinary Maps publisher must not receive `PutBucketPolicy`. The MinIO API itself remains private/loopback and Nginx exposes only `/basemap/*`; no credentials or write operations are public. For a multi-region production deployment, use replicated/redundant S3-compatible storage (or equivalent object storage) behind the CDN rather than treating one local MinIO volume as global HA.
+MinIO remains the existing shared production-ready object-storage service; Maps receives a dedicated bucket/prefix and restricted credentials for publication. Because the repository's Maps Nginx origin performs unsigned read-only proxy requests, an explicit operator provisioning step (`publish-basemap.py provision-policy`) installs a bucket policy that grants anonymous `s3:GetObject` only for the dedicated `basemap/*` prefix. That step uses separate policy credentials with bucket-policy authority; the ordinary Maps publisher must not receive `PutBucketPolicy`. The MinIO API itself remains private/loopback and Nginx exposes only `/basemap/*`; no credentials or write operations are public. For a multi-region production deployment, use replicated/redundant S3-compatible storage (or equivalent object storage) behind the CDN rather than treating one local MinIO volume as global HA.
 
 Secrets stay in environment/secret management and are never committed. Internal Photon/OpenSearch/Valhalla endpoints stay private.
 
@@ -566,3 +596,282 @@ Each row is **OPEN** in `production-inventory.json`. Mark `true` only after comp
 - **Approval ownership:** repository owner reviews/merges; infrastructure operator supplies host/network/restore proof; security reviewer signs RBAC/PKI/release controls; product owner approves degradation and recovery objectives. Roles are responsibilities, not confirmed assigned personnel.
 
 **Rule:** Do not deploy production Maps, expand RBAC, order resources or flip readiness flags on the strength of this document or the disposable probe alone.
+
+### Canonical Maps release contract (Phase 4B)
+
+`current.json` contains exactly `schema_version`, `release_id`, `manifest`, and `sha256`. Schema version **7** supersedes schemas 1–6; those releases are not accepted for activation or rollback. Version 7 retains terrain, 3D buildings, vertical road ordering and the thirteen-sprite inventory, and adds optional regional imagery with Satellite and Hybrid profiles. Rebuild staged releases using the current generator; do not edit or overwrite old immutable objects. The manifest contains `schema_version`, `release_id`, `public_base_url`, `datasets`, `map_types`, `styles`, `assets`, and `capabilities`. The vector descriptor retains the Phase 1A archive identity, size, zoom, bounds and attribution fields and adds `layers`, a registry of the consumed fields declared by PMTiles vector metadata. The release ID is SHA-256 of the canonical UTF-8 JSON payload excluding `release_id`; canonical serialization sorts keys, uses compact separators and ends with a newline. The pointer checksum covers the full canonical manifest. `probe_sha256` covers the first 16 KiB of the PMTiles archive.
+
+The generator in `infra/maps/scripts/maps_cartography.py` owns shared light/dark palettes, road classes, zoom-dependent widths, layer ordering and local-name label expressions. The four profiles are `default-light`, `default-dark`, `navigation-light` and `navigation-dark`. Navigation profiles reduce high-zoom clutter. Default is always registered; navigation is a presentation profile. Terrain is registered only with an accepted terrain package; Satellite and Hybrid only with an accepted imagery package. Building extrusion is a disabled-by-default presentation overlay, not a separate map type; see Phase 3 below. Seller markers, GPS, routes and interactive controls remain client-owned.
+
+The publisher inspects PMTiles v3 JSON metadata (uncompressed or gzip, bounded to 4 MiB), requires water, transportation and place layers and road-class/name fields, and omits optional layers or labels that lack declared fields. This checks declared metadata, not decoded tile contents or actual geographic coverage. Each generated style is a canonical MapLibre v8 JSON document; vector profiles use an absolute `pmtiles://https://...` URL, OpenStreetMap attribution and a SHA-256/size descriptor. The release binds the exact public base URL, so staging and production origins require distinct releases. Object paths are:
+
+- `basemap/vector/<dataset-version>/<sha256>/world.pmtiles`
+- `basemap/styles/<sha256>/<profile>.json`
+- `basemap/assets/<asset-pack-id>/sprite.json`, `sprite.png`, `sprite@2x.json`, `sprite@2x.png` (all under the asset pack)
+- `basemap/assets/<asset-pack-id>/glyphs/<fontstack>/<range>.pbf`
+- `basemap/assets/<asset-pack-id>/NOTICE.txt`
+- `basemap/releases/<release-id>/manifest.json`
+
+Build an offline review bundle (no credentials, uploads or activation):
+
+```bash
+python infra/maps/scripts/build-styles.py /path/to/world.pmtiles \
+  --dataset-version 20261209 \
+  --public-base-url https://maps.example.com/basemap \
+  --glyph-dir /path/to/approved-glyphs \
+  --output ./maps-style-review
+```
+
+The output directory must be new. It contains the style and geographic asset objects, release manifest and `candidate-pointer.json` (not a live pointer); the large vector archive is not copied. Stage uses the same generator and uploads geographic assets and styles before the manifest. Both authenticated storage and public CDN style bytes are validated during activation/rollback; checksum, MIME, CORS, source references, declared layer fields and release binding must pass. All default, navigation, terrain and hybrid styles require the hosted fontstack and standard/high-density sprite assets; their URLs bind the asset-pack identity. Both authenticated storage and public CDN verification must check every asset before activation/rollback. Native PMTiles support, language selection, label rendering, complete renderer-spec validation, actual tile decoding and visual regression remain acceptance gates; the Python validation is an AOS structural contract, not a replacement for the official MapLibre style validator.
+
+The S3-compatible endpoint must enforce `If-None-Match: *` for PutObject and CompleteMultipartUpload and `If-Match` for pointer PutObject. Validate these on an isolated staging bucket before granting publication approval; never substitute HEAD-then-unconditional PUT. The isolated Python SDK is not an AWS service or Frappe runtime dependency. The scoped publisher requires GetObject to verify bytes. Storage-level protection against intentionally unconditional writes, actual S3 endpoint behavior and CDN cache convergence remain deployment acceptance requirements.
+
+Replacing a staging pointer is intentional: record its ETag via `status`, stage a schema-v6 release, and activate with that exact ETag. Rollback targets must be verified schema-v6 releases. Coordinate staging cutover with client adoption; no legacy contract is supported. Do not deploy this phase alone as a completed production Maps release.
+
+
+### Geographic asset pack and glyph preparation (Phase 1C)
+
+`infra/maps/scripts/maps_assets.py` generates eleven original geometric POI icons and two original generic road shields (light and dark) as two RGBA PNG atlases and corresponding MapLibre JSON indices (1x and 2x). The generator uses only Python standard library operations. No Google icons or third-party artwork are included. The source is part of the AOS repository and subject to its repository license; the repository license has unfilled copyright placeholders that the owner should resolve separately. POI styles map supported OpenMapTiles `poi.class` values to these icons and use a generic icon if the class is absent or unrecognized. AOS seller markers remain client-owned.
+
+MapLibre requests SDF glyphs in 256-codepoint PBF ranges using the style's `{fontstack}` and `{range}` template. AOS imports a single, pre-composed fontstack (one name, potentially several upstream fonts merged before import). We deliberately do not download fonts during publication, depend on arbitrary public glyph endpoints, or bundle font binaries. A font build operator must select redistributable fonts (e.g. appropriate Noto families after license review), pin each source and its checksum, pin the SDF generator and its configuration, and generate/merge the glyphs with a MapLibre-compatible tool. The source build step and real glyph corpus are not supplied or validated by this repository change. Retain original license texts and any notices required for the intended redistribution. Test native and web text shaping, right-to-left behavior and CJK fallback separately.
+
+Input directory layout (all regular files, no symlinks):
+
+```text
+approved-glyphs/
+  provenance.json
+  NOTICE.txt
+  0-255.pbf
+  256-511.pbf
+  ...
+  65280-65535.pbf
+```
+
+`provenance.json` must contain exactly the following structure (illustrative values, replace with real reviewed values, never use fixtures as publication inputs):
+
+```json
+{
+  "fontstack": "Example Sans Regular",
+  "generator": "tool name, pinned version and build configuration identifier",
+  "sources": [
+    {
+      "name": "Actual upstream family and face",
+      "url": "https://example.invalid/pinned-source",
+      "revision": "actual upstream revision",
+      "license": "actual reviewed license identifier",
+      "sha256": "<64 lowercase hex digits of the original source artifact>"
+    }
+  ]
+}
+```
+
+`NOTICE.txt` must be UTF-8 and include the required upstream license texts, attribution, modifications and original notices as applicable. Provenance and notice are recorded, not a substitute for a legal or source reproducibility review. The glyph import requires all 256 BMP range files, including explicitly empty ranges (valid fontstack/range metadata with no glyph messages). Each PBF must be uncompressed glyphs.proto v1, have the declared stack name and exact range, correct wire types, unique in-range Unicode scalar values and bounded metrics/SDF bitmap sizes. Basic Latin letters and digits must have nonempty visible bitmaps. Empty non-Latin ranges are permitted: the presence of all ranges is not proof of multilingual coverage. Codepoints beyond the BMP, language-specific shaping and actual visual legibility are not certified by this gate. Inspect the manifest's per-range glyph counts and verify representative real labels before enabling clients.
+
+The asset-pack ID is SHA-256 of canonical JSON for its provenance and complete relative-file inventory (`sha256`, `bytes`, and `glyph_count` for PBF files). Each asset is bounded to 2 MiB, total pack to 96 MiB and canonical release manifest to 64 KiB. An asset pack can be reused across vector generations. A changed asset or provenance record produces a different pack ID. All styles reference the same pack. The existing `/basemap/` read-only origin and publisher permissions already cover the asset namespace. Publication uses immutable conditional writes; activation/rollback checks each stored and public asset for size, checksum, required structure and public MIME/CORS. Failed or missing assets prevent the pointer update. The public verification fetches every asset, in addition to checking the PMTiles range; plan appropriate operator time/bandwidth. No font or generated glyph test fixture is to be distributed as a real asset. Until a real reviewed glyph pack and renderer/CDN checks pass, do not activate this schema on staging.
+
+
+### Phase 2 cartography and visual acceptance
+
+The canonical generator now includes independent light/dark palettes, classified land cover and land use, seven motor-road classes, zoom-dependent casings, railways, ferries and pedestrian/cycling paths. When `transportation.brunnel` is declared, tunnels, surface roads and bridges are drawn in separate ordered groups. This is coarse visual ordering, not full junction/elevation topology. `transportation_name.ref` enables a generic stretchable AOS route-number shield; it does not reproduce national road-sign designs. Settlement classes and optional rank fields distinguish countries, regions, cities, towns and local places. Navigation profiles delay minor road and POI labels and suppress house numbers, park names and airport labels, while retaining walking and cycling paths. All styling is backend-owned; seller, GPS and route overlays remain client-owned.
+
+Optional detail is gated by the expanded registry of fields declared in the PMTiles metadata. A declared field does not guarantee any particular value is populated. Unknown road/POI classes and absent optional features must be assessed against the actual Planetiler dataset before release. The sprite inventory introduced in V4 has thirteen entries at each pixel ratio; the PBF range inventory and four style profile IDs are unchanged. Existing V4 staged manifests must be regenerated; rollback is between accepted V5 releases.
+
+The structural and release tests run in the production-foundation CI job. They verify deterministic generation, road filters and ordering, casing widths, label ranks and zoom hierarchy, navigation suppression, shield stretch metadata at 1x/2x and omission of undeclared properties. The filter evaluator in the tests is intentionally limited and is not a MapLibre engine. No screenshot baseline or official renderer-spec validation has been performed in this phase.
+
+Before enabling a V6 staging release, use a real world PMTiles archive and the reviewed glyph pack to build the four styles offline. Validate them with the official MapLibre style-spec validator pinned to a reviewed release, register the PMTiles protocol in the test client, and render all four profiles at the same viewport size, device pixel ratio, bearing and pitch. Store screenshots with their dataset, asset, style and renderer versions. Review and approve baselines before using pixel diffs for subsequent releases. Suggested review cases:
+
+| Case | Zooms | Acceptance |
+|---|---|---|
+| Nairobi and Mombasa | 8, 12, 15, 18 | Road hierarchy, settlement labels, local roads, POIs, water and buildings |
+| London and Tokyo | 12, 15, 18 | Dense labels, bridges/tunnels, railways and text shaping |
+| Cairo and Addis Ababa | 10, 14, 17 | Right-to-left and Ethiopic glyph coverage; label fallback |
+| São Paulo and Mumbai | 10, 14, 17 | Accented/Indic glyph coverage, highway refs and clutter |
+| Global/coastal view | 2, 5, 9 | Borders, land cover, water, place hierarchy |
+| Navigation on web, Android and iOS | 14–18 | Route overlays remain readable; shield rendering, walking/cycling paths, camera pitch and DPR 1/2 |
+
+No actual geographic data, fonts, imagery or rendered map screenshots are supplied by the Phase 2 source change. Style-spec validation, visual review, native renderer support and live CDN checks remain mandatory acceptance tasks. Terrain, satellite, hybrid and globe remain outside Phase 2; building extrusion is introduced in Phase 3 below.
+
+
+### Phase 3 vector enrichment and 3D building acceptance
+
+The existing digest-pinned Planetiler OpenMapTiles profile is retained. The style generator now consumes `building.render_height`, `building.render_min_height`, optional `building.hide_3d`, and optional `transportation.layer`. No new OSM tags, custom profile, imagery, or DEM are generated by this change. The upstream profile may estimate heights from OSM information; these are not surveyed heights. Do not change the pinned build image or enable unreviewed profile flags until the actual output has been sampled.
+
+The current manifest declares (example with default only):
+
+```json
+{
+  "capabilities": {
+    "buildings_3d": {
+      "dataset_declared": true,
+      "layer_id": "buildings-3d",
+      "min_zoom": 15,
+      "map_types": ["default"]
+    }
+  }
+}
+```
+
+The example is conditional: `dataset_declared` is true only when the building height and minimum height fields are declared and archive max zoom is at least 14 (z15 uses overzoom if the archive ends at z14). Otherwise both `layer_id` and `min_zoom` are null, `map_types` is empty and the layer is omitted. If a terrain package exists, `terrain` is also included in `map_types`. Satellite and Hybrid do not contain the extrusion layer. This is metadata compatibility, **not proof of usable heights, actual coverage, renderer support or a deployment approval**. All four style profiles retain flat footprints and, when declared, contain the same `buildings-3d` fill-extrusion layer. It starts with `layout.visibility: none`; the client can enable it only after the release and client renderer pass acceptance, and must restore the chosen state after style reload. The client owns the camera pitch, zoom and interaction. Do not duplicate the height/filter expressions in clients.
+
+Only polygons with numeric height in (0, 1500] meters and a nonnegative base below the roof are extruded. Missing minimum height defaults to zero; invalid explicit minimum height prevents extrusion. Hidden outlines (`hide_3d` true, 1 or yes) are excluded when that field is declared. The style does not invent heights or extrude malformed features; flat footprints remain available. The 1500 m upper bound is a conservative AOS rendering policy. `transportation.layer` supplies a numeric sort key within each existing road class/structure where declared; this is not complete multi-level intersection topology.
+
+#### Offline dataset inspection
+
+The world-build and verification scripts now validate the PMTiles header, bounded metadata and decoded root directory rather than just checking the magic bytes. Run the read-only inspector against the actual artifact before publishing:
+
+```bash
+python3 -B infra/maps/scripts/inspect-vector.py /path/to/world.pmtiles --metadata-only
+python3 -B infra/maps/scripts/inspect-vector.py /path/to/world.pmtiles \
+  --tile 14/9867/8248 --tile 14/8192/5448
+```
+
+The XYZ coordinates above are illustrative; select and document urban, suburban, rural, coastal and complex road-crossing samples in several regions, including local AOS target markets. Sample actual archive zoom levels (not overzoom levels). The inspector resolves PMTiles v3 Hilbert tile IDs, root/leaf directories, and run-length entries; it decodes MVT attribute tables for selected tiles and reports layer feature counts, observed fields, compressed tile size, unknown road classes and building eligibility counts. An absent tile is reported as null, not silently counted as a pass. Bounds: 32 distinct samples, 8 MiB compressed/decoded blocks, 100,000 directory entries per block, four directory traversals; uncompressed and gzip formats only. It does not validate geometry command topology or prove the full archive is renderable. The custom sampler is an offline diagnostic, not a tile serving library. Use an independent PMTiles/MVT validator for complete archive acceptance. Retain the source archive SHA-256 and JSON report together.
+
+Before exposing the 3D toggle, inspect real urban tiles and review height eligibility and hidden-outline counts, unknown road classes, compressed tile sizes, and rendering performance. Compare the four styles in actual MapLibre web and native renderers at zoom 15–18 with tilt on and off, covering building parts, bridges, labels, route overlays and devices with limited GPU memory. Verify against the official style-spec validator. Confirm that disabling extrusion restores the flat map and that the same overlay ID is preserved across profiles. These are operator/client acceptance requirements, not enforced by the sample report itself or by the staging publisher.
+
+The supplied source archive contains no actual world PMTiles or approved glyph corpus. The tests exercise synthetic directory and MVT attribute fixtures, not genuine geographic coverage. No production or staging activation is authorized by this source change.
+
+
+### Phase 4A — Regional elevation and terrain infrastructure
+
+The optional terrain package adds two content-addressed PMTiles archives, `dem.pmtiles` (lossless 256×256 RGB Terrarium PNG tiles) and `contours.pmtiles` (line-only MVT tiles with an integer `elevation` property in metres at 100 m intervals), plus `terrain.json`. Existing vector, sprite and glyph assets are unchanged. The default and navigation profiles stay independent of elevation; `terrain-light` and `terrain-dark` add the DEM and contour sources, hillshading and contour lines before water, roads and labels. Contours are drawn from zoom 8 or the dataset minimum, whichever is higher. 3D terrain is opt-in via `capabilities.terrain_3d.configuration` (`source: elevation`, `exaggeration: 1`), only with the terrain map type, within the declared coverage. The style does not automatically enable the terrain root property. Clients must gate the control on actual renderer support and viewport coverage and reset terrain when leaving this map type.
+
+The `datasets.terrain` registry records dataset version, exact coverage rectangle in XYZ, WGS84 bounds in E7, format, contour interval, provenance and the identities of both archives. The registry is absent for a default-only release; `terrain_3d` is null and no terrain styles are advertised. With a validated package, registration indicates data-format eligibility, not device or production acceptance. No Google data or new serving service is used. Both archives are stored below `basemap/elevation/<dataset-version>/<sha256>/`, under the existing scoped publisher and CDN namespace.
+
+#### Acquire and review elevation data
+
+Copernicus DEM GLO-30/GLO-90 is one candidate; see the [official dataset and licensing information](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM). It is a surface model, not necessarily bare-earth terrain. The operator must confirm commercial usage and derivative redistribution rights, the exact required attribution, source version, elevation units, surface type (DSM or DTM) and vertical datum. The source checksum is for the **normalized local input GeoTIFF**, not the original upstream archive; retain upstream checksums and acquisition evidence separately. The importer checks the shape of the provenance record, not the legal validity of a license or independent source authenticity. Never use synthetic fixtures as public data.
+
+Normalize/mosaic the reviewed source to a local single-band georeferenced GeoTIFF with explicit nodata, scale 1, offset 0 and metre values. Supply a margin around the requested coverage, including the edge sample nodes needed for contours. No automatic void filling, ocean substitution, vertical datum conversion or acquisition is performed. Nodata or non-finite elevations reject the entire build. The input must be between -12,000 and 10,000 m. The builder uses bilinear reprojection from the original source at each zoom.
+
+#### Offline regional build
+
+Create a dedicated Python 3.13 environment with `infra/maps/requirements-terrain-build.txt` (review the pinned numerical and GDAL-backed dependencies for the target platform). These dependencies are not needed for the Frappe runtime or publication validation. Copy `infra/maps/terrain-config.example.json` to an operator-owned configuration and replace all placeholder values. `coverage` is `[minzoom,xmin,ymin,xmax,ymax,maxzoom]`: a rectangle of XYZ tiles at minzoom plus every descendant through maxzoom. Example coordinates in the template are illustrative, not an approved geographic release. The maximum zoom is 15 and the maximum number of tiles per archive is 8,192; this intentionally bounded builder is suitable for regional proofs, not a full-resolution planet build.
+
+```bash
+python infra/maps/scripts/build-terrain.py /path/to/normalized-dem.tif \
+  --config /path/to/reviewed-terrain-config.json \
+  --output /path/to/new-terrain-package
+```
+
+The output must not already exist. Failure removes the candidate directory; the builder does not touch object storage. The contour generator uses shared geographic edge nodes and quantizes lines to MVT extent 4096. It is a regional preview, not survey-grade topography. Validate seam continuity, elevation accuracy and tile density with genuine source data before release. Very dense contour tiles fail the 2 MiB tile limit instead of silently dropping lines. The build is deterministic in the tested toolchain; cross-version numerical reproducibility is not established.
+
+```bash
+python infra/maps/scripts/build-styles.py /path/to/world.pmtiles \
+  --dataset-version 20261209 --public-base-url https://maps.example.com/basemap \
+  --glyph-dir /path/to/approved-glyphs --terrain-dir /path/to/new-terrain-package \
+  --output /path/to/new-review-bundle
+```
+
+The offline review bundle contains generated styles, asset files and candidate manifest, not the large vector or terrain archives. The operator tooling checks the entire regional archive directory inventory, metadata, PNG CRC and RGB raster encoding, contour MVT feature types, command geometry, elevation interval, exact tile coverage, object identities and canonical styles. Stage the same package using `publish-basemap.py stage --glyph-dir /path/to/approved-glyphs --terrain-dir /path/to/new-terrain-package`. Activate or roll back using the exact current ETag, after full authenticated archive SHA-256 and public initial-byte range/MIME/CORS verification. The public probe is not a full CDN content checksum.
+
+#### Required acceptance before staging activation
+
+- Independently verify reviewed source/derivative license and actual elevation values against reference checkpoints, including negative elevations, steep slopes and no-data boundaries.
+- Test tile seams and contour continuity at several zooms and validate archive readability with a pinned independent PMTiles reader.
+- Run official MapLibre style-spec validation and render both themes with the real vector and licensed glyph packs. Test raster-dem support and PMTiles protocol in actual web and Flutter/Native versions, GPU/memory performance, 3D camera and restoring the flat map.
+- Test coverage boundaries, seller and Chat markers, route readability, zoom limits and no terrain outside the declared rectangle.
+- Verify S3 conditional write behavior, storage policies, CDN cache/range behavior and release rollback in staging.
+
+The code tests include synthetic elevation PNG/MVT packages and an optional isolated raster-builder test using a generated GeoTIFF. A genuine global DEM, full-resolution world elevation tiling, a licensed glyph corpus, and cross-platform rendering remain unverified. For worldwide high-resolution terrain, select and benchmark a scalable tiler/coverage strategy before raising the regional resource limit. Do not advertise global terrain coverage from a regional package.
+
+### Phase 4B — Regional satellite imagery and Hybrid (schema V7)
+
+The optional `datasets.imagery` registry contains version, exact XYZ coverage, WGS84 bounds in E7, 256-pixel RGB8 PNG format, native source resolution in millimetres, acquisition interval, provenance and an immutable archive descriptor. `capabilities.imagery` is null when the package is absent; neither Satellite nor Hybrid is then selectable. With both terrain and imagery packages, the manifest registers four map types and nine style profiles. The imagery-only `satellite` profile has one raster source, no geographic labels, no glyphs and no sprite dependencies in the style. Hybrid light/dark styles add vector transportation lines, boundaries and geographic symbols above the same raster source; opaque vector land/building fills and 3D buildings are not drawn over the photograph. Dynamic Seller, Chat, GPS and route layers remain client-owned. The client must remove/reset any terrain and building extrusion settings when switching to an imagery profile, and reattach application overlays after style replacement.
+
+The imagery source declares coverage bounds and zoom limits. The frontend must gate selection by actual coverage, including the visible viewport, and fall back to Default outside the accepted region or below its minimum zoom, with a clear coverage message. There is no global imagery fallback; the neutral background is not an image. Overzooming does not increase source detail. `native_resolution_mm` is the reviewed source ground sampling distance, not the generated display pixel size. The capability indicates format eligibility, not provider licensing acceptance or device acceptance.
+
+**Source selection and rights:** evaluate a reviewed Sentinel-2 true-color mosaic (10 m visible-band resolution, [official collection](https://dataspace.copernicus.eu/data-collections/copernicus-sentinel-missions/sentinel-2), [terms](https://dataspace.copernicus.eu/terms-and-conditions)) for regional overview maps, or appropriately licensed higher-resolution aerial/satellite imagery for identifying individual storefronts and entrances. [USGS Landsat surface reflectance](https://www.usgs.gov/landsat-missions/landsat-collection-2-surface-reflectance) offers 30 m products and is another overview candidate. Neither 10 m nor 30 m pixels provide Google-like building-level detail. Do not scrape or redistribute Google or other third-party map tiles without explicit rights. Commercial use, processing, caching, CDN/public redistribution and attribution must be reviewed by the operator before producing the package. `review_reference` points to that evidence; boolean attestations and local source checksum validation cannot prove legal rights or the authenticity of imagery. No provider is selected or purchased by this code.
+
+**Offline build:** normalize a reviewed, gap-free, display-ready true-color mosaic into a self-contained georeferenced RGBA uint8 GeoTIFF with explicit alpha validity, no nodata, unit scales and zero offsets. Apply color correction, cloud masking, mosaicking and licensed-source processing upstream. Do not make missing imagery opaque merely to pass validation. Genuine black RGB pixels are valid when alpha is opaque. The builder reprojects to EPSG:3857 using bounded bilinear sampling and refuses nonopaque output pixels, missing tile coverage, source checksum mismatch, unsupported band layout and external sidecars. This validates output samples, not source-level cloud content or photographic truth. Lossless PNG is the initial interoperable format, not an optimized planet-scale encoding. Maximum 8,192 tiles, native zoom 19, 2 MiB per encoded tile. Coverage is `[minzoom,xmin,ymin,xmax,ymax,maxzoom]`, the full rectangle and every descendant. No antimeridian-crossing region or arbitrary polygon coverage in this builder. Build costs depend on extent, zoom and imagery complexity.
+
+Create an isolated Python 3.13 environment with `infra/maps/requirements-raster-build.txt`. Copy `infra/maps/imagery-config.example.json` and fill the reviewed inputs (the supplied example intentionally fails validation). Then run:
+
+```bash
+python infra/maps/scripts/build-imagery.py /path/to/normalized-rgba.tif \
+  --config /path/to/reviewed-imagery-config.json \
+  --output /path/to/new-imagery-package
+
+python infra/maps/scripts/build-styles.py /path/to/world.pmtiles \
+  --dataset-version 20261209 --public-base-url https://maps.example.com/basemap \
+  --glyph-dir /path/to/approved-glyphs --imagery-dir /path/to/new-imagery-package \
+  --output /path/to/new-style-review
+```
+
+The imagery package contains `imagery.json` and `imagery.pmtiles`. It is published under `basemap/imagery/<version>/<sha256>/imagery.pmtiles`. The release builder validates every regional tile's inventory and PNG encoding, source coverage metadata, provenance shape and canonical styles. `--terrain-dir` may be supplied independently or alongside `--imagery-dir`. The style review contains descriptors, not copies of the large imagery archives. Use `publish-basemap.py stage --glyph-dir ... --imagery-dir ...` to stage immutable assets; activation and rollback require authenticated full archive checksum and public probe/MIME/CORS validation, conditional current-pointer updates and independent acceptance. The public probe is not a full CDN content checksum.
+
+Before activation: independently check PMTiles archive interoperability, actual imagery rights, acquisition age, resolution, colors, tile seams, edge/zoom coverage, source attribution in both clients, MapLibre style validation, overlay legibility, native and browser raster support, CDN delivery and storage/transfer budget. The current builder has only synthetic raster test evidence; it is not a worldwide imagery processing service. No provider data, real glyph bundle, world tile data or rendering screenshots are bundled. Use verified staging release IDs only; production changes remain subject to separate authorization.
+
+
+### Integrated acceptance and frontend handover
+
+The following handover defines the staging cutover order, canonical style and API integration, verification gates, and the explicitly outstanding infrastructure evidence. The Maps API and operator publisher share the same public URL validator. Configuration validation requires `maps_public_base_url` to match `MAPS_PUBLIC_BASE_URL`. Private provider HTTP clients do not inherit proxy or netrc settings from the process environment; configure trusted system CAs and private DNS explicitly. Public archive verification requires browser-visible Content-Range and ETag headers.
+
+
+### Scope and release disposition
+
+This document applies to Maps asset manifest schema 7 and dynamic Maps configuration schema 1. This is a staging-only coordinated cutover. Do not preserve the legacy map descriptor, local basemap styles, or old route and place response schemas. Do not activate a production release from this document. The geographic service continues to serve Seller discovery/navigation, Seller location management, and Chat location sharing. Ads and Localization retain their existing ownership. There is no standalone general-purpose map product.
+
+**Source acceptance is distinct from runtime acceptance.** Synthetic tiles, glyphs, provider JSON, and simulated object storage are test fixtures only. They must never be published as genuine geographic data. The regional raster builders are not planet-scale builders. Neither imagery nor terrain is required to enable the initial Default map.
+
+### Frontend integration contract
+
+1. Request `GET /api/method/aos.api.v1.maps.get_map_config` using the normal AOS API envelope. Do not derive private provider URLs or hardcode a separate map asset base. `availability_basis` is `configuration_not_health`. A null `asset_release_pointer_url` means no configured asset release. Handle independent failure of configuration, asset delivery, geocoding and routing without breaking the Seller or Chat screen.
+2. Fetch `current.json` from the supplied public URL. Validate schema 7, release ID and SHA-256; the pointer identifies an immutable release manifest. Resolve `basemap/...` object keys against the URL **origin**, not by appending them to a base that already ends in `/basemap`. Verify the manifest hash over its original downloaded bytes before parsing. Validate its release ID, schema, public base, registered styles and expected paths. Reject unexpected hosts, redirects or invalid references. Retain the last validated release only as a same-schema recovery option; no old-schema fallback.
+3. Select a style using `map_types[mapType].styles[appearance]`. For Default navigation use `navigation_styles[appearance]`; other map types have no separate navigation profile. Resolve System appearance on the client. Fetch the immutable style and verify descriptor byte length and SHA-256 before passing it to MapLibre. Do not recreate basemap paint rules in client code. Register PMTiles support before applying the style; confirm the native renderer can consume vector, raster and raster-DEM PMTiles URLs. If native protocol support is insufficient, revise the asset transport contract explicitly rather than silently falling back to legacy local styles.
+4. Available map types are the intersection of the manifest, renderer acceptance, camera coverage and valid data availability. Default is global to the published vector archive's bounds (Web Mercator); Terrain/Satellite/Hybrid may be regional. `bounds_e7` uses `[west,south,east,north]`, divide by 10^7. Regional coverage is not a global claim. Check the camera viewport and source bounds; transition to Default when leaving coverage or offer a clear switch. Do not stretch or invent data beyond its native resolution. Satellite light/dark use the same profile. Preserve attribution and original license notices.
+5. `capabilities.buildings_3d.dataset_declared` describes metadata, not verified usable geometry. Enable its `layer_id` only on listed map types, at the declared minimum zoom, after actual tile and renderer acceptance. The extrusion layer is hidden initially. Optional terrain uses `capabilities.terrain_3d.configuration` and the declared bounds, after acceptance. Disable both if unsupported. Projection, compass, GPS follow, pitch and application controls belong to clients.
+6. After every style change, reattach AOS-owned dynamic sources/layers/markers (seller points, selected pin, GPS accuracy, shared locations and route) idempotently, preserving the viewport and selected destination. Do not allow a style switch to restart navigation or location sharing. Use renderer-specific lifecycle events and remove listeners on disposal. Store map type and theme as device preferences, not a new account domain requirement.
+
+#### Dynamic endpoints
+
+The authoritative field-level contract is in the Maps README and implementation. All public requests use the standard AOS response envelope; the web BFF must unwrap Frappe transport consistently, not introduce an alternate contract.
+
+| Endpoint | Client action |
+|---|---|
+| `get_map_config` GET | Discover configured asset pointer, services, modes and limits. |
+| `autocomplete_places` GET | Debounce `q`; optional paired coordinates, country and language; use canonical items/count/cached. |
+| `search_places` GET | Send optional bias directly; no parallel autocomplete request or client distance-only reranking is necessary. |
+| `reverse_geocode` GET | `coordinates` is the requested pin, `place.coordinates` the matched object. Display `place.address.formatted`; never move a selected pin on reverse lookup. |
+| `calculate_route` POST | Authenticated. Use `travel_mode`, `locations`, `alternatives`, `preferences`, `language`; read `routes` and `recommended_route_id`. |
+
+Use `place.category` for icons and `place.address` for structured labels. Valid OSM IDs are stable; null IDs and coordinate-only results are legal. Geographic bounds have explicit antimeridian semantics. Cancel stale search and reverse requests. Honor 429s and avoid retry loops; use bounded transient retry only. Never log exact coordinates or address queries in client telemetry.
+
+For route preview, choose the advertised transport mode, then select a returned route by ID and explicitly start navigation. Alternatives are optional and limited to two-point journeys. Stopovers create legs; via points do not. Do not promise avoidance of tolls/highways/ferries (best-effort). Use meters/seconds and localized client formatting. Decode polyline6 into latitude/longitude and convert to renderer longitude/latitude. Maneuver indices refer to each leg's geometry; semantic types drive icons. Voice fields may be null. Keep route tracking, GPS permissions, camera, recalculated ETA and rerouting on the client. Preserve authentication for routing and existing authorization for shared locations. Traffic, lane guidance and speed limits are not supported. Motorcycle is gated by runtime configuration.
+
+#### Web migration targets (original supplied web archive)
+
+- `src/features/maps/utils/map-style.ts`: retire local cartographic generator and legacy three-field descriptor; introduce release discovery, integrity and style selection.
+- `src/features/maps/components/aos-map.tsx`: consume authoritative style documents; preserve/reapply dynamic overlays on style load; implement lifecycle and map type controls.
+- `src/features/maps/api/maps-api.ts`, `maps-server.ts`, `schemas/maps.schema.ts`, `types/maps.types.ts` and corresponding Next.js API routes: migrate request/response contracts and configuration discovery.
+- `seller-map-screen.tsx`, Seller location editor and Chat location components: adapt canonical place/routing fields and add preview, explicit start, transport selection, map controls and pin-preserving address resolution.
+- Replace legacy static contract assertions and add render, state, routing and permission regressions.
+
+Flutter uses the same contract. Inspect its actual dependency versions, plugin support for PMTiles, raster DEM and MapLibre expressions before implementing; no Flutter source was supplied in this backend phase.
+
+### Staging acceptance gates (operator checklist)
+
+Record artifact hashes, actual dependency versions, test output and release IDs for each gate. Never substitute a configuration flag for runtime evidence. All live gates below remain outstanding in this source delivery.
+
+| Gate | Required evidence |
+|---|---|
+| G1 Full CI | Repository's pinned Python 3.14 environment; Frappe tests; Seller/Chat location integration; repository lint, policy and security checks. Run raster builder tests with their isolated dependencies (do not count skipped tests as passes). |
+| G2 Geographic data | Acquire checksum-pinned OSM snapshot, build Planetiler archive, validate headers and sample representative urban/rural tiles with `inspect-vector.py`; independent PMTiles reader validation; inspect observed road and building properties. |
+| G3 Geographic assets | Approved multilingual font sources, licensing, actual 256-range glyph pack with required script coverage, original sprites, no synthetic fixtures; render all required scripts. |
+| G4 Cartographic correctness | Generate an offline style review bundle with `build-styles.py`; validate every style using a pinned official MapLibre style-spec validator. Render reference screenshots at z4/8/12/15/18 (as available) across multiple continents, light/dark and navigation. Record collision, label, route and icon readability and GPU/CPU memory. |
+| G5 Default data release | Stage immutable assets with restricted publisher credentials; verify complete authenticated hashes and public HTTPS/CORS/range/ETag/MIME; record exact current pointer ETag; activate conditionally; verify expected public release and rollback to a verified same-schema release. |
+| G6 Dynamic services | Deploy reviewed private Photon/OpenSearch and Valhalla datasets; configure `maps_geocoder_revision`, `maps_routing_revision`, matching public base and private endpoints. Run global Valhalla smoke utility; verify real geocoder relevance, reverse result handling, country/language behavior, actual authenticated Frappe route and guest search endpoints, failure handling and latency under load. |
+| G7 Optional terrain | Reviewed elevation source, bounded coverage, independent tile decode, actual elevation/contour seams, hillshade and GPU rendering. Global terrain requires a scaled pipeline; do not advertise global availability. |
+| G8 Optional imagery | Reviewed commercial/redistribution rights, actual imagery, coverage and native resolution, independent tile decode, seam/label/attribution acceptance; evaluate storage/egress before scaling. |
+| G9 Privacy and infrastructure | Private DNS/egress, Redis isolation, ACLs/TTLs, conditional-write support, immutable writer policy, secrets and CDN cache behavior; review Nginx/CDN/analytics/access logs for coordinate or address query retention (application logging alone is not sufficient). |
+| G10 Frontend cutover | Both web and Flutter adopt contracts; exercise Seller discover/navigation, seller location save/remove and Chat static/live share/view/route. Test unsupported map types, missing permission, map style reload, background behavior, offline/degraded network and route failure. |
+
+Suggested order: G1–G4, G5–G6, initial Default integration; G7–G8 optional after data acceptance; G9 throughout; G10 before declaring staging feature acceptance. Use explicit staging change control and no production traffic activation. Keep the previous deployment/release as an operator rollback reference; previous manifest schemas are not parsed by the new clients.
+
+### Operational commands
+
+The actual commands and flags for build, stage, verify, activate and rollback are in the Maps README and production deployment guide. Do not execute them on production without approval. On a reviewed staging operator host, the existing `build-styles.py` requires `--glyph-dir`; optional `--terrain-dir` and `--imagery-dir` are included only after G7/G8 evidence. Set `maps_public_base_url` to the same HTTPS `/basemap` URL as `MAPS_PUBLIC_BASE_URL`, and change the two service revision values whenever their respective data generations change, including rollback. Enable `maps_motorcycle_routing_enabled` only after the motorcycle smoke passes.
+
+### Source-level verification boundaries
+
+The acceptance review adds shared public URL validation, route-cache graph revision, stricter private URL validation, disabled inherited proxy settings, browser range-header verification, input recursion handling and bounded unexpected-error diagnostics. Config validation now rejects mismatches between the published asset base and the site setting. No new Frappe dependencies or database migrations are required. Private DNS and egress policy remain essential; string validation cannot establish where DNS resolves. TLS for private services must use an appropriate trusted CA. Source-level checks cannot establish actual CDN range integrity beyond the sampled bytes, global data availability, or client visual quality.

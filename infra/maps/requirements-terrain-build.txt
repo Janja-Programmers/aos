@@ -1,0 +1,3 @@
+# Isolated terrain builder extends the common raster build environment.
+-r requirements-raster-build.txt
+contourpy==1.3.3

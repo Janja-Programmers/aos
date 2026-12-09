@@ -12,6 +12,7 @@ from typing import Any
 import frappe
 import requests
 
+from aos.services.maps.provider_http import read_json
 from aos.services.maps.internal_url import (
     InvalidInternalMapsURL,
     build_internal_maps_url,
@@ -54,6 +55,8 @@ class NominatimClient:
         )
 
         self._session = requests.Session()
+        # Geographic requests must not leave the private network via environment proxies.
+        self._session.trust_env = False
 
         self._session.headers.update(
             {
@@ -67,6 +70,8 @@ class NominatimClient:
         *,
         query: str,
         limit: int,
+        latitude: float | None = None,
+        longitude: float | None = None,
         country_code: str | None = None,
         language: str | None = None,
     ) -> list[dict]:
@@ -74,7 +79,7 @@ class NominatimClient:
         Search for places globally, with an optional explicit country filter.
 
         Returns raw Nominatim result dictionaries. Public response
-        normalization is handled by the maps serializers.
+        normalization is handled by the Maps service.
         """
 
         params: dict[str, Any] = {
@@ -87,6 +92,12 @@ class NominatimClient:
             ),
             "limit": limit,
         }
+
+        # Soft bias; avoid wrapping viewboxes at the antimeridian.
+        if latitude is not None and longitude is not None:
+            west, east = max(-180, longitude - 0.25), min(180, longitude + 0.25)
+            south, north = max(-90, latitude - 0.25), min(90, latitude + 0.25)
+            params["viewbox"] = f"{west},{north},{east},{south}"
 
         normalized_country = _normalize_optional_string(country_code)
         if normalized_country:
@@ -110,11 +121,9 @@ class NominatimClient:
                 "Nominatim returned an invalid search response."
             )
 
-        return [
-            item
-            for item in response_data
-            if isinstance(item, dict)
-        ]
+        if len(response_data) > 100:
+            raise NominatimClientError("Nominatim returned too many results.")
+        return response_data
 
     def reverse_geocode(
         self,
@@ -122,12 +131,12 @@ class NominatimClient:
         latitude: float,
         longitude: float,
         language: str | None = None,
-    ) -> dict:
+    ) -> dict | None:
         """
         Resolve coordinates into an address.
 
         Returns the raw Nominatim response dictionary. Public response
-        normalization is handled by the maps serializers.
+        normalization is handled by the Maps service.
         """
 
         params: dict[str, Any] = {
@@ -155,13 +164,10 @@ class NominatimClient:
             operation="reverse geocoding",
         )
 
-        if not isinstance(
-            response_data,
-            dict,
-        ):
-            raise NominatimClientError(
-                "Nominatim returned an invalid reverse-geocoding response."
-            )
+        if response_data is None:
+            return None
+        if not isinstance(response_data, dict) or not response_data:
+            raise NominatimClientError("Nominatim returned an invalid reverse-geocoding response.")
 
         error_message = response_data.get(
             "error"
@@ -169,7 +175,7 @@ class NominatimClient:
 
         if error_message:
             raise NominatimClientError(
-                str(error_message)
+                "The geocoding service returned an invalid response."
             )
 
         return response_data
@@ -215,82 +221,23 @@ class NominatimClient:
         )
 
         try:
-            response = self._session.get(
-                url,
-                params=params,
-                allow_redirects=False,
-                timeout=(
-                    MAP_SERVICE_CONNECT_TIMEOUT_SECONDS,
-                    NOMINATIM_REQUEST_TIMEOUT_SECONDS,
-                ),
-            )
-
-        except requests.ConnectTimeout as ex:
-            raise NominatimClientError(
-                "The geocoding service could not be reached."
-            ) from ex
-
-        except requests.ReadTimeout as ex:
-            raise NominatimClientError(
-                "The geocoding service took too long to respond."
-            ) from ex
-
-        except requests.ConnectionError as ex:
-            raise NominatimClientError(
-                "The geocoding service is unavailable."
-            ) from ex
-
-        except requests.RequestException as ex:
-            raise NominatimClientError(
-                "The geocoding request failed."
-            ) from ex
-
-        if response.status_code != 200:
-            self._log_service_error(
-                operation=operation,
-                status_code=response.status_code,
-                response_body=response.text,
-            )
-
-            if response.status_code == 404:
-                raise NominatimClientError(
-                    "No matching location was found."
-                )
-
-            if response.status_code == 429:
-                raise NominatimClientError(
-                    "The geocoding service is temporarily busy."
-                )
-
-            if 500 <= response.status_code <= 599:
-                raise NominatimClientError(
-                    "The geocoding service is temporarily unavailable."
-                )
-
-            raise NominatimClientError(
-                "The geocoding service rejected the request."
-            )
-
-        try:
-            return response.json()
-
-        except requests.JSONDecodeError as ex:
-            self._log_service_error(
-                operation=operation,
-                status_code=response.status_code,
-                response_body=response.text,
-            )
-
-            raise NominatimClientError(
-                "The geocoding service returned an invalid response."
-            ) from ex
+            with self._session.get(url, params=params, allow_redirects=False, stream=True,
+                timeout=(MAP_SERVICE_CONNECT_TIMEOUT_SECONDS, NOMINATIM_REQUEST_TIMEOUT_SECONDS)) as response:
+                # Nominatim documents 404 for reverse requests without coverage.
+                if response.status_code == 404 and endpoint == "/reverse":
+                    return None
+                if response.status_code != 200:
+                    self._log_service_error(operation=operation, status_code=response.status_code)
+                    raise NominatimClientError("The geocoding service rejected the request.")
+                return read_json(response, NominatimClientError)
+        except requests.RequestException as exc:
+            raise NominatimClientError("The geocoding service is unavailable.") from exc
 
     def _log_service_error(
         self,
         *,
         operation: str,
         status_code: int,
-        response_body: str,
     ):
         """
         Log internal service failures without exposing the service URL

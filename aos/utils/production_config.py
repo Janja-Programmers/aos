@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import frappe
 
 from aos.services.maps.internal_url import InvalidInternalMapsURL, normalize_internal_maps_url
+from aos.services.maps.public_url import normalize_public_base
 from aos.utils import aos_config
 
 MIN_SECRET_LENGTH = 24
@@ -1089,7 +1090,7 @@ def _check_maps(
 	env: Mapping[str, Any] | None,
 	site_config: Mapping[str, Any] | None,
 ) -> None:
-	_check_required_public_url(
+	public_base = _check_required_public_url(
 		issues,
 		env=env,
 		category="maps",
@@ -1097,6 +1098,17 @@ def _check_maps(
 		label="Maps basemap/CDN public URL",
 		require_https=True,
 	)
+
+	try:
+		consistent = normalize_public_base(public_base) == normalize_public_base(_site_value(site_config, "maps_public_base_url"))
+	except ValueError:
+		consistent = False
+	if not consistent:
+		_redacted_issue(
+			issues, severity="error", category="maps", key="maps_public_base_url",
+			message="Maps site asset URL is invalid or differs from the publisher URL.",
+			remediation="Set maps_public_base_url to the same HTTPS /basemap endpoint as MAPS_PUBLIC_BASE_URL.",
+		)
 
 	def require_internal_url(key: str, name: str) -> None:
 		value = _site_value(site_config, key)
