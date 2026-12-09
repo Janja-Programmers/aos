@@ -16,11 +16,10 @@ from aos.api.maps.constants import (
 	LATITUDE_MIN,
 	LONGITUDE_MAX,
 	LONGITUDE_MIN,
-	ROUTE_ALLOWED_COSTINGS,
-	ROUTE_ALLOWED_UNITS,
-	ROUTE_DEFAULT_COSTING,
+	ROUTE_ALLOWED_MODES,
+	ROUTE_MAX_ALTERNATIVES,
+	ROUTE_DEFAULT_MODE,
 	ROUTE_DEFAULT_LANGUAGE,
-	ROUTE_DEFAULT_UNITS,
 	ROUTE_LANGUAGE_MAX_LENGTH,
 	ROUTE_MAX_LOCATIONS,
 	SEARCH_DEFAULT_LIMIT,
@@ -37,6 +36,7 @@ from aos.services.sellers.constants import (
 )
 
 from .errors import MapsValidationError
+from .geocoding import parse_coordinate_query
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
@@ -46,10 +46,9 @@ _MAX_ROUTE_JSON_BYTES = 64 * 1024
 _MAX_VIEWPORT_SPAN_DEGREES = 30.0
 _HIGH_ZOOM_MAX_SPAN_DEGREES = 2.0
 
-_SEARCH_KEYS = frozenset({"q", "limit", "country_code", "language"})
-_AUTOCOMPLETE_KEYS = _SEARCH_KEYS | frozenset({"latitude", "longitude"})
+_SEARCH_KEYS = frozenset({"q", "limit", "country_code", "language", "latitude", "longitude"})
 _REVERSE_KEYS = frozenset({"latitude", "longitude", "language"})
-_ROUTE_KEYS = frozenset({"locations", "costing", "units", "language"})
+_ROUTE_KEYS = frozenset({"locations", "travel_mode", "alternatives", "preferences", "language"})
 _MAP_POINTS_KEYS = frozenset(
 	{"north", "south", "east", "west", "zoom", "seller_type", "business_category", "is_verified"}
 )
@@ -58,7 +57,7 @@ _SET_LOCATION_KEYS = frozenset(
 	{"latitude", "longitude", "location_name", "location_instructions", "expected_version"}
 )
 _REMOVE_LOCATION_KEYS = frozenset({"expected_version"})
-_LOCATION_POINT_KEYS = frozenset({"latitude", "longitude"})
+_LOCATION_POINT_KEYS = frozenset({"latitude", "longitude", "kind"})
 
 
 def validate_search_request(
@@ -69,33 +68,35 @@ def validate_search_request(
 ) -> dict[str, Any]:
 	request = _mapping(payload)
 	_reject_unknown(request, _SEARCH_KEYS)
+	if not isinstance(request.get("q"), str):
+		raise MapsValidationError("Search query must be text.", code="INVALID_SEARCH_QUERY")
 	query = normalize_required_text(request.get("q"), label="Search query", max_length=SEARCH_MAX_QUERY_LENGTH)
 	if len(query) < SEARCH_MIN_QUERY_LENGTH:
 		raise MapsValidationError(
 			f"Search query must contain at least {SEARCH_MIN_QUERY_LENGTH} characters.",
 			code="INVALID_SEARCH_QUERY",
 		)
-	return {
-		"query": query,
-		"limit": validate_limit(request.get("limit"), default=default_limit, maximum=max_limit),
-		"country_code": validate_country_code(request.get("country_code")),
-		"language": validate_language(request.get("language")),
-	}
-
-
-def validate_autocomplete_request(payload: dict[str, Any]) -> dict[str, Any]:
-	request = _mapping(payload)
-	_reject_unknown(request, _AUTOCOMPLETE_KEYS)
-	base = validate_search_request(
-		{key: value for key, value in request.items() if key in _SEARCH_KEYS},
-		default_limit=AUTOCOMPLETE_DEFAULT_LIMIT,
-		max_limit=AUTOCOMPLETE_MAX_LIMIT,
-	)
 	latitude = validate_optional_latitude(request.get("latitude"))
 	longitude = validate_optional_longitude(request.get("longitude"))
 	if (latitude is None) != (longitude is None):
 		raise MapsValidationError("Both latitude and longitude are required when using location bias.")
-	return {**base, "latitude": latitude, "longitude": longitude}
+	country = validate_country_code(request.get("country_code"))
+	point = parse_coordinate_query(query)
+	if point is not None and country:
+		raise MapsValidationError("A coordinate query cannot include a country filter.")
+	return {
+		"query": query,
+		"coordinate_query": point,
+		"limit": validate_limit(request.get("limit"), default=default_limit, maximum=max_limit),
+		"country_code": country,
+		"language": validate_language(request.get("language")),
+		"latitude": latitude,
+		"longitude": longitude,
+	}
+
+
+def validate_autocomplete_request(payload: dict[str, Any]) -> dict[str, Any]:
+	return validate_search_request(payload, default_limit=AUTOCOMPLETE_DEFAULT_LIMIT, max_limit=AUTOCOMPLETE_MAX_LIMIT)
 
 
 def validate_reverse_geocode_request(payload: dict[str, Any]) -> dict[str, Any]:
@@ -112,37 +113,49 @@ def validate_route_request(payload: dict[str, Any]) -> dict[str, Any]:
 	request = _mapping(payload)
 	_reject_unknown(request, _ROUTE_KEYS)
 	locations = validate_route_locations(request.get("locations"))
+	mode = validate_choice(request.get("travel_mode"), label="travel_mode", default=ROUTE_DEFAULT_MODE, allowed=ROUTE_ALLOWED_MODES)
+	alternatives = validate_integer(request.get("alternatives"), label="alternatives", default=0, minimum=0, maximum=ROUTE_MAX_ALTERNATIVES)
+	if alternatives and len(locations) != 2:
+		raise MapsValidationError("Alternative routes require exactly two locations.")
+	preferences = request.get("preferences", {})
+	if isinstance(preferences, str):
+		if len(preferences.encode("utf-8")) > 1024:
+			raise MapsValidationError("preferences payload is too large.")
+		try:
+			preferences = json.loads(preferences)
+		except (ValueError, RecursionError) as exc:
+			raise MapsValidationError("preferences must be an object.") from exc
+	preferences = _mapping(preferences)
+	keys = frozenset({"avoid_tolls", "avoid_highways", "avoid_ferries"})
+	_reject_unknown(preferences, keys, label="preferences")
+	if any(type(value) is not bool for value in preferences.values()):
+		raise MapsValidationError("Route preferences must be booleans.")
+	preferences = {key: preferences.get(key, False) for key in sorted(keys)}
+	if mode in {"walking", "cycling"} and (preferences["avoid_tolls"] or preferences["avoid_highways"]):
+		raise MapsValidationError("Toll and highway preferences require a motorized travel mode.")
 	return {
 		"locations": locations,
-		"costing": validate_choice(
-			request.get("costing"), label="costing", default=ROUTE_DEFAULT_COSTING, allowed=ROUTE_ALLOWED_COSTINGS
-		),
-		"units": validate_choice(
-			request.get("units"), label="units", default=ROUTE_DEFAULT_UNITS, allowed=ROUTE_ALLOWED_UNITS
-		),
+		"travel_mode": mode,
+		"alternatives": alternatives,
+		"preferences": preferences,
 		"language": validate_language(request.get("language")) or ROUTE_DEFAULT_LANGUAGE,
 	}
 
 
-def validate_route_locations(locations: Any, *, allow_missing_destination: bool = False) -> list[dict[str, float]]:
+def validate_route_locations(locations: Any) -> list[dict[str, Any]]:
 	parsed = _parse_locations(locations)
-	minimum = 1 if allow_missing_destination else 2
-	if len(parsed) < minimum:
-		raise MapsValidationError(
-			"An origin location is required." if allow_missing_destination else "At least two route locations are required."
-		)
-	if len(parsed) > ROUTE_MAX_LOCATIONS:
-		raise MapsValidationError(f"A route cannot contain more than {ROUTE_MAX_LOCATIONS} locations.")
-	normalized: list[dict[str, float]] = []
+	if not 2 <= len(parsed) <= ROUTE_MAX_LOCATIONS:
+		raise MapsValidationError(f"A route requires 2 to {ROUTE_MAX_LOCATIONS} locations.")
+	normalized: list[dict[str, Any]] = []
 	for index, raw in enumerate(parsed):
 		if not isinstance(raw, dict):
 			raise MapsValidationError(f"Route location {index + 1} must be an object.")
 		_reject_unknown(raw, _LOCATION_POINT_KEYS, label=f"Route location {index + 1}")
-		point = {
-			"latitude": validate_latitude(raw.get("latitude")),
-			"longitude": validate_longitude(raw.get("longitude")),
-		}
-		if normalized and normalized[-1] == point:
+		kind = validate_choice(raw.get("kind"), label="kind", default="stop", allowed={"stop", "via"})
+		if index in {0, len(parsed) - 1} and kind != "stop":
+			raise MapsValidationError("Origin and destination must be stops.")
+		point = {"latitude": validate_latitude(raw.get("latitude")), "longitude": validate_longitude(raw.get("longitude")), "kind": kind}
+		if normalized and all(normalized[-1][key] == point[key] for key in ("latitude", "longitude")):
 			raise MapsValidationError("Consecutive route locations must be different.")
 		normalized.append(point)
 	return normalized
@@ -388,7 +401,7 @@ def _parse_locations(value: Any) -> list[Any]:
 			raise MapsValidationError("locations payload is too large.")
 		try:
 			value = json.loads(value)
-		except json.JSONDecodeError as exc:
+		except (ValueError, RecursionError) as exc:
 			raise MapsValidationError("locations must be a JSON array.") from exc
 	if not isinstance(value, list):
 		raise MapsValidationError("locations must be an array.")

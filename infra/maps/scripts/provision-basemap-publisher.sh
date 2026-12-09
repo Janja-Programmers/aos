@@ -58,6 +58,7 @@ cat > "$POLICY_FILE" <<JSON
       "Effect": "Allow",
       "Action": [
         "s3:PutObject",
+        "s3:GetObject",
         "s3:AbortMultipartUpload",
         "s3:ListMultipartUploadParts"
       ],

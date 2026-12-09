@@ -73,9 +73,11 @@ def run_maps_api(
     except frappe.DoesNotExistError:
         rollback_operation()
         return fail("Map resource not found.", error="MAP_LOCATION_NOT_FOUND", http_status=404)
-    except Exception:
+    except Exception as exc:
         rollback_operation()
-        frappe.log_error(frappe.get_traceback(), log_title)
+        # Exception text and frame locals can include exact coordinates or addresses.
+        # Preserve a bounded diagnostic without persisting geographic request data.
+        frappe.log_error(f"Unexpected Maps failure: {type(exc).__name__}", log_title)
         return fail(fallback, error="INTERNAL_ERROR", http_status=500)
 
 

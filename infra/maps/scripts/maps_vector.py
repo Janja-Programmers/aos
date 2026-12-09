@@ -1,0 +1,271 @@
+"""Bounded, offline PMTiles v3 / MVT attribute sampler.
+
+Reads explicitly selected XYZ tiles; no network, no extraction, no geometry
+rendering. Sample evidence is not an archive-wide integrity or coverage proof.
+"""
+from __future__ import annotations
+
+import bisect
+import gzip
+import io
+import math
+import struct
+from pathlib import Path
+
+from maps_release import ReleaseError, inspect_header, read_vector_layers, require
+from maps_cartography import MAX_BUILDING_HEIGHT, ROAD_GROUPS
+
+MAX_BLOCK = 8 * 1024 * 1024
+MAX_ENTRIES = 100_000
+MAX_SAMPLES = 32
+
+
+def varint(data, pos):
+    value = 0
+    for shift in range(0, 70, 7):
+        require(pos < len(data), "Truncated vector varint")
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            require(value < 2**64, "Vector varint overflow")
+            return value, pos
+    raise ReleaseError("Vector varint overflow")
+
+
+def unpack_block(raw, compression):
+    require(0 < len(raw) <= MAX_BLOCK, "Invalid vector block size")
+    if compression == 2:
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                raw = stream.read(MAX_BLOCK + 1)
+        except (OSError, EOFError) as exc:
+            raise ReleaseError("Invalid compressed vector block") from exc
+    else:
+        require(compression == 1, "Unsupported vector compression (require none or gzip)")
+    require(len(raw) <= MAX_BLOCK, "Decoded vector block exceeds limit")
+    return raw
+
+
+def tile_id(z, x, y):
+    require(type(z) is int and 0 <= z <= 30 and all(type(v) is int and 0 <= v < 2**z for v in (x, y)), "Invalid XYZ tile")
+    n = 1 << z
+    d = 0
+    # Hilbert index, with the zoom-level offset defined by PMTiles v3.
+    s = n >> 1
+    while s:
+        rx, ry = int(bool(x & s)), int(bool(y & s))
+        d += s * s * ((3 * rx) ^ ry)
+        if not ry:
+            if rx:
+                x, y = n - 1 - x, n - 1 - y
+            x, y = y, x
+        s >>= 1
+    return ((1 << (2 * z)) - 1) // 3 + d
+
+
+def directory(raw):
+    count, pos = varint(raw, 0)
+    require(0 < count <= MAX_ENTRIES, "Invalid directory entry count")
+    columns = []
+    for _ in range(4):
+        col = []
+        for _ in range(count):
+            value, pos = varint(raw, pos)
+            col.append(value)
+        columns.append(col)
+    require(pos == len(raw), "Unexpected directory trailing bytes")
+    entries = []
+    tid = 0
+    for i, (delta, run, length, stored) in enumerate(zip(*columns, strict=True)):
+        tid += delta
+        require((i == 0 or delta > 0) and length > 0, "Invalid directory ordering or length")
+        require(stored > 0 or i > 0, "Invalid initial directory offset")
+        offset = stored - 1 if stored else entries[-1][2] + entries[-1][3]
+        if entries:
+            previous = entries[-1]
+            require(previous[0] + previous[1] <= tid, "Overlapping directory runs")
+        entries.append((tid, run, offset, length))
+    return entries
+
+
+def protobuf(raw):
+    pos = 0
+    while pos < len(raw):
+        key, pos = varint(raw, pos)
+        field, wire = key >> 3, key & 7
+        require(field > 0 and wire in (0, 1, 2, 5), "Invalid MVT protobuf field")
+        if wire == 0:
+            value, pos = varint(raw, pos)
+        else:
+            length = 8 if wire == 1 else 4 if wire == 5 else None
+            if length is None:
+                length, pos = varint(raw, pos)
+            require(length <= len(raw) - pos, "Truncated MVT protobuf field")
+            value = raw[pos:pos + length]
+            pos += length
+        yield field, wire, value
+
+
+def text(raw):
+    try:
+        return raw.decode("utf-8")
+    except UnicodeError as exc:
+        raise ReleaseError("Invalid MVT UTF-8") from exc
+
+
+def mvt_value(raw):
+    parts = list(protobuf(raw))
+    require(len(parts) == 1, "Invalid MVT value")
+    field, wire, val = parts[0]
+    if (field, wire) == (1, 2):
+        return text(val)
+    if (field, wire) in ((2, 5), (3, 1)):
+        return struct.unpack("<f" if field == 2 else "<d", val)[0]
+    if (field, wire) == (4, 0):
+        return val - 2**64 if val >= 2**63 else val
+    if (field, wire) == (5, 0):
+        return val
+    if (field, wire) == (6, 0):
+        return (val >> 1) ^ -(val & 1)
+    if (field, wire) == (7, 0):
+        require(val in (0, 1), "Invalid MVT boolean")
+        return bool(val)
+    raise ReleaseError("Unknown MVT value type")
+
+
+def tags(raw):
+    pos = 0
+    while pos < len(raw):
+        value, pos = varint(raw, pos)
+        yield value
+
+
+def numeric(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def building_status(props, geometry):
+    if geometry != 3:
+        return "non_polygon"
+    hidden = props.get("hide_3d", False)
+    if hidden is True or (numeric(hidden) and hidden == 1) or (isinstance(hidden, str) and hidden.lower() in ("true", "1", "yes")):
+        return "hidden_outline"
+    height, base = props.get("render_height"), props.get("render_min_height", 0)
+    if not numeric(height) or not numeric(base) or not 0 <= base < height <= MAX_BUILDING_HEIGHT:
+        return "missing_or_invalid_height"
+    return "extrudable"
+
+
+def summarize_mvt(raw):
+    """Report counts, fields, classes and height validity; never return feature IDs/geometry."""
+    summary = {}
+    for field, wire, layer in protobuf(raw):
+        if (field, wire) != (3, 2):
+            continue
+        name = None
+        keys, values, features = [], [], []
+        for f, w, value in protobuf(layer):
+            if (f, w) == (1, 2):
+                require(name is None, "Duplicate MVT layer name field")
+                name = text(value)
+            elif (f, w) == (2, 2):
+                features.append(value)
+            elif (f, w) == (3, 2):
+                keys.append(text(value))
+            elif (f, w) == (4, 2):
+                values.append(mvt_value(value))
+        require(bool(name) and name not in summary, "Missing or duplicate MVT layer")
+        require(len(keys) == len(set(keys)), "Duplicate MVT keys")
+        used, classes = set(), {}
+        counts = {k: 0 for k in ("extrudable", "hidden_outline", "missing_or_invalid_height", "non_polygon")}
+        for feature in features:
+            indices, geometry = [], 0
+            for f, w, value in protobuf(feature):
+                if (f, w) == (2, 2):
+                    indices.extend(tags(value))
+                elif (f, w) == (2, 0):
+                    indices.append(value)
+                elif (f, w) == (3, 0):
+                    geometry = value
+            require(len(indices) % 2 == 0, "Invalid MVT tag pairs")
+            props = {}
+            for k, v in zip(indices[::2], indices[1::2], strict=True):
+                require(k < len(keys) and v < len(values) and keys[k] not in props, "Invalid MVT tag index")
+                props[keys[k]] = values[v]
+            used.update(props)
+            if name == "building":
+                counts[building_status(props, geometry)] += 1
+            if name == "transportation":
+                cls = props.get("class")
+                if isinstance(cls, str):
+                    classes[cls] = classes.get(cls, 0) + 1
+        record = {"features": len(features), "observed_fields": sorted(used)}
+        if name == "building":
+            record["building_status"] = counts
+        if name == "transportation":
+            known = {cls for _, group, *_ in ROAD_GROUPS for cls in group} | {"rail", "transit", "path", "footway", "pedestrian", "steps", "cycleway", "ferry"}
+            record["road_classes"] = classes
+            record["unclassified_road_values"] = sorted(set(classes) - known)
+        summary[name] = record
+    require(bool(summary), "MVT contains no layers")
+    return summary
+
+
+class Archive:
+    def __init__(self, stream, size):
+        self.stream = stream
+        self.size = size
+        probe = stream.read(16384)
+        self.header = inspect_header(probe, size)
+        self.layers = read_vector_layers(stream, probe)
+        self.sections = struct.unpack_from("<8Q", probe, 8)
+        self.internal, self.tile_compression = probe[97:99]
+        require(self.internal in (1, 2) and self.tile_compression in (1, 2), "Unsupported vector compression (require none or gzip)")
+        occupied = sorted((off, off + length) for off, length in zip(self.sections[::2], self.sections[1::2], strict=True) if length)
+        require(all(a[1] <= b[0] for a, b in zip(occupied, occupied[1:])), "Overlapping PMTiles sections")
+        self.root = self.read_directory(*self.sections[:2])
+
+    def read_block(self, offset, length, compression):
+        require(0 < length <= MAX_BLOCK and 127 <= offset <= self.size - length, "Invalid vector block range")
+        self.stream.seek(offset)
+        raw = self.stream.read(length)
+        require(len(raw) == length, "Truncated vector block")
+        return unpack_block(raw, compression)
+
+    def read_directory(self, offset, length):
+        return directory(self.read_block(offset, length, self.internal))
+
+    def sample(self, z, x, y):
+        tid = tile_id(z, x, y)
+        require(self.header["min_zoom"] <= z <= self.header["max_zoom"], "Sample zoom outside archive range")
+        entries = self.root
+        visited = set()
+        for _ in range(4):
+            idx = bisect.bisect_right(entries, (tid, 2**64, 2**64, 2**64)) - 1
+            if idx < 0:
+                return None
+            first, run, offset, length = entries[idx]
+            if run:
+                if tid >= first + run:
+                    return None
+                start, span = self.sections[6:8]
+                require(offset + length <= span, "Tile outside tile-data section")
+                return {"compressed_bytes": length, "layers": summarize_mvt(self.read_block(start + offset, length, self.tile_compression))}
+            start, span = self.sections[4:6]
+            require(offset + length <= span and (offset, length) not in visited, "Invalid leaf directory range or cycle")
+            visited.add((offset, length))
+            entries = self.read_directory(start + offset, length)
+        raise ReleaseError("Vector directory nesting exceeds limit")
+
+
+def inspect_samples(path: Path, samples):
+    require(len(samples) <= MAX_SAMPLES and len(set(samples)) == len(samples), "Require at most 32 distinct XYZ samples")
+    with path.open("rb") as stream:
+        import os
+        size = os.fstat(stream.fileno()).st_size
+        archive = Archive(stream, size)
+        records = [{"xyz": list(xyz), "tile": archive.sample(*xyz)} for xyz in samples]
+    return {"scope": "sampled_attributes_only" if samples else "metadata_and_root_only", "archive_bytes": size, "header": archive.header,
+            "root_entries": len(archive.root),
+            "declared_layers": archive.layers, "samples": records}

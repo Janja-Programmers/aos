@@ -20,7 +20,7 @@ class TestMapsValidation(unittest.TestCase):
         self.assertEqual(request["query"], "Tokyo Station")
         self.assertEqual(request["limit"], 20)
         self.assertEqual(request["country_code"], "JP")
-        for invalid in ({"query": "Tokyo"}, {"q": "Tokyo", "bounded": True}, {"q": "Tokyo", "lat": 1}):
+        for invalid in ({"query": "Tokyo"}, {"q": "Tokyo", "bounded": True}, {"q": "Tokyo", "latitude": 1}):
             with self.subTest(invalid=invalid), self.assertRaises(MapsValidationError):
                 validate_search_request(invalid)
 
@@ -47,7 +47,7 @@ class TestMapsValidation(unittest.TestCase):
             {"locations": [
                 {"latitude": 51.5074, "longitude": -0.1278},
                 {"latitude": 48.8566, "longitude": 2.3522},
-            ], "costing": "auto"}
+            ], "travel_mode": "driving"}
         )
         self.assertEqual(len(route["locations"]), 2)
         for invalid in (

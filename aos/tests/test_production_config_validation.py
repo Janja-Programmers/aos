@@ -99,6 +99,7 @@ class TestProductionConfigValidation(FrappeTestCase):
 
 	def _valid_site_config(self) -> dict[str, str]:
 		return {
+			"maps_public_base_url": self._valid_env()["MAPS_PUBLIC_BASE_URL"],
 			"maps_photon_enabled": True,
 			"photon_base_url": "http://photon:2322",
 			"maps_nominatim_fallback_enabled": False,
@@ -364,6 +365,14 @@ class TestProductionConfigValidation(FrappeTestCase):
 		self.assertIn("photon_base_url", keys)
 		self.assertIn("maps_routing_enabled", keys)
 		self.assertIn("valhalla_base_url", keys)
+
+	def test_maps_public_base_must_match_publisher(self):
+		for value in (None, "https://wrong.invalid/basemap", "https://maps.invalid:8443/basemap"):
+			site_config = self._valid_site_config()
+			site_config["maps_public_base_url"] = value
+			report = validate_production_config(env=self._valid_env(), site_config=site_config)
+			self.assertFalse(report["ready"])
+			self.assertIn("maps_public_base_url", {issue["key"] for issue in report["errors"]})
 
 	def test_enabled_photon_accepts_per_host_loopback_sidecar(self):
 		site_config = self._valid_site_config()

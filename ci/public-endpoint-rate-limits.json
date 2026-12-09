@@ -810,6 +810,12 @@
     "rationale": "Coordinate-only route calculation with per-user and per-IP rate limiting."
   },
   {
+    "endpoint": "aos.api.v1.maps.__init__.get_map_config",
+    "access": "guest",
+    "policy": "baseline_guest",
+    "rationale": "Read-only configured Maps capabilities; application IP limit of 60/minute."
+  },
+  {
     "endpoint": "aos.api.v1.maps.__init__.reverse_geocode",
     "access": "guest",
     "policy": "baseline_guest",

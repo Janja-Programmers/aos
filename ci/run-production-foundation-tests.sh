@@ -17,3 +17,7 @@ cd "${CI_ROOT}"
 PYTHONDONTWRITEBYTECODE=1 "${venv}/bin/python" -m pytest -q infra/backup/tests \
   --junitxml="${artifacts}/backup-tests.xml" \
   2>&1 | tee "${artifacts}/backup-tests.log"
+
+PYTHONDONTWRITEBYTECODE=1 "${venv}/bin/python" -m pytest -q infra/maps/tests \
+  --junitxml="${artifacts}/maps-release-tests.xml" \
+  2>&1 | tee "${artifacts}/maps-release-tests.log"

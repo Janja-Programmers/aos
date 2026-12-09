@@ -56,6 +56,9 @@ Replace every placeholder. All Docker images used by the map build/runtime pipel
 Configure the canonical private Photon endpoint. In production this should resolve to a health-checked private load balancer/service spanning multiple Photon replicas, not a public host or a loopback-only development endpoint:
 
 ```bash
+bench --site <site> set-config maps_public_base_url https://maps.example.com/basemap
+bench --site <site> set-config maps_geocoder_revision <reviewed-index-id>
+bench --site <site> set-config maps_routing_revision <reviewed-graph-id>
 bench --site <site> set-config maps_photon_enabled 1
 bench --site <site> set-config photon_base_url http://photon:2322
 bench --site <site> set-config maps_nominatim_fallback_enabled 0
@@ -100,9 +103,19 @@ For a fresh global build, use dedicated build/import workers rather than request
 ```bash
 ./infra/maps/scripts/download-planet.sh
 ./infra/maps/scripts/build-world-pmtiles.sh
-# Export MAPS_OBJECT_STORAGE_* credentials, then publish the immutable PMTiles generation.
-./infra/maps/scripts/publish-basemap.py
-MAPS_PUBLIC_BASE_URL=https://<maps-domain>/basemap MAPS_WEB_ORIGIN=https://<web-domain> ./infra/maps/scripts/verify-basemap-origin.py
+# Review the actual vector archive with inspect-vector.py --metadata-only and
+# representative --tile z/x/y samples before staging a V5 Maps release.
+# Install infra/maps/requirements-operator.txt in an isolated operator environment.
+# Export MAPS_OBJECT_STORAGE_* credentials, MAP_DATA_VERSION / BASEMAP_PMTILES_FILENAME,
+# and the actual HTTPS MAPS_PUBLIC_BASE_URL ending in /basemap.
+# Phase 1C requires an approved glyph bundle (see Maps feature documentation).
+# Verify licensing, glyph coverage and cross-platform rendering before activation.
+./infra/maps/scripts/publish-basemap.py stage --glyph-dir /path/to/approved-glyphs
+./infra/maps/scripts/publish-basemap.py status
+# Record RELEASE_ID and the exact quoted EXPECTED_ETAG (or absent).
+# Activate only after client readiness and conditional-write acceptance.
+# ./infra/maps/scripts/publish-basemap.py activate "$RELEASE_ID" --expect-current "$EXPECTED_ETAG"
+# ./infra/maps/scripts/verify-basemap-origin.py --expect-release "$RELEASE_ID"
 ./infra/maps/scripts/build-photon-image.sh
 # Import into an inactive external OpenSearch target; this command deliberately
 # requires PHOTON_IMPORT_CONFIRM_TARGET=YES. Choose one maintained source path.
@@ -117,9 +130,9 @@ MAPS_PUBLIC_BASE_URL=https://<maps-domain>/basemap MAPS_WEB_ORIGIN=https://<web-
 If a previously published staging basemap exists but the dedicated bucket was left private, repair only the scoped read policy without uploading the PMTiles object again:
 
 ```bash
-./infra/maps/scripts/publish-basemap.py --policy-only
+./infra/maps/scripts/publish-basemap.py provision-policy
 ./infra/maps/scripts/provision-basemap-publisher.sh
-MAPS_PUBLIC_BASE_URL=https://<maps-domain>/basemap MAPS_WEB_ORIGIN=https://<web-domain> ./infra/maps/scripts/verify-basemap-origin.py
+MAPS_PUBLIC_BASE_URL=https://maps.example.com/basemap MAPS_WEB_ORIGIN=https://web.example.com ./infra/maps/scripts/verify-basemap-origin.py --expect-release "$RELEASE_ID"
 ```
 
 For disaster recovery, follow `restore.md` instead.
@@ -183,3 +196,12 @@ Edit `/etc/aos/backup.env` before enabling the timer.
 ## 10. Verify release
 
 Complete every item in `release-checklist.md`. Record the deployed Git commit, image digests, map manifest checksum, and backup ID.
+
+
+#### Optional terrain release (Phase 4A)
+
+Schema V7 replaces V6; rebuild previous staging release manifests. A default-only release remains valid without elevation data. For regional terrain, prepare the reviewed local GeoTIFF and config as described in [Maps documentation](../features/maps/README.md), build the offline terrain package, and pass it to `publish-basemap.py stage` with `--terrain-dir /path/to/new-terrain-package` and the existing approved `--glyph-dir`. This uploads the immutable DEM and contour archives as well as both terrain styles. Activation is not automatic. Before changing the pointer, verify actual source licensing, coverage, renderer compatibility and isolated staging storage/CDN behavior; coordinate the breaking schema cutover with both clients. No worldwide coverage is implied by the regional package.
+
+### Optional imagery release (Phase 4B)
+
+Use the reviewed RGBA imagery workflow in the [Maps documentation](../features/maps/README.md) to prepare `imagery.json` and `imagery.pmtiles` offline. Pass `--imagery-dir /path/to/new-imagery-package` to the existing review and staging commands, independently of `--terrain-dir`. Do not activate until commercial use and public CDN redistribution rights, real source imagery coverage, output resolution and device compatibility have been independently accepted. The public namespace and restricted publisher are unchanged. Schema V7 permits rollback only to another validated V7 release. A default-only V7 release is the fallback where an imagery or terrain package is not available. Coordinate the staging cutover with web and Flutter; only Schema V7 is supported; production activation is not authorized.

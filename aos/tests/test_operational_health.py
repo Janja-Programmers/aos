@@ -150,6 +150,7 @@ class TestOperationalHealth(FrappeTestCase):
 
     def _valid_site_config(self) -> dict[str, str]:
         return {
+            "maps_public_base_url": self._valid_env()["MAPS_PUBLIC_BASE_URL"],
             "maps_photon_enabled": True,
             "photon_base_url": "http://photon:2322",
             "maps_nominatim_fallback_enabled": False,

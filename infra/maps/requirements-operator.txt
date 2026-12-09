@@ -1,0 +1,4 @@
+# Isolated operator environment; S3 conditional multipart completion required.
+boto3==1.43.18
+botocore==1.43.18
+requests==2.33.1
