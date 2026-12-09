@@ -186,7 +186,7 @@
    "fieldname": "ad_expiry_days",
    "fieldtype": "Int",
    "label": "Ad Expiry Days",
-   "default": "30",
+   "default": "90",
    "description": "Number of days before an active ad expires."
   },
   {
