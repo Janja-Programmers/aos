@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class TestFinalizedAPITransportBoundary(unittest.TestCase):
     FINALIZED_WRAPPERS = {
         "authentication": ("aos/api/v1/auth/__init__.py", 16),
-        "accounts": ("aos/api/v1/accounts/__init__.py", 7),
+        "accounts": ("aos/api/v1/accounts/__init__.py", 8),
         "localization": ("aos/api/v1/localization/__init__.py", 3),
         "media": ("aos/api/v1/media/__init__.py", 11),
         "catalog": ("aos/api/v1/catalog/__init__.py", 3),
