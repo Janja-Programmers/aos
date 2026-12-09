@@ -213,11 +213,11 @@ def summarize_mvt(raw):
 
 
 class Archive:
-    def __init__(self, stream, size):
+    def __init__(self, stream, size, *, global_required=True):
         self.stream = stream
         self.size = size
         probe = stream.read(16384)
-        self.header = inspect_header(probe, size)
+        self.header = inspect_header(probe, size, global_required=global_required)
         self.layers = read_vector_layers(stream, probe)
         self.sections = struct.unpack_from("<8Q", probe, 8)
         self.internal, self.tile_compression = probe[97:99]
@@ -259,12 +259,12 @@ class Archive:
         raise ReleaseError("Vector directory nesting exceeds limit")
 
 
-def inspect_samples(path: Path, samples):
+def inspect_samples(path: Path, samples, *, global_required=True):
     require(len(samples) <= MAX_SAMPLES and len(set(samples)) == len(samples), "Require at most 32 distinct XYZ samples")
     with path.open("rb") as stream:
         import os
         size = os.fstat(stream.fileno()).st_size
-        archive = Archive(stream, size)
+        archive = Archive(stream, size, global_required=global_required)
         records = [{"xyz": list(xyz), "tile": archive.sample(*xyz)} for xyz in samples]
     return {"scope": "sampled_attributes_only" if samples else "metadata_and_root_only", "archive_bytes": size, "header": archive.header,
             "root_entries": len(archive.root),

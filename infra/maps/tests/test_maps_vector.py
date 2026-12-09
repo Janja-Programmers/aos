@@ -89,6 +89,19 @@ class VectorTests(unittest.TestCase):
             with self.assertRaises(r.ReleaseError): v.inspect_samples(path, [(14,1,2)]*2)
             with self.assertRaises(r.ReleaseError): v.inspect_samples(path, [(15,1,2)])
 
+    def test_regional_inspection_requires_explicit_scope(self):
+        raw = bytearray(sampled_archive())
+        bounds = [339000000, -47000000, 420000000, 52000000]
+        struct.pack_into("<4i", raw, 102, *bounds)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "regional.pmtiles"
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(r.ReleaseError, "Global PMTiles bounds required"):
+                v.inspect_samples(path, [])
+            report = v.inspect_samples(path, [(14, 1, 2)], global_required=False)
+            self.assertEqual(report["header"]["bounds_e7"], bounds)
+            self.assertIsNotNone(report["samples"][0]["tile"])
+
     def test_directory_rejects_overlap_and_truncation(self):
         for raw in (b'\x80', encode_dir([(5,2,0,1),(6,1,0,1)]), encode_dir([(5,1,0,1)])+b'\x00'):
             with self.assertRaises(r.ReleaseError): v.directory(raw)

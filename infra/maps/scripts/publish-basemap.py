@@ -53,12 +53,14 @@ def main():
     commands.add_parser("provision-policy")
     commands.add_parser("status")
     stage = commands.add_parser("stage")
+    stage.add_argument("--scope", choices=("global", "regional"), default="global", help="Regional is an explicit staging-only operator policy")
     stage.add_argument("--glyph-dir", type=Path, required=True, help="Verified glyph ranges and provenance")
     stage.add_argument("--terrain-dir", type=Path, help="Optional validated regional terrain package")
     stage.add_argument("--imagery-dir", type=Path, help="Optional validated regional imagery package")
     for name in ("activate", "rollback"):
         p = commands.add_parser(name)
         p.add_argument("release_id")
+        p.add_argument("--scope", choices=("global", "regional"), default="global", help="Regional is an explicit staging-only operator policy")
         p.add_argument("--expect-current", required=True, help='Exact quoted current pointer ETag, or absent')
     args = parser.parse_args()
     bucket = env("MAPS_OBJECT_STORAGE_BUCKET")
@@ -74,11 +76,11 @@ def main():
             filename = env("BASEMAP_PMTILES_FILENAME")
             require(Path(filename).name == filename and filename.endswith(".pmtiles"), "Invalid PMTiles filename")
             root = Path(__file__).resolve().parents[3]
-            doc = publish(store, root / "maps" / "basemap" / dataset_version / filename, dataset_version, env("MAPS_PUBLIC_BASE_URL"), args.glyph_dir, args.terrain_dir, args.imagery_dir)
+            doc = publish(store, root / "maps" / "basemap" / dataset_version / filename, dataset_version, env("MAPS_PUBLIC_BASE_URL"), args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global")
             result = {"staged": doc["release_id"], "activated": False}
         else:
-            origin = PublicOrigin(env("MAPS_PUBLIC_BASE_URL"), env("MAPS_WEB_ORIGIN"))
-            doc = activate_release(store, args.release_id, args.expect_current, origin.verify)
+            origin = PublicOrigin(env("MAPS_PUBLIC_BASE_URL"), env("MAPS_WEB_ORIGIN"), global_required=args.scope == "global")
+            doc = activate_release(store, args.release_id, args.expect_current, origin.verify, global_required=args.scope == "global")
             result = {"active": doc["release_id"], "operation": args.command, "public_pointer_verification_required": True}
     print(json.dumps(result, sort_keys=True))
 

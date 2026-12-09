@@ -44,7 +44,7 @@ def build_provider_request(request: dict) -> dict:
 
 def provider_route_not_found(status: int, payload: Any) -> MapsNotFoundError | None:
     """Only known no-path codes are mapped; never expose provider text."""
-    if status == 400 and isinstance(payload, dict) and type(payload.get("error_code")) is int and payload["error_code"] in (441, 442):
+    if status == 400 and isinstance(payload, dict) and type(payload.get("error_code")) is int and payload["error_code"] in (171, 441, 442):
         return MapsNotFoundError("No route could be found for the selected locations and travel mode.", code="MAP_ROUTE_NOT_FOUND")
     return None
 

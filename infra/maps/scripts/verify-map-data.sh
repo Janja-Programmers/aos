@@ -3,6 +3,17 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "${SCRIPT_DIR}/common.sh"
+scope=global
+services=false
+while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+        --scope) [[ "$#" -ge 2 ]] || fail "Missing scope"; scope="$2"; shift ;;
+        --services) services=true ;;
+        *) fail "usage: verify-map-data.sh [--scope global|regional] [--services]" ;;
+    esac
+    shift
+done
+[[ "$scope" == global || "$scope" == regional ]] || fail "Invalid vector scope"
 load_basemap_manifest
 require_command python3
 require_command sha256sum
@@ -11,8 +22,8 @@ artifact="${ROOT_DIR}/maps/basemap/${MAP_DATA_VERSION}/${BASEMAP_PMTILES_FILENAM
 assert_nonempty_file "${source_file}"
 assert_nonempty_file "${artifact}"
 [[ "$(sha256_file "${source_file}")" == "${OSM_PLANET_SHA256,,}" ]] || fail "Planet checksum mismatch"
-python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${artifact}" --metadata-only
-if [[ "${1:-}" == "--services" ]]; then
+python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${artifact}" --metadata-only --scope "$scope"
+if [[ "$services" == true ]]; then
     require_command curl
     curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${PHOTON_PORT:-2322}/status" >/dev/null
 fi

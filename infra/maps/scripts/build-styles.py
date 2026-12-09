@@ -13,6 +13,7 @@ from maps_release import ReleaseError, build_release, canonical, pointer_for
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--scope", choices=("global", "regional"), default="global", help="Regional is an explicit staging-only operator policy")
     parser.add_argument("--dataset-version", required=True)
     parser.add_argument("--public-base-url", required=True)
     parser.add_argument("--glyph-dir", type=Path, required=True, help="Verified glyph ranges and provenance")
@@ -20,7 +21,7 @@ def main():
     parser.add_argument("--imagery-dir", type=Path, help="Optional validated regional imagery package")
     parser.add_argument("--output", type=Path, required=True, help="New directory (must not exist)")
     args = parser.parse_args()
-    doc, styles, files = build_release(args.archive, args.dataset_version, args.public_base_url, args.glyph_dir, args.terrain_dir, args.imagery_dir)
+    doc, styles, files = build_release(args.archive, args.dataset_version, args.public_base_url, args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global")
     args.output.mkdir(parents=False, exist_ok=False)
     for profile, raw in styles.items():
         path = args.output / doc["styles"][profile]["object"]
