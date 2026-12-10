@@ -1,8 +1,13 @@
 """S3 contract tests; no network or production credentials."""
+import io
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from botocore.stub import Stubber
+from boto3.s3.transfer import TransferConfig
+from botocore.response import StreamingBody
+from botocore.stub import ANY, Stubber
+from app import worker
 from app.storage_client import StorageConfigurationError, build_storage_client
 
 
@@ -96,3 +101,95 @@ def test_permission_denial_is_not_retried_or_converted_to_success():
             stub.assert_no_pending_responses()
     finally:
         client.close()
+
+
+BUCKET = "fixture-bucket"
+KEY = "shorts/playback/fixture.mp4"
+MIB = 1024 * 1024
+
+
+@pytest.fixture
+def s3():
+    client = build_storage_client(settings())
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+def test_virtual_host_sigv4_signing_scope(s3):
+    url = s3.generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": KEY}, ExpiresIn=60)
+    parsed = urlsplit(url)
+    assert parsed.hostname == BUCKET + ".objects.example.test"
+    assert parsed.scheme == "https"
+    assert parse_qs(parsed.query)["X-Amz-Credential"][0].endswith("/fsn1/s3/aws4_request")
+
+
+@pytest.mark.parametrize("limit,accepted", [(3, True), (2, False)])
+def test_download_stream_closes_and_enforces_limit(s3, tmp_path, limit, accepted):
+    raw = io.BytesIO(b"abc")
+    with Stubber(s3) as stub:
+        stub.add_response("get_object", {"Body": StreamingBody(raw, 3), "ContentLength": 3}, {"Bucket": BUCKET, "Key": KEY})
+        args = dict(bucket=BUCKET, object_key=KEY, destination=str(tmp_path / "input"), max_bytes=limit)
+        if accepted:
+            worker._download_object(s3, **args)
+            assert (tmp_path / "input").read_bytes() == b"abc"
+        else:
+            with pytest.raises(worker.VideoProcessingError, match="size limit"):
+                worker._download_object(s3, **args)
+        assert raw.closed
+        stub.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("size", [3, 17 * MIB])
+def test_single_and_multipart_upload_with_head(s3, tmp_path, monkeypatch, size):
+    path = tmp_path / "fixture"
+    with path.open("wb") as stream:
+        stream.truncate(size)
+    # Serialize SDK transfer tasks only for deterministic stub ordering.
+    monkeypatch.setattr(worker, "TransferConfig", lambda **kw: TransferConfig(**kw, use_threads=False))
+    loc = {"Bucket": BUCKET, "Key": KEY}
+    with Stubber(s3) as stub:
+        if size < 16 * MIB:
+            stub.add_response("put_object", {"ETag": '"etag"'}, {**loc, "Body": ANY, "ContentType": "video/mp4"})
+        else:
+            stub.add_response("create_multipart_upload", {"UploadId": "fixture-upload"}, {**loc, "ContentType": "video/mp4"})
+            for number in (1, 2):
+                stub.add_response("upload_part", {"ETag": f'"part-{number}"'}, {**loc, "UploadId": "fixture-upload", "PartNumber": number, "Body": ANY})
+            stub.add_response("complete_multipart_upload", {"ETag": '"etag"'}, {**loc, "UploadId": "fixture-upload", "MultipartUpload": {"Parts": [{"ETag": '"part-1"', "PartNumber": 1}, {"ETag": '"part-2"', "PartNumber": 2}]}})
+        stub.add_response("head_object", {"ContentLength": size, "ETag": '"etag"'}, loc)
+        result = worker._upload_file(s3, bucket=BUCKET, object_key=KEY, file_path=str(path), content_type="video/mp4")
+        assert result["size_bytes"] == size
+        assert result["etag"] == "etag"
+        assert result["stored_object_key"] == KEY
+        stub.assert_no_pending_responses()
+
+
+def test_upload_metadata_mismatch_fails_closed(s3, tmp_path, monkeypatch):
+    path = tmp_path / "fixture"
+    path.write_bytes(b"abc")
+    monkeypatch.setattr(worker, "TransferConfig", lambda **kw: TransferConfig(**kw, use_threads=False))
+    loc = {"Bucket": BUCKET, "Key": KEY}
+    with Stubber(s3) as stub:
+        stub.add_response("put_object", {"ETag": '"etag"'}, {**loc, "Body": ANY, "ContentType": "video/mp4"})
+        stub.add_response("head_object", {"ContentLength": 2, "ETag": '"etag"'}, loc)
+        with pytest.raises(worker.VideoProcessingError, match="Stored object size mismatch"):
+            worker._upload_file(s3, bucket=BUCKET, object_key=KEY, file_path=str(path), content_type="video/mp4")
+        stub.assert_no_pending_responses()
+
+
+def test_failed_multipart_aborts_without_head_or_success(s3, tmp_path, monkeypatch):
+    path = tmp_path / "fixture"
+    with path.open("wb") as stream:
+        stream.truncate(17 * MIB)
+    monkeypatch.setattr(worker, "TransferConfig", lambda **kw: TransferConfig(**kw, use_threads=False))
+    from boto3.exceptions import S3UploadFailedError
+    loc = {"Bucket": BUCKET, "Key": KEY}
+    with Stubber(s3) as stub:
+        stub.add_response("create_multipart_upload", {"UploadId": "fixture-upload"}, {**loc, "ContentType": "video/mp4"})
+        stub.add_client_error("upload_part", "AccessDenied", "denied", http_status_code=403,
+                              expected_params={**loc, "UploadId": "fixture-upload", "PartNumber": 1, "Body": ANY})
+        stub.add_response("abort_multipart_upload", {}, {**loc, "UploadId": "fixture-upload"})
+        with pytest.raises(S3UploadFailedError):
+            worker._upload_file(s3, bucket=BUCKET, object_key=KEY, file_path=str(path), content_type="video/mp4")
+        stub.assert_no_pending_responses()
