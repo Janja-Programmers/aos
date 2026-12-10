@@ -172,6 +172,75 @@ class CartographyTests(unittest.TestCase):
             self.assertIn("runways-line", items)
             self.assertFalse(items["poi-labels"]["layout"]["text-allow-overlap"])
 
+    def test_native_palette_separation(self):
+        # Solid-colour design guard only: real rendered contrast depends on
+        # alpha blending, text halos, scale and underlying feature colours.
+        def luminance(color):
+            rgb = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
+            linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb]
+            return sum(w * v for w, v in zip((.2126, .7152, .0722), linear))
+
+        def contrast(a, b):
+            lo, hi = sorted((luminance(a), luminance(b)))
+            return (hi + .05) / (lo + .05)
+
+        for theme, palette in c.PALETTES.items():
+            for label in ("text", "local_text", "road_text"):
+                self.assertGreaterEqual(contrast(palette[label], palette["halo"]), 4.5)
+            self.assertGreaterEqual(contrast(palette["building_edge"], palette["land"]), 1.5)
+            self.assertGreaterEqual(contrast(palette["road"], palette["casing"]), 1.8)
+            if theme == "dark":
+                self.assertGreaterEqual(contrast(palette["road"], palette["land"]), 2.3)
+            else:
+                self.assertGreaterEqual(contrast(palette["casing"], palette["land"]), 1.7)
+
+    def test_poi_categories_and_details_are_disjoint(self):
+        known = {value: icon for classes, icon in assets.POI_MATCH for value in classes}
+        for theme in ("light", "dark"):
+            items = layers("default-" + theme)
+            poi, detail = items["poi-labels"], items["poi-detail-labels"]
+            self.assertEqual(poi["minzoom"], 13)
+            self.assertEqual(detail["minzoom"], 16)
+            self.assertNotIn("icon-image", detail["layout"])
+            for cls in [*known, "place_of_worship", "unknown", None]:
+                props = {"class": cls}
+                self.assertEqual(evaluate(poi["filter"], props), cls in known)
+                self.assertEqual(evaluate(detail["filter"], props), cls not in known)
+            self.assertGreater(list(items).index("road-labels"), list(items).index(detail["id"]))
+            self.assertEqual(poi["layout"]["icon-size"], c.zoom(13, .58, 16, .72, 18, .82))
+            self.assertIn("symbol-sort-key", poi["layout"])
+
+    def test_navigation_poi_policy_and_schema_fallback(self):
+        for theme in ("light", "dark"):
+            nav = layers("navigation-" + theme)
+            self.assertEqual(nav["poi-labels"]["minzoom"], 15)
+            for cls in ("fuel", "hospital", "railway"):
+                self.assertTrue(evaluate(nav["poi-labels"]["filter"], {"class": cls}))
+            for cls in ("shop", "restaurant", "unknown", "parking", None):
+                self.assertFalse(evaluate(nav["poi-labels"]["filter"], {"class": cls}))
+                self.assertEqual(evaluate(nav["poi-detail-labels"]["filter"], {"class": cls}), cls == "parking")
+            self.assertNotIn("icon-image", nav["poi-detail-labels"]["layout"])
+        fields = dict(c.LAYER_FIELDS, poi=["name", "subclass"])
+        self.assertTrue(evaluate(layers(fields=fields)["poi-labels"]["filter"], {"subclass": "school"}))
+        fields = dict(c.LAYER_FIELDS, poi=["name"])
+        self.assertNotIn("poi-labels", layers(fields=fields))
+        self.assertNotIn("icon-image", layers(fields=fields)["poi-detail-labels"]["layout"])
+        self.assertNotIn("poi-detail-labels", layers("navigation-dark", fields=fields))
+        fields = dict(c.LAYER_FIELDS, poi=["class"])
+        self.assertNotIn("poi-labels", layers(fields=fields))
+        self.assertNotIn("poi-detail-labels", layers(fields=fields))
+
+    def test_navigation_footprints_and_road_label_spacing(self):
+        for theme in ("light", "dark"):
+            default, nav = layers("default-" + theme), layers("navigation-" + theme)
+            self.assertGreater(nav["building"]["minzoom"], default["building"]["minzoom"])
+            for a, b in zip(nav["building"]["paint"]["fill-opacity"][4::2], default["building"]["paint"]["fill-opacity"][4::2]):
+                self.assertLess(a, b)
+            self.assertGreater(nav["minor-road-labels"]["layout"]["symbol-spacing"], default["minor-road-labels"]["layout"]["symbol-spacing"])
+            for items in (default, nav):
+                self.assertGreater(items["city-labels"]["layout"]["text-size"][-1], items["local-place-labels"]["layout"]["text-size"][-1])
+                self.assertEqual(items[c.BUILDING_3D_LAYER]["layout"], {"visibility": "none"})
+
     def test_v3_release_contract_superseded(self):
         import maps_release as release
         with self.assertRaises(release.ReleaseError):
