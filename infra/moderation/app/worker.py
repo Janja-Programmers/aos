@@ -7,10 +7,9 @@ from urllib.parse import urlparse
 from typing import Any
 
 import requests
-import urllib3
-from minio import Minio
 
 from app.config import get_settings
+from app.storage_client import StorageConfigurationError, build_storage_client
 from app.durable_lifecycle import deliver_callback, execute_work_job
 from app.queue import get_queue, get_redis
 from app.security import build_signature
@@ -27,17 +26,11 @@ class ModerationProcessingError(Exception):
 	pass
 
 
-def _minio_client() -> Minio:
-	settings = get_settings()
-	if not settings.minio_access_key or not settings.minio_secret_key:
-		raise ModerationProcessingError("MinIO credentials are missing")
-	return Minio(
-		endpoint=settings.minio_endpoint,
-		access_key=settings.minio_access_key,
-		secret_key=settings.minio_secret_key,
-		secure=settings.minio_secure,
-		http_client=urllib3.PoolManager(timeout=urllib3.Timeout(connect=5.0, read=15.0), retries=False),
-	)
+def _object_storage_client():
+	try:
+		return build_storage_client(get_settings(), read_timeout=15)
+	except StorageConfigurationError as exc:
+		raise ModerationProcessingError(str(exc)) from exc
 
 
 def _moderate(payload: dict[str, Any]) -> dict[str, Any]:
@@ -70,7 +63,7 @@ def _moderate(payload: dict[str, Any]) -> dict[str, Any]:
 			missing_required_evidence.append("image")
 		else:
 			try:
-				vision_signals, versions, vision_uncertainty_evidence = classify_images(client=_minio_client(), items=image_items, settings=settings)
+				vision_signals, versions, vision_uncertainty_evidence = classify_images(client=_object_storage_client(), items=image_items, settings=settings)
 				signals.extend(vision_signals)
 				model_versions.update(versions)
 				vision_uncertainty.extend(vision_uncertainty_evidence)
@@ -88,7 +81,7 @@ def _moderate(payload: dict[str, Any]) -> dict[str, Any]:
 			missing_required_evidence.append("video_visual")
 		else:
 			try:
-				frames, timestamps = sample_ad_video(_minio_client(), video_items[0])
+				frames, timestamps = sample_ad_video(_object_storage_client(), video_items[0])
 				if not frames or len(frames) != len(timestamps):
 					raise ModerationProcessingError("Incomplete video evidence")
 				frame_signals, versions, uncertainty = classify_video_frames(frames=frames, settings=settings)

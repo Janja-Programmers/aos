@@ -16,11 +16,12 @@ from urllib.parse import urlparse
 from typing import Any
 
 import requests
-from minio import Minio
+from boto3.s3.transfer import TransferConfig
 from PIL import Image
 
 from app.composition import CompositionError, compose
 from app.config import get_settings
+from app.storage_client import StorageConfigurationError, build_storage_client
 from app.download_branding import OUTRO_SECONDS, RENDITION_VERSION, render_branding
 from app.durable_lifecycle import TerminalWorkError, deliver_callback, execute_work_job
 from app.progress import report, run_reported
@@ -35,31 +36,20 @@ class VideoProcessingError(Exception):
 	pass
 
 
-def _object_storage_client() -> Minio:
-	settings = get_settings()
-	if not settings.object_storage_access_key or not settings.object_storage_secret_key:
-		raise VideoProcessingError("Object storage credentials are missing")
-	client = Minio(
-		endpoint=settings.object_storage_endpoint,
-		access_key=settings.object_storage_access_key,
-		secret_key=settings.object_storage_secret_key,
-		secure=settings.object_storage_secure,
-		region=settings.object_storage_region or None,
-	)
-	base_url = getattr(client, "_base_url", None)
-	if base_url is None or not hasattr(base_url, "virtual_style_flag"):
-		raise VideoProcessingError("S3 SDK does not expose URL addressing configuration")
-	base_url.virtual_style_flag = not settings.object_storage_path_style
-	return client
+def _object_storage_client():
+	try:
+		return build_storage_client(get_settings())
+	except StorageConfigurationError as exc:
+		raise VideoProcessingError(str(exc)) from exc
 
 
-def _download_object(client: Minio, *, bucket: str, object_key: str, destination: str, max_bytes: int) -> None:
+def _download_object(client: Any, *, bucket: str, object_key: str, destination: str, max_bytes: int) -> None:
 	response = None
 	try:
-		response = client.get_object(bucket, object_key.strip("/"))
+		response = client.get_object(Bucket=bucket, Key=object_key.strip("/"))["Body"]
 		written = 0
 		with open(destination, "wb") as out:
-			for chunk in response.stream(1024 * 1024):
+			for chunk in response.iter_chunks(chunk_size=1024 * 1024):
 				if not chunk:
 					continue
 				written += len(chunk)
@@ -69,14 +59,13 @@ def _download_object(client: Minio, *, bucket: str, object_key: str, destination
 	finally:
 		if response is not None:
 			response.close()
-			response.release_conn()
 
 	if not os.path.exists(destination) or os.path.getsize(destination) <= 0:
 		raise VideoProcessingError("Downloaded object is empty")
 
 
 def _upload_file(
-	client: Minio,
+	client: Any,
 	*,
 	bucket: str,
 	object_key: str,
@@ -84,19 +73,27 @@ def _upload_file(
 	content_type: str,
 ) -> dict[str, Any]:
 	target_key = object_key.strip("/")
-	client.fput_object(
-		bucket_name=bucket.strip("/"),
-		object_name=target_key,
-		file_path=file_path,
-		content_type=content_type or "application/octet-stream",
+	client.upload_file(
+		Filename=file_path,
+		Bucket=bucket.strip("/"),
+		Key=target_key,
+		ExtraArgs={"ContentType": content_type or "application/octet-stream"},
+		Config=TransferConfig(
+			multipart_threshold=16 * 1024 * 1024,
+			multipart_chunksize=16 * 1024 * 1024,
+			max_concurrency=2,
+			preferred_transfer_client="classic",
+		),
 	)
-	stat = client.stat_object(bucket.strip("/"), target_key)
+	stat = client.head_object(Bucket=bucket.strip("/"), Key=target_key)
+	if int(stat.get("ContentLength", -1)) != os.path.getsize(file_path):
+		raise VideoProcessingError("Stored object size mismatch")
 	return {
 		"bucket": bucket.strip("/"),
 		"object_key": object_key.strip("/"),
 		"stored_object_key": target_key,
-		"size_bytes": int(getattr(stat, "size", 0) or 0),
-		"etag": getattr(stat, "etag", "") or "",
+		"size_bytes": int(stat["ContentLength"]),
+		"etag": str(stat.get("ETag") or "").strip('"'),
 		"content_type": content_type,
 	}
 

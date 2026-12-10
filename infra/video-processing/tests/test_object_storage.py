@@ -38,7 +38,8 @@ def test_s3_client_addressing_modes_without_network(monkeypatch, path_style):
 	)
 	monkeypatch.setattr(worker, "get_settings", lambda: config)
 	client = worker._object_storage_client()
-	assert client._base_url.virtual_style_flag is (not path_style)
+	assert client.meta.config.s3["addressing_style"] == ("path" if path_style else "virtual")
+	client.close()
 
 
 def test_s3_client_requires_credentials(monkeypatch):
