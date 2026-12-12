@@ -24,12 +24,12 @@ class _ObjectResponse:
 		pass
 
 
-class _Minio:
+class _Storage:
 	def __init__(self, data: bytes):
 		self.data = data
 
-	def get_object(self, _bucket: str, _object_key: str):
-		return _ObjectResponse(self.data)
+	def get_object(self, *, Bucket: str, Key: str):
+		return {"Body": _ObjectResponse(self.data)}
 
 
 def _settings():
@@ -106,7 +106,7 @@ def test_classify_images_sends_bounded_derivative_not_original(monkeypatch):
 
 	monkeypatch.setattr(vision_detector.requests, "post", _post)
 	signals, versions, review_reasons = vision_detector.classify_images(
-		client=_Minio(source),
+		client=_Storage(source),
 		items=[{"content_type": "image/bmp", "bucket": "media", "object_key": "large.bmp"}],
 		settings=_settings(),
 	)
@@ -159,7 +159,7 @@ def test_low_safe_softmax_does_not_create_fake_other_signal(monkeypatch):
 
 	monkeypatch.setattr(vision_detector.requests, "post", lambda *_args, **_kwargs: _HTTPResponse())
 	signals, _versions, review_reasons = vision_detector.classify_images(
-		client=_Minio(source),
+		client=_Storage(source),
 		items=[{"content_type": "image/bmp", "bucket": "media", "object_key": "ordinary.bmp"}],
 		settings=_settings(),
 	)
@@ -191,7 +191,7 @@ def test_unsafe_leading_class_returns_real_evidence_without_forcing_review(monke
 
 	monkeypatch.setattr(vision_detector.requests, "post", lambda *_args, **_kwargs: _HTTPResponse())
 	signals, _versions, review_reasons = vision_detector.classify_images(
-		client=_Minio(source),
+		client=_Storage(source),
 		items=[{"content_type": "image/bmp", "bucket": "media", "object_key": "ambiguous.bmp"}],
 		settings=_settings(),
 	)

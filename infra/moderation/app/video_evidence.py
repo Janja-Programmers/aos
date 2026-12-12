@@ -32,7 +32,7 @@ def _download(client: Any, item: dict, destination: Path) -> None:
     expected = int(item.get("size_bytes") or 0)
     if not bucket or not key or not 0 < expected <= MAX_VIDEO_BYTES:
         raise VideoEvidenceError("Invalid Ad video storage reference")
-    response = client.get_object(bucket, key)
+    response = client.get_object(Bucket=bucket, Key=key)["Body"]
     total = 0
     deadline = time.monotonic() + 90
     try:
@@ -51,7 +51,6 @@ def _download(client: Any, item: dict, destination: Path) -> None:
             raise VideoEvidenceError("Ad video is incomplete")
     finally:
         response.close()
-        response.release_conn()
 
 
 def _probe(path: Path) -> float:

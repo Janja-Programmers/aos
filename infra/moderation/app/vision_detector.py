@@ -10,7 +10,6 @@ from typing import Any, Iterable
 from urllib.parse import urlparse
 
 import requests
-from minio import Minio
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
@@ -31,14 +30,14 @@ def _validated_url(url: str, *, allowed_hosts: tuple[str, ...], environment: str
     return parsed.geturl()
 
 
-def _load_image_bytes(client: Minio, item: dict[str, Any], *, max_bytes: int) -> bytes:
+def _load_image_bytes(client: Any, item: dict[str, Any], *, max_bytes: int) -> bytes:
     bucket = str(item.get("bucket") or "").strip().strip("/")
     object_key = str(item.get("object_key") or "").strip().strip("/")
     if not bucket or not object_key:
         raise VisionDetectorError("Media storage reference is missing")
     response = None
     try:
-        response = client.get_object(bucket, object_key)
+        response = client.get_object(Bucket=bucket, Key=object_key)["Body"]
         data = response.read(max_bytes + 1)
         if not data or len(data) > max_bytes:
             raise VisionDetectorError("Image exceeds moderation source limit")
@@ -46,7 +45,6 @@ def _load_image_bytes(client: Minio, item: dict[str, Any], *, max_bytes: int) ->
     finally:
         if response is not None:
             response.close()
-            response.release_conn()
 
 
 def _flatten_for_jpeg(image: Image.Image) -> Image.Image:
@@ -104,7 +102,7 @@ def _prepare_inference_image(
 
 def classify_images(
     *,
-    client: Minio,
+    client: Any,
     items: list[dict[str, Any]],
     settings: Any,
 ) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:

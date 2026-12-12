@@ -35,7 +35,7 @@ def moderation_settings():
 def test_work_happy_path_is_separate_from_callback(monkeypatch):
 	storage = object()
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: storage)
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: storage)
 	monkeypatch.setattr(
 		worker,
 		"classify_images",
@@ -90,7 +90,7 @@ def test_video_without_representative_frame_requires_review(monkeypatch):
 
 def test_safe_text_with_unsafe_image_rejects(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(
 		worker,
 		"classify_images",
@@ -121,7 +121,7 @@ def test_safe_text_with_unsafe_image_rejects(monkeypatch):
 
 def test_image_provider_failure_requires_review(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 
 	def _fail(**_kwargs):
 		raise RuntimeError("provider unavailable")
@@ -151,7 +151,7 @@ def test_policy_version_mismatch_fails_closed(monkeypatch):
 
 def test_near_tie_vision_uncertainty_does_not_force_review(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(
 		worker,
 		"classify_images",
@@ -189,7 +189,7 @@ def test_near_tie_vision_uncertainty_does_not_force_review(monkeypatch):
 
 def test_meaningful_vision_uncertainty_requires_review(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(
 		worker,
 		"classify_images",
@@ -355,7 +355,7 @@ def _ad_video_payload():
 
 def test_ad_video_samples_are_classified_separately_and_audited(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {"vision": "image:1"}, []))
 	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"] * 6, [0, 1, 2, 3, 4, 5]))
 
@@ -377,7 +377,7 @@ def test_ad_video_evidence_failure_cannot_allow(monkeypatch, failure):
 	settings = moderation_settings()
 	settings.inspect_media = failure != "disabled"
 	monkeypatch.setattr(worker, "get_settings", lambda: settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {}, []))
 	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"], [0]))
 	monkeypatch.setattr(worker, "classify_video_frames", lambda **_: ([], {"vision": "fake"}, []))
@@ -402,7 +402,7 @@ def test_ad_video_evidence_failure_cannot_allow(monkeypatch, failure):
 
 def test_ad_video_high_confidence_violation_rejects(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {}, []))
 	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: ([b"frame"], [0]))
 	monkeypatch.setattr(
@@ -421,7 +421,7 @@ def test_ad_video_high_confidence_violation_rejects(monkeypatch):
 
 def test_short_storyboard_does_not_trigger_ad_sampler(monkeypatch):
 	monkeypatch.setattr(worker, "get_settings", moderation_settings)
-	monkeypatch.setattr(worker, "_minio_client", lambda: object())
+	monkeypatch.setattr(worker, "_object_storage_client", lambda: object())
 	monkeypatch.setattr(worker, "classify_images", lambda **_: ([], {}, []))
 	monkeypatch.setattr(worker, "sample_ad_video", lambda *_: pytest.fail("unexpected Ad sampler"))
 	result = worker._moderate(

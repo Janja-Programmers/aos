@@ -53,10 +53,14 @@ class Settings:
     request_secret: str = field(default=_clean(os.getenv("MODERATION_SERVICE_SECRET"), ""), repr=False)
     callback_secret: str = field(default=_clean(os.getenv("MODERATION_SERVICE_CALLBACK_SECRET"), ""), repr=False)
 
-    minio_endpoint: str = _clean(os.getenv("MINIO_ENDPOINT"), "minio:9000")
-    minio_access_key: str = field(default=_clean(os.getenv("MINIO_ACCESS_KEY") or os.getenv("MINIO_ROOT_USER"), ""), repr=False)
-    minio_secret_key: str = field(default=_clean(os.getenv("MINIO_SECRET_KEY") or os.getenv("MINIO_ROOT_PASSWORD"), ""), repr=False)
-    minio_secure: bool = _bool("MINIO_SECURE", False)
+    object_storage_endpoint: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_ENDPOINT")))
+    object_storage_access_key: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_ACCESS_KEY")), repr=False)
+    object_storage_secret_key: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_SECRET_KEY")), repr=False)
+    object_storage_access_key_file: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_ACCESS_KEY_FILE")), repr=False)
+    object_storage_secret_key_file: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_SECRET_KEY_FILE")), repr=False)
+    object_storage_secure: bool = field(default_factory=lambda: _bool("AOS_OBJECT_STORAGE_SECURE", False))
+    object_storage_region: str = field(default_factory=lambda: _clean(os.getenv("AOS_OBJECT_STORAGE_REGION")))
+    object_storage_path_style: bool = field(default_factory=lambda: _bool("AOS_OBJECT_STORAGE_PATH_STYLE", True))
 
     max_text_chars: int = _int("MODERATION_MAX_TEXT_CHARS", 20000, min_value=1000, max_value=100000)
     max_media_bytes: int = _int("MODERATION_MAX_MEDIA_BYTES", 5242880, min_value=65536, max_value=10485760)

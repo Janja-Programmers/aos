@@ -17,9 +17,9 @@ class _Storage:
 	def __init__(self, data):
 		self.response = _Response(data)
 
-	def get_object(self, bucket, key):
-		assert (bucket, key) == ("media", "normalized.mp4")
-		return self.response
+	def get_object(self, *, Bucket, Key):
+		assert (Bucket, Key) == ("media", "normalized.mp4")
+		return {"Body": self.response}
 
 
 def _item(size):
@@ -70,7 +70,7 @@ def test_real_mp4_frames_are_bounded_and_cleaned(tmp_path, monkeypatch, duration
 			assert image.format == "JPEG"
 			assert max(image.size) <= 640
 			image.load()
-	assert storage.response.closed and storage.response.released
+	assert storage.response.closed
 	assert list(tmp_path.iterdir()) == [path]
 
 
@@ -80,7 +80,7 @@ def test_changed_object_size_fails_and_cleans(tmp_path, monkeypatch, actual, exp
 	storage = _Storage(actual)
 	with pytest.raises(video_evidence.VideoEvidenceError):
 		video_evidence.sample_ad_video(storage, _item(expected))
-	assert storage.response.closed and storage.response.released
+	assert storage.response.closed
 	assert not list(tmp_path.iterdir())
 
 
