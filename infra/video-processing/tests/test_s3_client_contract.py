@@ -1,14 +1,15 @@
 """S3 contract tests; no network or production credentials."""
+
 import io
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from app import worker
+from app.storage_client import StorageConfigurationError, build_storage_client
 from boto3.s3.transfer import TransferConfig
 from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
-from app import worker
-from app.storage_client import StorageConfigurationError, build_storage_client
 
 
 def settings(**overrides):

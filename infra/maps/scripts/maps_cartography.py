@@ -35,28 +35,28 @@ PALETTES = {
         "land": "#f5f5f2", "cover": "#e0eddb", "forest": "#cce3c7", "grass": "#e0efcf",
         "park": "#cfe8cb", "industrial": "#ebe5e4", "commercial": "#f3e9da", "residential": "#efeeea",
         "hospital": "#f4e3e3", "school": "#eee9df", "use": "#edede8", "sand": "#f4ead0",
-        "ice": "#edf4f6", "water": "#aad3ec", "stream": "#91c6e4", "building": "#e2dfda",
-        "building_edge": "#d0ccc6", "casing": "#d3d1cb", "major_casing": "#d6ba83",
-        "motorway": "#f9d989", "trunk": "#fae2a8", "primary": "#fff0ce", "secondary": "#fffaf0",
+        "ice": "#edf4f6", "water": "#aad3ec", "stream": "#91c6e4", "building": "#d9d6d0",
+        "building_edge": "#c3beb6", "casing": "#bdbbb4", "major_casing": "#c7a76c",
+        "motorway": "#f7ce73", "trunk": "#f9db94", "primary": "#ffe7b5", "secondary": "#fff7e6",
         "road": "#ffffff", "path": "#a9a79d", "cycle": "#72a390", "rail": "#a5a7aa",
         "ferry": "#679bb7", "runway": "#d4d5d7", "boundary": "#9ca4ae", "local_boundary": "#b4b8bd",
-        "text": "#343a40", "local_text": "#5f666d", "road_text": "#51565b", "water_text": "#397ba3",
+        "text": "#29323b", "local_text": "#4d5660", "road_text": "#3f4850", "water_text": "#397ba3",
         "park_text": "#38724d", "halo": "#ffffff", "ref": "#52617a",
     },
     "dark": {
         "land": "#20252c", "cover": "#26362e", "forest": "#263e31", "grass": "#303e2c",
         "park": "#284332", "industrial": "#343139", "commercial": "#3b3530", "residential": "#292e34",
         "hospital": "#3b3036", "school": "#363730", "use": "#292e33", "sand": "#403a30",
-        "ice": "#364651", "water": "#193a50", "stream": "#315b76", "building": "#383e46",
-        "building_edge": "#464c55", "casing": "#1c2128", "major_casing": "#4c422e",
-        "motorway": "#b99a59", "trunk": "#a68b57", "primary": "#79705d", "secondary": "#565d65",
-        "road": "#454d57", "path": "#9098a1", "cycle": "#6a9f8b", "rail": "#78828b",
+        "ice": "#364651", "water": "#193a50", "stream": "#315b76", "building": "#39414b",
+        "building_edge": "#4b5662", "casing": "#20262e", "major_casing": "#584931",
+        "motorway": "#d0ae68", "trunk": "#bda06b", "primary": "#938268", "secondary": "#727c88",
+        "road": "#56616e", "path": "#9098a1", "cycle": "#6a9f8b", "rail": "#78828b",
         "ferry": "#6399b9", "runway": "#505760", "boundary": "#7d8794", "local_boundary": "#56616e",
-        "text": "#edf0f3", "local_text": "#b6bfc9", "road_text": "#c8d0d9", "water_text": "#85bedc",
+        "text": "#f1f4f7", "local_text": "#c4cdd6", "road_text": "#d6dee6", "water_text": "#85bedc",
         "park_text": "#a2c9a2", "halo": "#20252c", "ref": "#e2e7ee",
     },
 }
-# Low to high visual priority. Widths at z4, z14 and z18; casings fade in with zoom.
+# Low to high visual priority. Widths at z4, z14 and z18; casing width grows with zoom.
 ROAD_GROUPS = (
     ("service", ("service", "track"), 12, (0.2, 1.4, 5), "road"),
     ("minor", ("minor", "residential", "unclassified", "living_street"), 10, (0.3, 2.5, 8), "road"),
@@ -118,7 +118,7 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
         layer("regional-boundaries", "line", "boundary", minzoom=5, filter_=["all", [">", admin, 2], ["<=", admin, 8]], paint={"line-color": p["local_boundary"], "line-width": zoom(5, .4, 14, 1), "line-dasharray": [2, 3], "line-opacity": .75})
     else:
         layer("boundaries", "line", "boundary", paint={"line-color": p["boundary"], "line-width": zoom(2, .4, 10, 1.2), "line-dasharray": [2, 2], "line-opacity": .7})
-    layer("building", "fill", "building", minzoom=14 if navigation else 13, paint={"fill-color": p["building"], "fill-outline-color": p["building_edge"], "fill-opacity": zoom(13, .55, 16, 1)})
+    layer("building", "fill", "building", minzoom=14 if navigation else 13, paint={"fill-color": p["building"], "fill-outline-color": p["building_edge"], "fill-opacity": zoom(13, .42 if navigation else .68, 16, .72 if navigation else .95, 18, .85 if navigation else 1)})
     if has("aeroway", "class"):
         layer("runways-area", "fill", "aeroway", minzoom=10, filter_=["all", ["==", ["geometry-type"], "Polygon"], one_of("class", ("runway", "taxiway"))], paint={"fill-color": p["runway"], "fill-opacity": .8})
         layer("runways-line", "line", "aeroway", minzoom=10, filter_=["all", ["==", ["geometry-type"], "LineString"], one_of("class", ("runway", "taxiway"))], paint={"line-color": p["runway"], "line-width": zoom(10, 1, 16, 10, 18, 18)})
@@ -145,7 +145,7 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
         for casing in (True, False):
             for name, classes, minimum, widths, color in ROAD_GROUPS:
                 major = name in ("motorway", "trunk", "primary")
-                extras = (0, .8, 1.5) if casing else (0, 0, 0)
+                extras = (0, 1.1, 2.0) if casing else (0, 0, 0)
                 paint = {"line-color": p[("major_casing" if major else "casing") if casing else color],
                          "line-width": zoom(4, widths[0] + extras[0], 14, widths[1] + extras[1], 18, widths[2] + extras[2])}
                 if structure == "tunnel":
@@ -184,9 +184,9 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
         if not available:
             return
         expr = ["get", available[0]] if len(available) == 1 else ["coalesce", *(["get", name] for name in available)]
-        layout = {"text-field": expr, "text-font": [fontstack], "text-size": sizes, "text-allow-overlap": False, "text-padding": 3}
+        layout = {"text-field": expr, "text-font": [fontstack], "text-size": sizes, "text-allow-overlap": False, "text-padding": 4}
         if line:
-            layout.update({"symbol-placement": "line", "symbol-spacing": 300, "text-max-angle": 35})
+            layout.update({"symbol-placement": "line", "symbol-spacing": 340, "text-max-angle": 35})
         else:
             layout.update({"text-variable-anchor": ["top", "bottom", "left", "right"], "text-radial-offset": .3, "text-max-width": 9})
             if has(source, "rank"):
@@ -200,9 +200,9 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
         settlement_groups = (
             ("place-labels", ("continent", "country"), 0, zoom(0, 10, 4, 15, 8, 18), "text"),
             ("region-labels", ("state", "province"), 4, zoom(4, 10, 8, 14, 12, 16), "local_text"),
-            ("city-labels", ("city",), 4, zoom(4, 11, 8, 15, 13, 19), "text"),
-            ("town-labels", ("town",), 7, zoom(7, 10, 14, 15, 18, 17), "local_text"),
-            ("local-place-labels", ("village", "hamlet", "suburb", "neighbourhood", "quarter", "isolated_dwelling"), 10, zoom(10, 10, 14, 13, 18, 16), "local_text"),
+            ("city-labels", ("city",), 4, zoom(4, 12, 8, 16, 13, 20), "text"),
+            ("town-labels", ("town",), 7, zoom(7, 11, 14, 16, 18, 17), "local_text"),
+            ("local-place-labels", ("village", "hamlet", "suburb", "neighbourhood", "quarter", "isolated_dwelling"), 10, zoom(10, 11, 14, 14, 18, 16), "local_text"),
         )
         for id_, classes, minimum, sizes, color in settlement_groups:
             labels(id_, "place", minimum, sizes, color, filter_=one_of("class", classes))
@@ -218,7 +218,7 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
     if has("transportation_name", "class"):
         major = ("motorway", "trunk", "primary", "secondary")
         labels("road-labels", "transportation_name", 10, zoom(10, 10, 17, 14), "road_text", line=True, filter_=one_of("class", major))
-        labels("minor-road-labels", "transportation_name", 13 if navigation else 12, zoom(12, 10, 17, 13), "road_text", line=True, filter_=["!", one_of("class", major)], extra={"symbol-spacing": 350})
+        labels("minor-road-labels", "transportation_name", 13 if navigation else 12, zoom(12, 10, 15, 12, 18, 14), "road_text", line=True, filter_=["!", one_of("class", major)], extra={"symbol-spacing": 400 if navigation else 360})
     else:
         labels("road-labels", "transportation_name", 10, zoom(10, 10, 17, 14), "road_text", line=True)
     labels("water-labels", "water_name", 7, zoom(7, 10, 14, 13), "water_text")
@@ -226,19 +226,28 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
     if not navigation:
         labels("park-labels", "park", 12, zoom(12, 11, 16, 13), "park_text")
         labels("airport-labels", "aerodrome_label", 9, zoom(9, 11, 15, 14), "local_text")
-    # Use the declared broad class, falling back to subclass if class is absent.
+    # Show category pictograms only for known classes. Generic information icons
+    # otherwise dominate dense neighbourhoods; keep unmatched named POIs as
+    # high-zoom text rather than misclassifying or deleting geographic features.
     poi_field = "class" if has("poi", "class") else "subclass" if has("poi", "subclass") else None
-    icon = ["match", ["get", poi_field], *(v for classes, name in POI_MATCH for v in (classes, name)), "poi"] if poi_field else "poi"
-    poi_filter = None
-    if navigation and has("poi", "class"):
-        poi_filter = one_of("class", ("fuel", "hospital", "pharmacy", "parking", "transportation", "bus", "railway", "airport", "aerodrome", "health"))
-    labels("poi-labels", "poi", 15 if navigation else 12, zoom(12, 10, 17, 12), "local_text", filter_=poi_filter,
-           extra={"icon-image": icon, "icon-size": .72, "icon-padding": 3, "icon-optional": True, "text-optional": True, "text-radial-offset": 1.1})
+    known_pois = tuple(value for classes, _ in POI_MATCH for value in classes)
+    nav_pois = ("fuel", "hospital", "pharmacy", "parking", "transportation", "bus", "railway", "airport", "aerodrome", "health")
+    if poi_field:
+        icon = ["match", ["get", poi_field], *(v for classes, name in POI_MATCH for v in (classes, name)), "poi"]
+        visible = tuple(v for v in known_pois if not navigation or v in nav_pois)
+        labels("poi-labels", "poi", 15 if navigation else 13, zoom(13, 10, 16, 12, 18, 13), "local_text",
+               filter_=one_of(poi_field, visible), extra={"icon-image": icon, "icon-size": zoom(13, .58, 16, .72, 18, .82),
+               "icon-padding": 4, "text-padding": 5, "icon-optional": True, "text-optional": True, "text-radial-offset": 1.1})
+        detail_filter = one_of(poi_field, tuple(v for v in nav_pois if v not in known_pois)) if navigation else ["!", one_of(poi_field, known_pois)]
+        labels("poi-detail-labels", "poi", 16, zoom(16, 10, 18, 12), "local_text", filter_=detail_filter,
+               extra={"text-padding": 6})
+    elif not navigation:
+        labels("poi-detail-labels", "poi", 16, zoom(16, 10, 18, 12), "local_text", extra={"text-padding": 6})
     if not navigation:
         labels("house-number-labels", "housenumber", 17, 10, "road_text", names=("housenumber",), halo=.8)
     # Draw the most important labels above minor symbols. Placement behavior still
     # requires verification in the actual web and native rendering engines.
-    label_order = ("house-number-labels", "poi-labels", "minor-road-labels", "park-labels", "waterway-labels",
+    label_order = ("house-number-labels", "poi-detail-labels", "poi-labels", "minor-road-labels", "park-labels", "waterway-labels",
                    "other-place-labels", "local-place-labels", "water-labels", "airport-labels", "town-labels",
                    "road-labels", "road-references", "region-labels", "city-labels", "place-labels")
     priority = {name: index for index, name in enumerate(label_order)}

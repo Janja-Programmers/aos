@@ -44,7 +44,16 @@ def test_s3_client_addressing_modes_without_network(monkeypatch, path_style):
 
 def test_s3_client_requires_credentials(monkeypatch):
 	config = replace(
-		storage_config.get_settings(), object_storage_access_key="", object_storage_secret_key=""
+		storage_config.get_settings(),
+		environment="test",
+		object_storage_endpoint="objects.example.test",
+		object_storage_region="fsn1",
+		object_storage_secure=True,
+		object_storage_path_style=False,
+		object_storage_access_key="",
+		object_storage_secret_key="",
+		object_storage_access_key_file="",
+		object_storage_secret_key_file="",
 	)
 	monkeypatch.setattr(worker, "get_settings", lambda: config)
 	with pytest.raises(worker.VideoProcessingError, match="Object storage credentials"):

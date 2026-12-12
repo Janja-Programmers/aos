@@ -1,9 +1,10 @@
 """S3 contract tests; no network or production credentials."""
+
 from types import SimpleNamespace
 
 import pytest
-from botocore.stub import Stubber
 from app.storage_client import StorageConfigurationError, build_storage_client
+from botocore.stub import Stubber
 
 
 def settings(**overrides):
