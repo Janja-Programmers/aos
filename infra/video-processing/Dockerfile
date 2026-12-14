@@ -16,6 +16,9 @@ RUN python -m pip install --no-cache-dir --require-hashes -r /app/requirements.l
 
 COPY app /app/app
 
+RUN chmod 0755 /app/app/assets \
+    && chmod 0644 /app/app/assets/aos-logo.png
+
 EXPOSE 8000
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
