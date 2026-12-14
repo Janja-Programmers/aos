@@ -96,6 +96,11 @@ PY
 COPY --chown=root:root app /app/app
 
 RUN chown -R root:root /app /opt/aos/rembg \
+    && chmod 0755 /app \
+    && test -z "$(find /app/app ! -type d ! -type f -print -quit)" \
+    && find /app/app -type d -exec chmod 0755 {} + \
+    && find /app/app -type f -perm /111 -exec chmod 0755 {} + \
+    && find /app/app -type f ! -perm /111 -exec chmod 0644 {} + \
     && chmod -R a-w /opt/aos/rembg \
     && test "$(stat -c '%a' /opt/aos/rembg/models/u2net/u2net.onnx)" = "444"
 

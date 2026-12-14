@@ -297,7 +297,16 @@ jobs:
           source ci/lib.sh
           "${AOS_CI_WORKDIR}/unit-background-removal/bin/python" ci/validate-background-removal-runtime.py
       - name: Build immutable Background Removal image
-        run: docker build --pull --tag aos-background-removal:ci infra/background-removal
+        run: |
+          set -Eeuo pipefail
+          context="$(mktemp -d "${RUNNER_TEMP}/background-removal-context.XXXXXX")"
+          trap 'rm -rf -- "$context"' EXIT
+          cp -a infra/background-removal/. "$context/"
+          # Reproduce restrictive source modes from a protected build context.
+          chmod -R go-rwx "$context/app"
+          chmod 0600 "$context/app/__init__.py"
+          test "$(stat -c '%a' "$context/app/__init__.py")" = "600"
+          docker build --pull --tag aos-background-removal:ci "$context"
       - name: Prove offline immutable runtime
         env:
           BACKGROUND_REMOVAL_TEST_SECRET: ci-background-removal-secret-0123456789
@@ -331,6 +340,11 @@ jobs:
           docker exec aos-background-removal-ci sh -lc '
             set -eu
             test "$(id -u)" = "10001"
+            test "$(id -g)" = "10001"
+            test "$(stat -c %a /app/app)" = "755"
+            test "$(stat -c %a /app/app/__init__.py)" = "644"
+            test -z "$(find /app/app -type d ! -executable -print -quit)"
+            test -z "$(find /app/app -type f ! -readable -print -quit)"
             test "$(python -c '"'"'import platform; print(platform.python_version())'"'"')" = "3.13.13"
             test "$REMBG_HOME" = "/opt/aos/rembg"
             test "$NUMBA_CACHE_DIR" = "/var/cache/aos/numba"
