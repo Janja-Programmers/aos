@@ -19,6 +19,7 @@ from .cache_contracts import valid_cached_place, valid_cached_places
 from .errors import MapsDependencyError, MapsNotFoundError
 from .geocoding import coordinate_place, normalize_place, ranked_places
 from .observability import maps_log
+from .provider_http import GEOCODING_BUDGET_SECONDS, ProviderDeadline
 from .providers import geocoder_order, geocoder_revision, motorcycle_routing_enabled, routing_enabled, routing_revision
 from .routing import serialize_routes, valid_cached_routes
 
@@ -64,23 +65,28 @@ class MapsService:
     def _resolve(self, *, latitude: float, longitude: float, language: str | None) -> tuple[dict, bool]:
         providers = geocoder_order()
         failed = False
+        deadline = ProviderDeadline(GEOCODING_BUDGET_SECONDS)
         for provider in providers:
+            deadline.check(MapsDependencyError)
             try:
                 photon = provider == GEOCODER_PRIMARY_PHOTON
-                client = get_photon_client() if photon else get_nominatim_client()
+                client = get_photon_client(deadline=deadline) if photon else get_nominatim_client(deadline=deadline)
                 try:
                     raw = client.reverse_geocode(latitude=latitude, longitude=longitude, language=language)
                 finally:
                     client.close()
+                deadline.check(MapsDependencyError)
                 records = raw if photon else ([raw] if raw is not None else [])
                 places = [p for record in records if (p := normalize_place(record, photon=photon))]
                 if records and not places:
                     failed = True
+                deadline.check(MapsDependencyError)
                 if places:
                     return places[0], failed or provider != providers[0]
             except (PhotonClientError, NominatimClientError):
                 failed = True
                 maps_log("maps.provider.fallback", provider=provider, outcome="failure")
+        deadline.check(MapsDependencyError)
         if failed or not providers:
             raise MapsDependencyError("The geocoding service is temporarily unavailable.")
         raise MapsNotFoundError("No usable address was found for this location.")
@@ -108,10 +114,12 @@ class MapsService:
     def _places_with_fallback(self, request: dict, *, providers: list[str]) -> tuple[list[dict], str, bool]:
         failed = False
         empty_provider = None
+        deadline = ProviderDeadline(GEOCODING_BUDGET_SECONDS)
         for provider in providers:
+            deadline.check(MapsDependencyError)
             try:
                 photon = provider == GEOCODER_PRIMARY_PHOTON
-                client = get_photon_client() if photon else get_nominatim_client()
+                client = get_photon_client(deadline=deadline) if photon else get_nominatim_client(deadline=deadline)
                 try:
                     search = client.autocomplete_places if photon else client.search_places
                     raw = search(query=request["query"], limit=min(20, request["limit"] * 2),
@@ -119,17 +127,20 @@ class MapsService:
                                  country_code=request.get("country_code"), language=request.get("language"))
                 finally:
                     client.close()
+                deadline.check(MapsDependencyError)
                 places = [p for record in raw if (p := normalize_place(record, photon=photon))]
                 if raw and not places:
                     failed = True
                     continue
                 items = ranked_places(places, request)
+                deadline.check(MapsDependencyError)
                 if items:
                     return items, provider, failed or provider != providers[0]
                 empty_provider = provider
             except (PhotonClientError, NominatimClientError):
                 failed = True
                 maps_log("maps.provider.fallback", provider=provider, outcome="failure")
+        deadline.check(MapsDependencyError)
         if empty_provider is not None:
             return [], empty_provider, failed or empty_provider != providers[0]
         raise MapsDependencyError("The geocoding service is temporarily unavailable.")

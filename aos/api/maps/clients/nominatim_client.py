@@ -10,9 +10,8 @@ from __future__ import annotations
 from typing import Any
 
 import frappe
-import requests
 
-from aos.services.maps.provider_http import read_json
+from aos.services.maps.provider_http import ProviderDeadline, ProviderSession, read_json, request_json
 from aos.services.maps.internal_url import (
     InvalidInternalMapsURL,
     build_internal_maps_url,
@@ -41,6 +40,7 @@ class NominatimClient:
         self,
         *,
         base_url: str | None = None,
+        deadline: ProviderDeadline | None = None,
     ):
         configured_url = (
             base_url
@@ -54,9 +54,8 @@ class NominatimClient:
             configured_url
         )
 
-        self._session = requests.Session()
-        # Geographic requests must not leave the private network via environment proxies.
-        self._session.trust_env = False
+        self._deadline = deadline
+        self._session = ProviderSession()
 
         self._session.headers.update(
             {
@@ -220,18 +219,20 @@ class NominatimClient:
             endpoint=endpoint,
         )
 
-        try:
-            with self._session.get(url, params=params, allow_redirects=False, stream=True,
-                timeout=(MAP_SERVICE_CONNECT_TIMEOUT_SECONDS, NOMINATIM_REQUEST_TIMEOUT_SECONDS)) as response:
-                # Nominatim documents 404 for reverse requests without coverage.
-                if response.status_code == 404 and endpoint == "/reverse":
-                    return None
-                if response.status_code != 200:
-                    self._log_service_error(operation=operation, status_code=response.status_code)
-                    raise NominatimClientError("The geocoding service rejected the request.")
-                return read_json(response, NominatimClientError)
-        except requests.RequestException as exc:
-            raise NominatimClientError("The geocoding service is unavailable.") from exc
+        def decode(response, deadline):
+            # Nominatim documents 404 for reverse requests without coverage.
+            if response.status_code == 404 and endpoint == "/reverse":
+                return None
+            if response.status_code != 200:
+                self._log_service_error(operation=operation, status_code=response.status_code)
+                raise NominatimClientError("The geocoding service rejected the request.")
+            return read_json(response, NominatimClientError, deadline=deadline)
+
+        return request_json(
+            lambda timeout: self._session.get(url, params=params, allow_redirects=False, stream=True, timeout=timeout),
+            decode, error_type=NominatimClientError, connect_seconds=MAP_SERVICE_CONNECT_TIMEOUT_SECONDS,
+            read_seconds=NOMINATIM_REQUEST_TIMEOUT_SECONDS, parent_deadline=self._deadline,
+        )
 
     def _log_service_error(
         self,
@@ -254,10 +255,10 @@ class NominatimClient:
         )
 
 
-def get_nominatim_client() -> NominatimClient:
+def get_nominatim_client(*, deadline: ProviderDeadline | None = None) -> NominatimClient:
     """Return a configured Nominatim client instance."""
 
-    return NominatimClient()
+    return NominatimClient(deadline=deadline)
 
 
 def _normalize_base_url(value: Any) -> str:
