@@ -5,11 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import frappe
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
-from aos.services.maps.provider_http import read_json
+from aos.services.maps.provider_http import ProviderDeadline, ProviderSession, read_json, request_json
 from aos.services.maps.internal_url import (
 	InvalidInternalMapsURL,
 	build_internal_maps_url,
@@ -34,25 +31,12 @@ class PhotonClientError(Exception):
 class PhotonClient:
 	"""Bounded HTTP client for Photon forward and reverse geocoding."""
 
-	def __init__(self, *, base_url: str | None = None):
+	def __init__(self, *, base_url: str | None = None, deadline: ProviderDeadline | None = None):
 		configured_url = base_url or frappe.conf.get(PHOTON_BASE_URL_CONFIG_KEY) or DEFAULT_PHOTON_BASE_URL
 		self.base_url = _normalize_base_url(configured_url)
-		self._session = requests.Session()
-		# Geographic requests must not leave the private network via environment proxies.
-		self._session.trust_env = False
+		self._deadline = deadline
+		self._session = ProviderSession()
 		self._session.headers.update({"Accept": "application/json", "User-Agent": "AOS-Maps/1.0"})
-		retry = Retry(
-			total=2,
-			connect=2,
-			read=1,
-			status=1,
-			backoff_factor=0.2,
-			status_forcelist=(502, 503, 504),
-			allowed_methods=frozenset({"GET"}),
-			raise_on_status=False,
-		)
-		self._session.mount("http://", HTTPAdapter(max_retries=retry, pool_connections=20, pool_maxsize=50))
-		self._session.mount("https://", HTTPAdapter(max_retries=retry, pool_connections=20, pool_maxsize=50))
 
 	def autocomplete_places(
 		self,
@@ -104,15 +88,17 @@ class PhotonClient:
 
 	def _get_json(self, *, endpoint: str, params: dict[str, Any], operation: str) -> Any:
 		url = _build_url(base_url=self.base_url, endpoint=endpoint)
-		try:
-			with self._session.get(url, params=params, allow_redirects=False, stream=True,
-				timeout=(MAP_SERVICE_CONNECT_TIMEOUT_SECONDS, PHOTON_REQUEST_TIMEOUT_SECONDS)) as response:
-				if response.status_code != 200:
-					self._log_service_error(operation=operation, status_code=response.status_code)
-					raise PhotonClientError("The geocoding service rejected the request.")
-				return read_json(response, PhotonClientError)
-		except requests.RequestException as exc:
-			raise PhotonClientError("The geocoding service is unavailable.") from exc
+		def decode(response, deadline):
+			if response.status_code != 200:
+				self._log_service_error(operation=operation, status_code=response.status_code)
+				raise PhotonClientError("The geocoding service rejected the request.")
+			return read_json(response, PhotonClientError, deadline=deadline)
+
+		return request_json(
+			lambda timeout: self._session.get(url, params=params, allow_redirects=False, stream=True, timeout=timeout),
+			decode, error_type=PhotonClientError, connect_seconds=MAP_SERVICE_CONNECT_TIMEOUT_SECONDS,
+			read_seconds=PHOTON_REQUEST_TIMEOUT_SECONDS, parent_deadline=self._deadline, retry_get=True,
+		)
 
 
 	@staticmethod
@@ -124,8 +110,8 @@ class PhotonClient:
 		)
 
 
-def get_photon_client() -> PhotonClient:
-	return PhotonClient()
+def get_photon_client(*, deadline: ProviderDeadline | None = None) -> PhotonClient:
+	return PhotonClient(deadline=deadline)
 
 
 def _features(payload: Any, *, operation: str) -> list[dict]:
