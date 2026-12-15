@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any
 
 import frappe
 
-_CACHE_VERSION = "v3"
+_CACHE_VERSION = "v4"
 _MAX_CACHE_VALUE_BYTES = 1_500_000
 
 
@@ -28,31 +29,44 @@ def maps_cache_key(namespace: str, payload: Any) -> str:
     return f"aos:maps:{_CACHE_VERSION}:{safe_namespace}:{digest}"
 
 
+def _reject_constant(value: str) -> None:
+    raise ValueError("Non-finite JSON constant")
+
+
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Non-finite JSON number")
+    return result
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def get_cached_json(key: str, *, expected_type: type) -> Any | None:
+    """Treat invalid or unavailable cache data as a miss, not a public error."""
     try:
         cached = frappe.cache().get_value(str(key)[:256])
+        # The writer stores JSON text only. Native Python containers bypass the
+        # encoded-size and JSON validity checks and are not accepted.
+        if isinstance(cached, bytes):
+            if len(cached) > _MAX_CACHE_VALUE_BYTES:
+                return None
+            cached = cached.decode("utf-8")
+        if not isinstance(cached, str) or len(cached) > _MAX_CACHE_VALUE_BYTES:
+            return None
+        if len(cached.encode("utf-8")) > _MAX_CACHE_VALUE_BYTES:
+            return None
+        decoded = json.loads(cached, parse_constant=_reject_constant, parse_float=_finite_float, object_pairs_hook=_unique_object)
     except Exception:
         return None
-    if cached is None:
-        return None
-    if isinstance(cached, expected_type):
-        return cached
-    if isinstance(cached, bytes):
-        if len(cached) > _MAX_CACHE_VALUE_BYTES:
-            return None
-        try:
-            cached = cached.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-    if not isinstance(cached, str):
-        return None
-    if len(cached.encode("utf-8")) > _MAX_CACHE_VALUE_BYTES:
-        return None
-    try:
-        decoded = json.loads(cached)
-    except (TypeError, ValueError):
-        return None
-    return decoded if isinstance(decoded, expected_type) else None
+    return decoded if type(decoded) is expected_type else None
 
 
 def set_cached_json(key: str, payload: Any, *, ttl_seconds: int) -> None:
@@ -62,7 +76,7 @@ def set_cached_json(key: str, payload: Any, *, ttl_seconds: int) -> None:
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,
-            default=str,
+            allow_nan=False,
         )
         if len(encoded.encode("utf-8")) > _MAX_CACHE_VALUE_BYTES:
             return

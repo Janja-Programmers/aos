@@ -15,6 +15,7 @@ from aos.api.maps.constants import (
     SEARCH_CACHE_TTL_SECONDS,
 )
 from .cache import get_cached_json, maps_cache_key, set_cached_json
+from .cache_contracts import valid_cached_place, valid_cached_places
 from .errors import MapsDependencyError, MapsNotFoundError
 from .geocoding import coordinate_place, normalize_place, ranked_places
 from .observability import maps_log
@@ -36,7 +37,7 @@ class MapsService:
         providers = geocoder_order()
         key = maps_cache_key(operation, {"request": request, "providers": providers, "revision": geocoder_revision()})
         cached = get_cached_json(key, expected_type=list)
-        if cached is not None:
+        if valid_cached_places(cached, limit=request["limit"], country_code=request.get("country_code")):
             return {"items": cached, "count": len(cached), "cached": True}
         items, provider, degraded = self._places_with_fallback(request, providers=providers)
         if not degraded:
@@ -49,7 +50,7 @@ class MapsService:
         point = {"latitude": request["latitude"], "longitude": request["longitude"]}
         key = maps_cache_key("reverse", {"request": request, "providers": geocoder_order(), "revision": geocoder_revision()})
         cached = get_cached_json(key, expected_type=dict)
-        if cached is not None:
+        if valid_cached_place(cached):
             return {"coordinates": point, "place": cached, "cached": True}
         place, degraded = self._resolve(**point, language=request.get("language"))
         if not degraded:
