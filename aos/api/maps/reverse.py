@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aos.api.shared.rate_limit import rate_limit, request_ip
+from aos.services.maps.rate_limits import ip_rate_limit
 from aos.api.shared.responses import ok
 from aos.services.maps.api import run_maps_api
 from aos.services.maps.service import MapsService
@@ -12,15 +12,13 @@ from .constants import REVERSE_GEOCODE_LIMIT_PER_MINUTE_PER_IP
 
 
 def reverse_geocode_impl(**kwargs):
-    limited = rate_limit(
-        key=f"aos:maps:reverse:ip:{request_ip()}",
-        ttl_seconds=60,
-        limit=REVERSE_GEOCODE_LIMIT_PER_MINUTE_PER_IP,
-        message="Too many reverse-geocoding requests. Please try again shortly.",
-    )
-    if limited:
-        return limited
     def operation():
+        limited = ip_rate_limit(
+            "reverse", limit=REVERSE_GEOCODE_LIMIT_PER_MINUTE_PER_IP,
+            message="Too many reverse-geocoding requests. Please try again shortly.",
+        )
+        if limited:
+            return limited
         request = validate_reverse_geocode_request(kwargs)
         return ok("Location resolved successfully.", data=MapsService().reverse(request))
 
