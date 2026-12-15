@@ -184,3 +184,36 @@ The automated tests cover monitored database state, unavailable observations,
 worker registry disappearance, and synthetic alert evaluation. Live process
 termination, network outage, actual alert routing and load/capacity testing are
 separate operational acceptance steps, not claims of completed tests.
+
+### Backup evidence in HTTP metrics
+
+The general and backup-readiness metrics endpoints read a small site-local
+snapshot; neither invokes full backup verification. The full validator remains
+unchanged. Run the following from the intended bench as its service account,
+**outside the HTTP request path**, after the existing verification workflow:
+
+```bash
+bench --site YOUR_SITE execute aos.utils.backup_metrics_snapshot.refresh_backup_metrics_snapshot
+```
+
+Commission a separately bounded, nonoverlapping refresh job on the intended
+host/site; this source change does not install a timer or authorize production
+changes. Choose the interval around existing verification and backup cadence;
+refresh following backup/offsite/rehearsal evidence changes. The snapshot is
+private, site-local, atomically replaced, and contains only status flags, ages
+and deadlines. Maximum snapshot age is 26 hours; underlying backup/offsite/
+restore evidence deadlines still expire independently. Missing, stale, invalid
+or unavailable snapshots are unhealthy, with unknown ages exported as `NaN`.
+`aos_backup_snapshot_ready` indicates a readable fresh snapshot, not successful
+backup verification; check `aos_backup_readiness` and existing status gauges.
+A failed refresh must alert operators; interruption may leave previous evidence
+valid until its deadline. The snapshot records historical verification, not
+continuous integrity or the current identity of a changed artifact.
+
+Proxied and production scrapes require a configured `AOS_METRICS_TOKEN`; a
+configured token never falls back to loopback identity. Only a direct local
+nonproduction request without forwarding metadata can use explicitly enabled
+`AOS_METRICS_ALLOW_LOOPBACK=true` when no token exists. The default is disabled.
+Do not enable this fallback behind a proxy that strips all forwarding metadata.
+Commission the bearer secret privately before activating this release wherever
+scrapes traverse a reverse proxy. Never expose token values in command output.

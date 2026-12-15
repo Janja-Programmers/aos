@@ -679,9 +679,9 @@ def _safe_dependency_metrics(lines: list[str]) -> None:
 
 def _safe_backup_metrics(lines: list[str]) -> None:
 	try:
-		from aos.utils.backup_readiness import validate_backup_readiness
+		from aos.utils.backup_metrics_snapshot import load_backup_metrics_snapshot
 
-		report = validate_backup_readiness()
+		report = load_backup_metrics_snapshot()
 		checks = {str(item.get("name")): item for item in report.get("checks") or []}
 	except Exception:
 		report, checks = {"ready": False}, {}
@@ -691,15 +691,22 @@ def _safe_backup_metrics(lines: list[str]) -> None:
 	rehearsal = checks.get("restore_rehearsal", {})
 	latest_details = latest.get("details") or {}
 	rehearsal_details = rehearsal.get("details") or {}
-	backup_age_hours = float(latest_details.get("latest_backup_age_hours") or 0)
-	rehearsal_age_days = float(rehearsal_details.get("restore_rehearsal_age_days") or 0)
+	backup_age_hours = latest_details.get("latest_backup_age_hours")
+	rehearsal_age_days = rehearsal_details.get("restore_rehearsal_age_days")
+	snapshot_age = report.get("snapshot_age_seconds")
 	lines += [
+		"# HELP aos_backup_snapshot_ready Fresh bounded backup verification snapshot available.",
+		"# TYPE aos_backup_snapshot_ready gauge",
+		_line("aos_backup_snapshot_ready", int(report.get("snapshot_ready") is True)),
+		"# HELP aos_backup_snapshot_age_seconds Age of the backup verification snapshot.",
+		"# TYPE aos_backup_snapshot_age_seconds gauge",
+		_line("aos_backup_snapshot_age_seconds", snapshot_age if snapshot_age is not None else "NaN"),
 		"# HELP aos_backup_readiness Backup readiness gate.",
 		"# TYPE aos_backup_readiness gauge",
 		_line("aos_backup_readiness", int(bool(report.get("ready")))),
 		"# HELP aos_backup_age_seconds Age of latest verified backup.",
 		"# TYPE aos_backup_age_seconds gauge",
-		_line("aos_backup_age_seconds", max(0, backup_age_hours * 3600)),
+		_line("aos_backup_age_seconds", max(0, backup_age_hours * 3600) if backup_age_hours is not None else "NaN"),
 		"# HELP aos_backup_verification_status Latest backup verification status.",
 		"# TYPE aos_backup_verification_status gauge",
 		_line("aos_backup_verification_status", _check_status_value(latest.get("status"))),
@@ -714,7 +721,7 @@ def _safe_backup_metrics(lines: list[str]) -> None:
 		_line("aos_restore_rehearsal_status", _check_status_value(rehearsal.get("status"))),
 		"# HELP aos_restore_rehearsal_age_seconds Age of latest full restore rehearsal.",
 		"# TYPE aos_restore_rehearsal_age_seconds gauge",
-		_line("aos_restore_rehearsal_age_seconds", max(0, rehearsal_age_days * 86400)),
+		_line("aos_restore_rehearsal_age_seconds", max(0, rehearsal_age_days * 86400) if rehearsal_age_days is not None else "NaN"),
 	]
 
 
@@ -859,21 +866,30 @@ def render_backup_metrics() -> str:
 
 
 def metrics_access_allowed() -> bool:
+	"""Bearer for proxied/production scrapes; explicit direct-local development opt-in."""
 	token = str(os.getenv("AOS_METRICS_TOKEN", "") or "").strip()
 	try:
 		authorization = str(frappe.get_request_header("Authorization") or "")
-		supplied = (
-			authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else ""
-		)
-		remote = str(getattr(frappe.local, "request_ip", "") or "")
-	except Exception:
-		supplied, remote = "", ""
-	if token and supplied and hmac.compare_digest(token, supplied):
+		if token:
+			supplied = authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else ""
+			return bool(supplied) and hmac.compare_digest(token.encode("utf-8"), supplied.encode("utf-8"))
+		allow_loopback = str(os.getenv("AOS_METRICS_ALLOW_LOOPBACK", "false")).lower() in {
+			"1", "true", "yes", "on",
+		}
+		if not allow_loopback or _production() or authorization:
+			return False
+		request = frappe.local.request
+		peer = request.environ.get("REMOTE_ADDR")
+		if peer not in {"127.0.0.1", "::1"} or request.remote_addr != peer:
+			return False
+		# Never use Frappe's forwarded request_ip for authorization. Do not
+		# permit loopback fallback on requests carrying proxy metadata.
+		if "werkzeug.proxy_fix.orig" in request.environ:
+			return False
+		for name in request.headers.keys():
+			name = name.lower()
+			if name == "forwarded" or name == "x-real-ip" or name.startswith("x-forwarded-"):
+				return False
 		return True
-	allow_loopback = str(os.getenv("AOS_METRICS_ALLOW_LOOPBACK", "true")).lower() in {
-		"1",
-		"true",
-		"yes",
-		"on",
-	}
-	return allow_loopback and remote in {"127.0.0.1", "::1", "localhost"}
+	except Exception:
+		return False

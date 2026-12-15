@@ -243,6 +243,17 @@ def _list_backup_dirs(backup_root: str) -> list[Path]:
 		return []
 
 
+def _exact_age_seconds(created_at: datetime | None, now: datetime) -> float | None:
+	"""Unrounded evidence age for monitoring; future timestamps are invalid."""
+	if created_at is None:
+		return None
+	try:
+		age = (now.astimezone(UTC) - created_at.astimezone(UTC)).total_seconds()
+		return age if age >= 0 else None
+	except Exception:
+		return None
+
+
 def _age_hours(created_at: datetime | None, now: datetime) -> int | None:
 	if created_at is None:
 		return None
@@ -665,6 +676,7 @@ def _offsite_backup_check(
 			"missing_keys": _safe_keys(missing),
 			"sync_marker_present": marker_path.exists(),
 			"sync_marker_age_hours": marker_age_hours,
+			"sync_marker_age_seconds": _exact_age_seconds(marker_time, now),
 			"max_sync_age_hours": max_sync_age_hours,
 			"latest_backup": latest_backup,
 			"marker_backup_matches_latest": marker_backup_matches_latest,
@@ -736,6 +748,7 @@ def _latest_backup_check(
 			"latest_backup": str(record["id"]),
 			"artifact_kind": kind,
 			"latest_backup_age_hours": age,
+			"latest_backup_age_seconds": _exact_age_seconds(created_at, now),
 			"max_backup_age_hours": max_backup_age_hours,
 			"has_database_backup": has_database,
 			"has_public_files_backup": has_public,
@@ -829,6 +842,7 @@ def _restore_rehearsal_check(env: Mapping[str, str], *, now: datetime, max_age_d
 		"details": {
 			"restore_rehearsal_marker_present": True,
 			"restore_rehearsal_age_days": age_days,
+			"restore_rehearsal_age_seconds": _exact_age_seconds(passed_at, now),
 			"max_age_days": max_age_days,
 			"latest_backup": latest_backup,
 			"marker_backup_matches_latest": bool(latest_backup and marker_backup == latest_backup),
