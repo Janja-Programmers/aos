@@ -9,6 +9,8 @@ from typing import Any
 
 import frappe
 
+from .observability import record
+
 _CACHE_VERSION = "v4"
 _MAX_CACHE_VALUE_BYTES = 1_500_000
 
@@ -53,20 +55,30 @@ def get_cached_json(key: str, *, expected_type: type) -> Any | None:
     """Treat invalid or unavailable cache data as a miss, not a public error."""
     try:
         cached = frappe.cache().get_value(str(key)[:256])
-        # The writer stores JSON text only. Native Python containers bypass the
-        # encoded-size and JSON validity checks and are not accepted.
+    except Exception:
+        record("cache.transport", "unavailable")
+        return None
+    if cached is None:
+        record("cache.transport", "miss")
+        return None
+    try:
+        # Only bounded, strict JSON text written by this cache is accepted.
         if isinstance(cached, bytes):
             if len(cached) > _MAX_CACHE_VALUE_BYTES:
-                return None
+                raise ValueError("Oversized cache value")
             cached = cached.decode("utf-8")
         if not isinstance(cached, str) or len(cached) > _MAX_CACHE_VALUE_BYTES:
-            return None
+            raise ValueError("Invalid cache value")
         if len(cached.encode("utf-8")) > _MAX_CACHE_VALUE_BYTES:
-            return None
+            raise ValueError("Oversized cache value")
         decoded = json.loads(cached, parse_constant=_reject_constant, parse_float=_finite_float, object_pairs_hook=_unique_object)
+        if type(decoded) is not expected_type:
+            raise ValueError("Invalid cache type")
     except Exception:
+        record("cache.transport", "invalid")
         return None
-    return decoded if type(decoded) is expected_type else None
+    record("cache.transport", "decoded")
+    return decoded
 
 
 def set_cached_json(key: str, payload: Any, *, ttl_seconds: int) -> None:
@@ -79,11 +91,18 @@ def set_cached_json(key: str, payload: Any, *, ttl_seconds: int) -> None:
             allow_nan=False,
         )
         if len(encoded.encode("utf-8")) > _MAX_CACHE_VALUE_BYTES:
+            record("cache.write", "skipped")
             return
+    except Exception:
+        record("cache.write", "skipped")
+        return
+    try:
         frappe.cache().set_value(
             str(key)[:256],
             encoded,
             expires_in_sec=max(1, int(ttl_seconds)),
         )
     except Exception:
-        pass
+        record("cache.write", "unavailable")
+    else:
+        record("cache.write", "stored")

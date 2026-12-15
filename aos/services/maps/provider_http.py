@@ -9,6 +9,9 @@ from typing import Any
 import requests
 from urllib3.util import Timeout
 
+from .errors import MapsNotFoundError
+from .observability import record
+
 MAX_GEOCODER_BYTES = 2 * 1024 * 1024
 MAX_ROUTING_BYTES = 16 * 1024 * 1024
 GEOCODING_BUDGET_SECONDS = 20
@@ -78,6 +81,7 @@ def request_json(
     read_seconds: float,
     parent_deadline: ProviderDeadline | None = None,
     retry_get: bool = False,
+    provider: str = "unknown",
 ) -> Any:
     """Execute a bounded provider request; only opted-in safe GETs may retry once.
 
@@ -85,33 +89,53 @@ def request_json(
     individual blocking reads are not preempted by the cooperative clock. The
     caller's worker/proxy timeout remains an independent operational backstop.
     """
+    start = time.perf_counter()
+    outcome = "failure"
+    retried = False
     deadline = ProviderDeadline(connect_seconds + read_seconds, parent=parent_deadline)
-    for attempt in range(2 if retry_get else 1):
-        remaining = deadline.check(error_type)
-        timeout = Timeout(total=remaining, connect=min(connect_seconds, remaining),
-                          read=min(read_seconds, remaining))
-        received_response = False
-        can_retry = retry_get and attempt == 0
-        try:
-            with send(timeout) as response:
-                received_response = True
-                deadline.check(error_type)
-                retry_status = (can_retry and response.status_code in _RETRY_STATUSES
-                                and "Retry-After" not in response.headers
-                                and deadline.remaining() > _RETRY_DELAY_SECONDS)
+    try:
+        for attempt in range(2 if retry_get else 1):
+            remaining = deadline.check(error_type)
+            timeout = Timeout(total=remaining, connect=min(connect_seconds, remaining),
+                              read=min(read_seconds, remaining))
+            outcome = "failure"
+            received_response = False
+            can_retry = retry_get and attempt == 0
+            try:
+                if attempt:
+                    retried = True
+                with send(timeout) as response:
+                    received_response = True
+                    deadline.check(error_type)
+                    retry_status = (can_retry and response.status_code in _RETRY_STATUSES
+                                    and "Retry-After" not in response.headers
+                                    and deadline.remaining() > _RETRY_DELAY_SECONDS)
+                    if not retry_status:
+                        result = decode(response, deadline)
+                    # Close retryable error responses without downloading their bodies.
                 if not retry_status:
-                    result = decode(response, deadline)
-                # Close retryable error responses without downloading their bodies.
-            if not retry_status:
-                deadline.check(error_type)
-                return result
-        except (requests.ConnectTimeout, requests.ReadTimeout):
-            # Do not replay a partly consumed response or retry TLS/other errors.
-            if not can_retry or received_response or deadline.remaining() <= _RETRY_DELAY_SECONDS:
-                raise error_type("The map provider timed out.") from None
-        except requests.RequestException:
-            raise error_type("The map provider is unavailable.") from None
-        if deadline.check(error_type) <= _RETRY_DELAY_SECONDS:
-            raise error_type("The map provider operation exceeded its time budget.")
-        time.sleep(_RETRY_DELAY_SECONDS)
-    raise error_type("The map provider is unavailable.")
+                    deadline.check(error_type)
+                    outcome = "success"
+                    return result
+            except (requests.ConnectTimeout, requests.ReadTimeout):
+                outcome = "timeout"
+                # Do not replay a partly consumed response or retry TLS/other errors.
+                if not can_retry or received_response or deadline.remaining() <= _RETRY_DELAY_SECONDS:
+                    raise error_type("The map provider timed out.") from None
+            except requests.RequestException:
+                outcome = "failure"
+                raise error_type("The map provider is unavailable.") from None
+            if deadline.check(error_type) <= _RETRY_DELAY_SECONDS:
+                raise error_type("The map provider operation exceeded its time budget.")
+            time.sleep(_RETRY_DELAY_SECONDS)
+        raise error_type("The map provider is unavailable.")
+    except MapsNotFoundError:
+        outcome = "not_found"
+        raise
+    finally:
+        if outcome not in {"success", "not_found"} and deadline.remaining() <= 0:
+            outcome = "deadline"
+        elapsed = time.perf_counter() - start
+        record("provider." + provider, outcome, elapsed=elapsed)
+        if retried and provider == "photon":
+            record("provider.photon.retry", "started")

@@ -7,6 +7,7 @@ IDs, request paths, bodies, URLs, filenames, and secrets are never labels.
 from __future__ import annotations
 
 import hmac
+import math
 import os
 import shutil
 import time
@@ -51,6 +52,7 @@ _REDIS_KEYS = {
 	"account_events": f"{_METRIC_PREFIX}:accounts:events",
 	"catalog_events": f"{_METRIC_PREFIX}:catalog:events",
 	"call_events": f"{_METRIC_PREFIX}:calls:events",
+	"maps_events": f"{_METRIC_PREFIX}:maps:events",
 }
 
 
@@ -355,6 +357,34 @@ def _safe_media_metrics(lines: list[str]) -> None:
 			f"{float(raw_sums.get(event_name, 0.0)):.6f}", labels,
 		))
 		lines.append(_line("aos_media_operation_duration_seconds_count", int(count), labels))
+
+
+def _safe_maps_metrics(lines: list[str]) -> None:
+    from aos.services.maps.observability import valid_metric_field
+
+    lines.extend([
+        "# HELP aos_maps_events_total Bounded Maps cache, retry, fallback and admission events.",
+        "# TYPE aos_maps_events_total counter",
+        "# HELP aos_maps_latency_band_total Maps implementation and HTTP transport completions in exclusive latency bands.",
+        "# TYPE aos_maps_latency_band_total counter",
+    ])
+    try:
+        raw = _read_metric_hash(_redis_cache(), _REDIS_KEYS["maps_events"])
+    except Exception:
+        return
+    for key, value in sorted(raw.items()):
+        parts = key.split("|")
+        if len(parts) != 3 or not valid_metric_field(*parts):
+            continue
+        if not math.isfinite(value) or value < 0 or value != int(value):
+            continue
+        event, outcome, band = parts
+        labels = {"event": event, "outcome": outcome}
+        metric = "aos_maps_events_total"
+        if band != "none":
+            metric = "aos_maps_latency_band_total"
+            labels["band"] = band
+        lines.append(_line(metric, int(value), labels))
 
 
 def _surface() -> str:
@@ -801,6 +831,7 @@ def render_metrics() -> str:
 	_safe_account_metrics(lines)
 	_safe_catalog_metrics(lines)
 	_safe_call_metrics(lines)
+	_safe_maps_metrics(lines)
 	try:
 		free = shutil.disk_usage(os.getenv("AOS_DISK_METRICS_PATH", "/")).free
 	except Exception:

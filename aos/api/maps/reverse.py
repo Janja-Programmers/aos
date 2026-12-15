@@ -5,12 +5,14 @@ from __future__ import annotations
 from aos.services.maps.rate_limits import ip_rate_limit
 from aos.api.shared.responses import ok
 from aos.services.maps.api import run_maps_api
+from aos.services.maps.observability import observe_api
 from aos.services.maps.service import MapsService
 from aos.services.maps.validation import validate_reverse_geocode_request
 
 from .constants import REVERSE_GEOCODE_LIMIT_PER_MINUTE_PER_IP
 
 
+@observe_api("reverse")
 def reverse_geocode_impl(**kwargs):
     def operation():
         limited = ip_rate_limit(

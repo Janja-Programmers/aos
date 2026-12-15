@@ -6,6 +6,7 @@ from typing import Any
 
 import frappe
 
+from aos.services.maps.observability import maps_log
 from aos.services.maps.provider_http import ProviderDeadline, ProviderSession, read_json, request_json
 from aos.services.maps.internal_url import (
 	InvalidInternalMapsURL,
@@ -97,17 +98,14 @@ class PhotonClient:
 		return request_json(
 			lambda timeout: self._session.get(url, params=params, allow_redirects=False, stream=True, timeout=timeout),
 			decode, error_type=PhotonClientError, connect_seconds=MAP_SERVICE_CONNECT_TIMEOUT_SECONDS,
-			read_seconds=PHOTON_REQUEST_TIMEOUT_SECONDS, parent_deadline=self._deadline, retry_get=True,
+			read_seconds=PHOTON_REQUEST_TIMEOUT_SECONDS, parent_deadline=self._deadline, retry_get=True, provider="photon",
 		)
 
 
 	@staticmethod
 	def _log_service_error(*, operation: str, status_code: int) -> None:
 		# Provider payloads may contain addresses/coordinates; never log them.
-		frappe.log_error(
-			message=f"Operation: {operation}\nStatus code: {status_code}",
-			title="AOS Photon Service Error",
-		)
+		maps_log("maps.provider.error", provider="photon", operation=operation, outcome="failure", status=status_code)
 
 
 def get_photon_client(*, deadline: ProviderDeadline | None = None) -> PhotonClient:
