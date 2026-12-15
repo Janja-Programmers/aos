@@ -19,8 +19,11 @@ _SAFE_KEY_RE = re.compile(r"[^a-zA-Z0-9:_-]+")
 
 _WINDOW_SCRIPT = """
 local current = redis.call('INCR', KEYS[1])
-if current == 1 then
+if current == 1 or redis.call('TTL', KEYS[1]) == -1 then
   redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+if current < 1 then
+  return redis.error_reply('Invalid rate-limit counter')
 end
 return current
 """

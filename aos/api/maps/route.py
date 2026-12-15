@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from aos.api.shared.auth import require_login
-from aos.api.shared.rate_limit import rate_limit, rate_limit_key, request_ip
+from aos.services.maps.rate_limits import ip_rate_limit, user_rate_limit
 from aos.api.shared.responses import ok
 from aos.services.maps.api import run_maps_api
 from aos.services.maps.service import MapsService
@@ -19,16 +19,17 @@ def calculate_route_impl(**kwargs):
     user, error = require_login()
     if error:
         return error
-    limited = _route_rate_limit(
-        user=user,
-        operation="calculate_route",
-        user_limit=GET_ROUTE_LIMIT_PER_MINUTE_PER_USER,
-        ip_limit=GET_ROUTE_LIMIT_PER_MINUTE_PER_IP,
-        message="Too many route requests. Please try again shortly.",
-    )
-    if limited:
-        return limited
+
     def operation():
+        limited = _route_rate_limit(
+            user=user,
+            operation="calculate_route",
+            user_limit=GET_ROUTE_LIMIT_PER_MINUTE_PER_USER,
+            ip_limit=GET_ROUTE_LIMIT_PER_MINUTE_PER_IP,
+            message="Too many route requests. Please try again shortly.",
+        )
+        if limited:
+            return limited
         request = validate_route_request(kwargs)
         return ok("Route fetched successfully.", data=MapsService().route(request))
 
@@ -41,17 +42,15 @@ def calculate_route_impl(**kwargs):
 
 
 def _route_rate_limit(*, user: str, operation: str, user_limit: int, ip_limit: int, message: str):
-    limited = rate_limit(
-        key=rate_limit_key("maps", operation, user),
-        ttl_seconds=60,
+    limited = user_rate_limit(
+        operation, user=user,
         limit=user_limit,
         message=message,
     )
     if limited:
         return limited
-    return rate_limit(
-        key=f"aos:maps:{operation}:ip:{request_ip()}",
-        ttl_seconds=60,
+    return ip_rate_limit(
+        operation,
         limit=ip_limit,
         message=message,
     )

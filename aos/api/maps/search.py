@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aos.api.shared.rate_limit import rate_limit, request_ip
+from aos.services.maps.rate_limits import ip_rate_limit
 from aos.api.shared.responses import ok
 from aos.services.maps.api import run_maps_api
 from aos.services.maps.service import MapsService
@@ -12,15 +12,13 @@ from .constants import SEARCH_PLACES_LIMIT_PER_MINUTE_PER_IP
 
 
 def search_places_impl(**kwargs):
-    limited = rate_limit(
-        key=f"aos:maps:search:ip:{request_ip()}",
-        ttl_seconds=60,
-        limit=SEARCH_PLACES_LIMIT_PER_MINUTE_PER_IP,
-        message="Too many place-search requests. Please try again shortly.",
-    )
-    if limited:
-        return limited
     def operation():
+        limited = ip_rate_limit(
+            "search", limit=SEARCH_PLACES_LIMIT_PER_MINUTE_PER_IP,
+            message="Too many place-search requests. Please try again shortly.",
+        )
+        if limited:
+            return limited
         request = validate_search_request(kwargs)
         return ok("Places fetched successfully.", data=MapsService().search(request))
 
