@@ -20,7 +20,7 @@ from .errors import MapsDependencyError, MapsNotFoundError
 from .geocoding import coordinate_place, normalize_place, ranked_places
 from .observability import maps_log
 from .providers import geocoder_order, geocoder_revision, motorcycle_routing_enabled, routing_enabled, routing_revision
-from .routing import serialize_routes
+from .routing import serialize_routes, valid_cached_routes
 
 
 class MapsService:
@@ -90,9 +90,9 @@ class MapsService:
             raise MapsDependencyError("The routing service is disabled.")
         if request["travel_mode"] == "motorcycle" and not motorcycle_routing_enabled():
             raise MapsDependencyError("Motorcycle routing is not enabled.", code="MAP_TRAVEL_MODE_UNAVAILABLE")
-        key = maps_cache_key("route-v2", {"request": request, "revision": routing_revision()})
+        key = maps_cache_key("route-v3", {"request": request, "revision": routing_revision()})
         cached = get_cached_json(key, expected_type=dict)
-        if cached is not None:
+        if valid_cached_routes(cached, request):
             maps_log("maps.route", outcome="cache_hit", cached=True)
             return {**cached, "cached": True}
         client = get_valhalla_client()

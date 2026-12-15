@@ -198,7 +198,7 @@ def _route(trip: Any, request: dict) -> dict:
     geometry = _encode_shape(all_points)
     summary = _object(trip.get("summary"))
     result = {**_summary(summary, scale), "road_features": {key: _flag(summary.get("has_" + key)) for key in ("toll", "highway", "ferry")}, "geometry": {"format": ROUTE_SHAPE_FORMAT, "value": geometry}, "legs": result_legs, "language": _text(trip.get("language"), 30), "traffic": {"available": False}}
-    result["id"] = hashlib.sha256(json.dumps({"geometry": geometry, "mode": request["travel_mode"]}, sort_keys=True).encode()).hexdigest()
+    result["id"] = _route_id(geometry, request["travel_mode"])
     return result
 
 
@@ -217,3 +217,143 @@ def serialize_routes(raw: dict, request: dict) -> dict:
             routes.append(alternative)
             seen.add(alternative["id"])
     return {"travel_mode": request["travel_mode"], "routes": routes, "recommended_route_id": primary["id"], "alternatives_requested": request["alternatives"], "locations": request["locations"], "preferences": request["preferences"], "preference_semantics": "best_effort"}
+
+
+def _route_id(geometry: str, mode: str) -> str:
+    return hashlib.sha256(json.dumps({"geometry": geometry, "mode": mode}, sort_keys=True).encode()).hexdigest()
+
+
+def _cache_keys(value: Any, fields: set[str]) -> bool:
+    return type(value) is dict and value.keys() == fields
+
+
+def _cache_int(value: Any, maximum: int, minimum: int = 0) -> bool:
+    return type(value) is int and minimum <= value <= maximum
+
+
+def _cache_text(value: Any, limit: int, *, nullable: bool = True) -> bool:
+    if value is None:
+        return nullable
+    return (type(value) is str and 0 < len(value) <= limit and bool(value.strip())
+            and not any(0xD800 <= ord(c) <= 0xDFFF for c in value))
+
+
+def _cache_names(value: Any) -> bool:
+    return (type(value) is list and len(value) <= 10
+            and all(_cache_text(name, 300, nullable=False) for name in value)
+            and len(set(value)) == len(value))
+
+
+def _cache_flags(value: Any, fields: set[str]) -> bool:
+    return _cache_keys(value, fields) and all(v is None or type(v) is bool for v in value.values())
+
+
+_SUMMARY_FIELDS = {"distance_meters", "duration_seconds"}
+_ROUTE_FIELDS = _SUMMARY_FIELDS | {"id", "road_features", "geometry", "legs", "language", "traffic"}
+_LEG_FIELDS = _SUMMARY_FIELDS | {"index", "geometry", "maneuvers"}
+_MANEUVER_FIELDS = _SUMMARY_FIELDS | {"index", "type", "instruction", "begin_shape_index", "end_shape_index",
+    "street_names", "begin_street_names", "voice", "roundabout_exit_count", "sign", "road_features"}
+_SIGN_FIELDS = {"exit_numbers", "exit_branches", "exit_toward", "exit_names"}
+
+
+def _cache_summary(value: dict) -> bool:
+    # Match the maximum admitted by the provider serializer, including miles.
+    return (_cache_int(value["distance_meters"], 160_934_400_000)
+            and _cache_int(value["duration_seconds"], 100_000_000))
+
+
+def _cache_geometry(value: Any) -> list[tuple[int, int]]:
+    if not _cache_keys(value, {"format", "value"}) or value["format"] != ROUTE_SHAPE_FORMAT:
+        raise _bad()
+    return _decode_shape(value["value"])
+
+
+def _cache_maneuver(value: Any, index: int, point_count: int, previous_end: int) -> bool:
+    if not _cache_keys(value, _MANEUVER_FIELDS):
+        return False
+    begin, end = value["begin_shape_index"], value["end_shape_index"]
+    voice, sign, exits = value["voice"], value["sign"], value["roundabout_exit_count"]
+    return (
+        _cache_int(value["index"], index, index) and value["type"] in _MANEUVER_TYPES
+        and _cache_text(value["instruction"], 1000, nullable=False) and _cache_summary(value)
+        and _cache_int(begin, point_count - 1, previous_end) and _cache_int(end, point_count - 1, begin)
+        and _cache_names(value["street_names"]) and _cache_names(value["begin_street_names"])
+        and _cache_keys(voice, {"alert", "before", "after"}) and all(_cache_text(v, 1000) for v in voice.values())
+        and (exits is None or _cache_int(exits, 255, 1))
+        and (sign is None or (_cache_keys(sign, _SIGN_FIELDS) and all(_cache_names(v) for v in sign.values()) and any(sign.values())))
+        and _cache_flags(value["road_features"], {"toll", "highway", "ferry", "rough"})
+    )
+
+
+def _cache_route(value: Any, request: dict) -> bool:
+    if not _cache_keys(value, _ROUTE_FIELDS) or not _cache_summary(value):
+        return False
+    if (not _cache_text(value["language"], 30) or not _cache_flags(value["road_features"], {"toll", "highway", "ferry"})
+            or not _cache_keys(value["traffic"], {"available"}) or value["traffic"]["available"] is not False):
+        return False
+    legs = value["legs"]
+    if type(legs) is not list or len(legs) != sum(p["kind"] == "stop" for p in request["locations"]) - 1:
+        return False
+    all_points = []
+    count = 0
+    for index, leg in enumerate(legs):
+        if not _cache_keys(leg, _LEG_FIELDS) or not _cache_int(leg["index"], index, index) or not _cache_summary(leg):
+            return False
+        points = _cache_geometry(leg["geometry"])
+        if all_points and all_points[-1] != points[0]:
+            return False
+        all_points.extend(points[1:] if all_points else points)
+        maneuvers = leg["maneuvers"]
+        if type(maneuvers) is not list or not maneuvers:
+            return False
+        count += len(maneuvers)
+        if count > _MAX_MANEUVERS or len(all_points) > _MAX_POINTS:
+            return False
+        previous_end = 0
+        for i, maneuver in enumerate(maneuvers):
+            if not _cache_maneuver(maneuver, i, len(points), previous_end):
+                return False
+            previous_end = maneuver["end_shape_index"]
+    geometry = value["geometry"]
+    # The serializer joins legs and emits canonical polyline6 at route level.
+    return (_cache_keys(geometry, {"format", "value"}) and geometry["format"] == ROUTE_SHAPE_FORMAT
+            and type(geometry["value"]) is str and len(geometry["value"]) <= _MAX_SHAPE_BYTES
+            and geometry["value"] == _encode_shape(all_points)
+            and value["id"] == _route_id(geometry["value"], request["travel_mode"]))
+
+
+def valid_cached_routes(value: Any, request: dict) -> bool:
+    """Admit only canonical route results matching the validated request.
+
+    This validates structural correspondence, not whether the provider snapped
+    to the correct road or returned optimal routing. Provider-resolved language
+    and independently rounded summary totals need not match exactly.
+    """
+    if not _cache_keys(value, {"travel_mode", "routes", "recommended_route_id", "alternatives_requested",
+                                "locations", "preferences", "preference_semantics"}):
+        return False
+    if (value["travel_mode"] != request["travel_mode"] or value["preference_semantics"] != "best_effort"
+            or not _cache_int(value["alternatives_requested"], request["alternatives"], request["alternatives"])):
+        return False
+    locations, preferences = value["locations"], value["preferences"]
+    if type(locations) is not list or len(locations) != len(request["locations"]):
+        return False
+    for point, expected in zip(locations, request["locations"]):
+        if (not _cache_keys(point, {"latitude", "longitude", "kind"})
+                or any(type(point[k]) not in (int, float) for k in ("latitude", "longitude")) or point != expected):
+            return False
+    if (not _cache_keys(preferences, set(_PREFERENCES)) or any(type(v) is not bool for v in preferences.values())
+            or preferences != request["preferences"]):
+        return False
+    routes = value["routes"]
+    if type(routes) is not list or not 1 <= len(routes) <= 1 + request["alternatives"]:
+        return False
+    seen = set()
+    try:
+        for route in routes:
+            if not _cache_route(route, request) or route["id"] in seen:
+                return False
+            seen.add(route["id"])
+    except MapsDependencyError:
+        return False
+    return value["recommended_route_id"] == routes[0]["id"]
