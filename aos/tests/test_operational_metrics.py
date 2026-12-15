@@ -107,6 +107,8 @@ class TestOperationalMetrics(FrappeTestCase):
 			"aos_unhandled_exceptions_total",
 			"aos_rate_limit_rejections_total",
 			"aos_catalog_events_total",
+			"aos_maps_events_total",
+			"aos_maps_latency_band_total",
 			"aos_background_jobs_created_total",
 			"aos_background_jobs_dispatched_total",
 			"aos_background_jobs_completed_total",
@@ -159,7 +161,9 @@ class TestOperationalMetrics(FrappeTestCase):
 			label_block = line.split("{", 1)[1].split("}", 1)[0]
 			for pair in label_block.split(","):
 				name, value = pair.split("=", 1)
-				if name == "purpose":
+				if name == "band":
+					self.assertTrue(line.startswith("aos_maps_latency_band_total{"))
+				elif name == "purpose":
 					self.assertIn(line.split("{", 1)[0], {"aos_media_events_total", "aos_media_bytes_total"})
 					self.assertIn(value.strip('"'), metrics._ALLOWED_MEDIA_PURPOSES)
 				else:

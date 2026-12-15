@@ -14,6 +14,7 @@ from redis.exceptions import RedisError
 from aos.api.shared.rate_limit import rate_limit
 
 from .errors import MapsDependencyError
+from .observability import record
 
 _TRUSTED_PROXY_KEY = "maps_trusted_proxy_cidrs"
 _WINDOW_SECONDS = 60
@@ -82,15 +83,24 @@ def _enforce(operation: str, dimension: str, identity: str, *, limit: int, messa
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     key = f"aos:maps:rl:v2:{operation}:{dimension}:{digest}"
     try:
-        return rate_limit(key=key, ttl_seconds=_WINDOW_SECONDS, limit=limit, message=message)
+        result = rate_limit(key=key, ttl_seconds=_WINDOW_SECONDS, limit=limit, message=message)
     except (RedisError, OSError, RuntimeError, TypeError, ValueError, OverflowError):
         # Fail closed: no process-local fallback and no provider/cache access
         # if the distributed admission decision cannot be established.
+        record(f"admission.{operation}", "unavailable")
         raise MapsDependencyError("Maps request limiting is temporarily unavailable.") from None
+    if result is not None:
+        record(f"admission.{operation}", "rejected")
+    return result
 
 
 def ip_rate_limit(operation: str, *, limit: int, message: str):
-    return _enforce(operation, "ip", client_bucket(), limit=limit, message=message)
+    try:
+        identity = client_bucket()
+    except MapsDependencyError:
+        record(f"admission.{operation}", "unavailable")
+        raise
+    return _enforce(operation, "ip", identity, limit=limit, message=message)
 
 
 def user_rate_limit(operation: str, *, user: str, limit: int, message: str):

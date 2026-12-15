@@ -6,6 +6,7 @@ from aos.api.shared.auth import require_login
 from aos.services.maps.rate_limits import ip_rate_limit, user_rate_limit
 from aos.api.shared.responses import ok
 from aos.services.maps.api import run_maps_api
+from aos.services.maps.observability import observe_api
 from aos.services.maps.service import MapsService
 from aos.services.maps.validation import validate_route_request
 
@@ -15,6 +16,7 @@ from .constants import (
 )
 
 
+@observe_api("route")
 def calculate_route_impl(**kwargs):
     user, error = require_login()
     if error:

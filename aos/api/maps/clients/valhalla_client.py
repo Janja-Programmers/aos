@@ -17,6 +17,7 @@ from aos.services.maps.internal_url import (
     build_internal_maps_url,
     normalize_internal_maps_url,
 )
+from aos.services.maps.observability import maps_log
 from aos.services.maps.provider_http import MAX_ROUTING_BYTES, ProviderDeadline, ProviderSession, read_json, request_json
 from aos.services.maps.routing import build_provider_request, provider_route_not_found
 
@@ -106,7 +107,7 @@ class ValhallaClient:
             ),
             lambda response, deadline: self._decode_response(response=response, operation=operation, deadline=deadline),
             error_type=ValhallaClientError, connect_seconds=MAP_SERVICE_CONNECT_TIMEOUT_SECONDS,
-            read_seconds=VALHALLA_REQUEST_TIMEOUT_SECONDS,
+            read_seconds=VALHALLA_REQUEST_TIMEOUT_SECONDS, provider="valhalla",
         )
 
     def _decode_response(self, *, response: requests.Response, operation: str, deadline: ProviderDeadline) -> Any:
@@ -134,13 +135,7 @@ class ValhallaClient:
         """
 
         # Provider payloads may contain addresses/coordinates; never log them.
-        frappe.log_error(
-            message=(
-                f"Operation: {operation}\n"
-                f"Status code: {status_code}"
-            ),
-            title="AOS Valhalla Service Error",
-        )
+        maps_log("maps.provider.error", provider="valhalla", operation=operation, outcome="failure", status=status_code)
 
 
 def get_valhalla_client() -> ValhallaClient:

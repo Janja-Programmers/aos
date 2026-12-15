@@ -2,10 +2,12 @@
 from aos.services.maps.rate_limits import ip_rate_limit
 from aos.api.shared.responses import ok
 from aos.services.maps.api import run_maps_api
+from aos.services.maps.observability import observe_api
 from aos.services.maps.configuration import map_configuration
 from aos.services.maps.errors import MapsValidationError
 
 
+@observe_api("config")
 def get_map_config_impl(**kwargs):
     def operation():
         limited = ip_rate_limit(

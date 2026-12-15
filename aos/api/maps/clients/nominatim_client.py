@@ -11,6 +11,7 @@ from typing import Any
 
 import frappe
 
+from aos.services.maps.observability import maps_log
 from aos.services.maps.provider_http import ProviderDeadline, ProviderSession, read_json, request_json
 from aos.services.maps.internal_url import (
     InvalidInternalMapsURL,
@@ -231,7 +232,7 @@ class NominatimClient:
         return request_json(
             lambda timeout: self._session.get(url, params=params, allow_redirects=False, stream=True, timeout=timeout),
             decode, error_type=NominatimClientError, connect_seconds=MAP_SERVICE_CONNECT_TIMEOUT_SECONDS,
-            read_seconds=NOMINATIM_REQUEST_TIMEOUT_SECONDS, parent_deadline=self._deadline,
+            read_seconds=NOMINATIM_REQUEST_TIMEOUT_SECONDS, parent_deadline=self._deadline, provider="nominatim",
         )
 
     def _log_service_error(
@@ -246,13 +247,7 @@ class NominatimClient:
         """
 
         # Provider payloads may contain addresses/coordinates; never log them.
-        frappe.log_error(
-            message=(
-                f"Operation: {operation}\n"
-                f"Status code: {status_code}"
-            ),
-            title="AOS Nominatim Service Error",
-        )
+        maps_log("maps.provider.error", provider="nominatim", operation=operation, outcome="failure", status=status_code)
 
 
 def get_nominatim_client(*, deadline: ProviderDeadline | None = None) -> NominatimClient:
