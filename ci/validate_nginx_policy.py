@@ -72,9 +72,7 @@ def main() -> int:
 	access_policy = (root / "infra/nginx/snippets/api-access-log.conf").read_text(encoding="utf-8")
 	directives = re.findall(r"(?m)^\s*access_log\s+([^;]+);", api)
 	expected_log = "/var/log/nginx/aos-api.access.log aos_api_private"
-	server_logs = re.findall(
-		r"(?m)^\s*server_name\s+\$\{AOS_API_DOMAIN\};\s+access_log\s+([^;]+);", api
-	)
+	server_logs = re.findall(r"(?m)^\s*server_name\s+\$\{AOS_API_DOMAIN\};\s+access_log\s+([^;]+);", api)
 	if server_logs != [expected_log, expected_log] or directives != [
 		expected_log,
 		"off",
