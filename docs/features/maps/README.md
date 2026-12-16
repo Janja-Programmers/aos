@@ -37,6 +37,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 |---|---|---|---|
 | `autocomplete_places` | GET | Guest allowed | Client |
 | `calculate_route` | POST | Session required | Client |
+| `navigate_route` | POST | Session required | Client |
 | `get_map_config` | GET | Guest allowed | Client |
 | `reverse_geocode` | GET | Guest allowed | Client |
 | `search_places` | GET | Guest allowed | Client |
@@ -399,7 +400,7 @@ Response `data`: `travel_mode`, `locations`, `alternatives_requested`, `preferen
 
 For runtime acceptance, run the updated `smoke-valhalla-global.py` (add `--motorcycle` before enabling that mode). It exercises the canonical adapter and normalizer, regional routes, preferences, alternatives, stopovers and via points. Fewer alternative routes are legal; inspect representative results before exposing route selection. This does not replace authenticated AOS endpoint and actual frontend navigation acceptance.
 
-Routing is coordinate-only. Consumers resolve private Seller/Chat references under their own authorization policy and send validated coordinates to `calculate_route`. Refreshing a route means another calculation with updated origin and/or destination points; no second routing endpoint exists.
+Routing is coordinate-only. Consumers resolve private Seller/Chat references under their own authorization policy and send validated coordinates to `calculate_route`. The authenticated `navigate_route` POST supports `start`, `progress` and explicit `reroute` actions using one user-scoped, two-hour route plan. Progress is geometric matching against the selected route, with uncertainty, remaining static distance/duration and maneuver guidance; rerouting preserves the client-confirmed next unvisited waypoint and remaining locations. See [Phase 5 navigation contract](../../../infra/maps/PHASE5.md) for exact fields, limits, privacy and acceptance. No GPS history or background tracking is maintained.
 
 Seller-facing API wrappers remain Seller-owned and are not redefined in this Maps pass.
 
@@ -862,10 +863,11 @@ The authoritative field-level contract is in the Maps README and implementation.
 | `search_places` GET | Send text, structured address or bounded category-only discovery and optional filters; no parallel autocomplete request or client distance-only reranking is necessary. |
 | `reverse_geocode` GET | `coordinates` is the requested pin, `place.coordinates` the matched object. Display `place.address.formatted`; never move a selected pin on reverse lookup. |
 | `calculate_route` POST | Authenticated. Use `travel_mode`, `locations`, `alternatives`, `preferences`, `language`; read `routes` and `recommended_route_id`. |
+| `navigate_route` POST | Authenticated. Start the selected route, submit a fix for geometric progress, or explicitly reroute with the next unvisited location index. |
 
 Use `place.category` for icons and `place.address` for structured labels. Valid OSM IDs are stable; null IDs and coordinate-only results are legal. Geographic bounds have explicit antimeridian semantics. Cancel stale search and reverse requests. Honor 429s and avoid retry loops; use bounded transient retry only. Never log exact coordinates or address queries in client telemetry.
 
-For route preview, choose the advertised transport mode, then select a returned route by ID and explicitly start navigation. Alternatives are optional and limited to two-point journeys. Stopovers create legs; via points do not. Do not promise avoidance of tolls/highways/ferries (best-effort). Use meters/seconds and localized client formatting. Decode polyline6 into latitude/longitude and convert to renderer longitude/latitude. Maneuver indices refer to each leg's geometry; semantic types drive icons. Voice fields may be null. Keep route tracking, GPS permissions, camera, recalculated ETA and rerouting on the client. Preserve authentication for routing and existing authorization for shared locations. Traffic, lane guidance and speed limits are not supported. Motorcycle is gated by runtime configuration.
+For route preview, choose the advertised transport mode, then select a returned route by ID and explicitly start navigation. Alternatives are optional and limited to two-point journeys. Stopovers create legs; via points do not. Do not promise avoidance of tolls/highways/ferries (best-effort). Use meters/seconds and localized client formatting. Decode polyline6 into latitude/longitude and convert to renderer longitude/latitude. Maneuver indices refer to each leg's geometry; semantic types drive icons. Voice fields may be null. Keep GPS permissions, location freshness, camera, voice playback, hysteresis, waypoint confirmation, arrival-time formatting and navigation lifecycle on the client. Use the authenticated navigation progress response for static remaining distance/duration and explicit reroute only after repeated reliable off-route evidence. Preserve authentication for routing and existing authorization for shared locations. Traffic, lane guidance and speed limits are not supported. Motorcycle is gated by runtime configuration.
 
 #### Web migration targets (original supplied web archive)
 
