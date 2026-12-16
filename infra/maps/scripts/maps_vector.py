@@ -13,7 +13,7 @@ import math
 import struct
 from pathlib import Path
 
-from maps_release import ReleaseError, inspect_header, read_vector_layers, require
+from maps_release import ReleaseError, file_identity, inspect_header, read_vector_layers, require
 from maps_cartography import MAX_BUILDING_HEIGHT, ROAD_GROUPS, NAME_FIELDS, classify_poi
 
 MAX_BLOCK = 8 * 1024 * 1024
@@ -158,7 +158,46 @@ def building_status(props, geometry):
     return "extrudable"
 
 
-def summarize_mvt(raw):
+def polygon_commands_valid(raw):
+    """Check MVT ring command structure and nonzero signed area; not topology."""
+    commands = iter(tags(raw))
+    x = y = 0
+    exterior = False
+    rings = 0
+    while (move := next(commands, None)) is not None:
+        if move != 9:
+            return False
+        dx, dy = next(commands, None), next(commands, None)
+        if dx is None or dy is None or max(dx, dy) >= 2**32:
+            return False
+        x += (dx >> 1) ^ -(dx & 1)
+        y += (dy >> 1) ^ -(dy & 1)
+        start_x, start_y = x, y
+        line = next(commands, 0)
+        count = line >> 3
+        if line & 7 != 2 or count < 2:
+            return False
+        area = 0
+        for _ in range(count):
+            dx, dy = next(commands, None), next(commands, None)
+            if dx is None or dy is None or max(dx, dy) >= 2**32:
+                return False
+            nx, ny = x + ((dx >> 1) ^ -(dx & 1)), y + ((dy >> 1) ^ -(dy & 1))
+            if (nx, ny) == (x, y):
+                return False
+            area += x * ny - nx * y
+            x, y = nx, ny
+        if (x, y) == (start_x, start_y) or next(commands, None) != 15:
+            return False
+        area += x * start_y - start_x * y
+        if not area or (area < 0 and not exterior):
+            return False
+        exterior = exterior or area > 0
+        rings += 1
+    return rings > 0 and exterior
+
+
+def summarize_mvt(raw, *, building_geometry=False):
     """Report counts, fields, classes and height validity; never return feature IDs/geometry."""
     summary = {}
     for field, wire, layer in protobuf(raw):
@@ -182,8 +221,9 @@ def summarize_mvt(raw):
         named = referenced = classified = polygons = 0
         geometry_counts = {}
         counts = {k: 0 for k in ("extrudable", "hidden_outline", "missing_or_invalid_height", "non_polygon")}
+        valid_rings = invalid_rings = 0
         for feature in features:
-            indices, geometry = [], 0
+            indices, geometry, commands = [], 0, []
             for f, w, value in protobuf(feature):
                 if (f, w) == (2, 2):
                     indices.extend(tags(value))
@@ -191,6 +231,8 @@ def summarize_mvt(raw):
                     indices.append(value)
                 elif (f, w) == (3, 0):
                     geometry = value
+                elif building_geometry and name == "building" and (f, w) == (4, 2):
+                    commands.append(value)
             require(len(indices) % 2 == 0, "Invalid MVT tag pairs")
             props = {}
             for k, v in zip(indices[::2], indices[1::2], strict=True):
@@ -203,7 +245,13 @@ def summarize_mvt(raw):
             classified += name == 'poi' and classify_poi(props) is not None
             polygons += geometry == 3
             if name == "building":
-                counts[building_status(props, geometry)] += 1
+                status = building_status(props, geometry)
+                counts[status] += 1
+                if building_geometry and status == "extrudable":
+                    if commands and polygon_commands_valid(b"".join(commands)):
+                        valid_rings += 1
+                    else:
+                        invalid_rings += 1
             if name == "transportation":
                 cls = props.get("class")
                 if isinstance(cls, str):
@@ -215,6 +263,8 @@ def summarize_mvt(raw):
             record["classified_features"] = classified
         if name == "building":
             record["building_status"] = counts
+            if building_geometry:
+                record["extrusion_geometry"] = {"valid_ring_commands": valid_rings, "invalid_ring_commands": invalid_rings}
         if name == "transportation":
             known = {cls for _, group, *_ in ROAD_GROUPS for cls in group} | {"rail", "transit", "path", "footway", "pedestrian", "steps", "cycleway", "ferry"}
             record["road_classes"] = classes
@@ -248,7 +298,7 @@ class Archive:
     def read_directory(self, offset, length):
         return directory(self.read_block(offset, length, self.internal))
 
-    def sample(self, z, x, y):
+    def sample(self, z, x, y, *, building_geometry=False):
         tid = tile_id(z, x, y)
         require(self.header["min_zoom"] <= z <= self.header["max_zoom"], "Sample zoom outside archive range")
         entries = self.root
@@ -264,7 +314,7 @@ class Archive:
                 start, span = self.sections[6:8]
                 require(offset + length <= span, "Tile outside tile-data section")
                 raw = self.read_block(start + offset, length, self.tile_compression)
-                return {"compressed_bytes": length, "decoded_sha256": hashlib.sha256(raw).hexdigest(), "layers": summarize_mvt(raw)}
+                return {"compressed_bytes": length, "decoded_sha256": hashlib.sha256(raw).hexdigest(), "layers": summarize_mvt(raw, building_geometry=building_geometry)}
             start, span = self.sections[4:6]
             require(offset + length <= span and (offset, length) not in visited, "Invalid leaf directory range or cycle")
             visited.add((offset, length))
@@ -272,13 +322,13 @@ class Archive:
         raise ReleaseError("Vector directory nesting exceeds limit")
 
 
-def inspect_samples(path: Path, samples, *, global_required=True):
+def inspect_samples(path: Path, samples, *, global_required=True, building_geometry=False):
     require(len(samples) <= MAX_SAMPLES and len(set(samples)) == len(samples), "Require at most 32 distinct XYZ samples")
     with path.open("rb") as stream:
         import os
         size = os.fstat(stream.fileno()).st_size
         archive = Archive(stream, size, global_required=global_required)
-        records = [{"xyz": list(xyz), "tile": archive.sample(*xyz)} for xyz in samples]
+        records = [{"xyz": list(xyz), "tile": archive.sample(*xyz, building_geometry=building_geometry)} for xyz in samples]
     return {"scope": "sampled_attributes_only" if samples else "metadata_and_root_only", "archive_bytes": size, "header": archive.header,
             "root_entries": len(archive.root),
             "declared_layers": archive.layers, "samples": records}
@@ -346,4 +396,38 @@ def inspect_global_coverage(path):
             failures.append(f"{city} z{z}: {', '.join(missing)}")
     report.update(scope="global_sampled_coverage", passed=not failures, failures=failures,
                   policy="urban-anchors-v1", continents=sorted({c for c, *_ in GLOBAL_ANCHORS}))
+    return report
+
+
+def inspect_building_coverage(path):
+    """Independent target-host 3D admission evidence, bound to exact archive bytes."""
+    def identity():
+        st = path.stat()
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+    require(path.is_file() and not path.is_symlink(), "Unsafe vector archive")
+    before = identity()
+    plan = [(continent, city, xyz) for continent, city, xyz in global_sample_plan() if xyz[0] == 14]
+    report = inspect_samples(path, [xyz for _, _, xyz in plan], building_geometry=True)
+    failures, hashes = [], set()
+    for record, (continent, city, _) in zip(report["samples"], plan, strict=True):
+        record.update(continent=continent, city=city)
+        tile = record["tile"]
+        if not tile:
+            failures.append(city + ": missing urban tile")
+            continue
+        geometry = tile["layers"].get("building", {}).get("extrusion_geometry", {})
+        if not geometry.get("valid_ring_commands"):
+            failures.append(city + ": no eligible building with valid ring commands")
+        if geometry.get("invalid_ring_commands"):
+            failures.append(city + ": invalid eligible building ring commands")
+        if tile["decoded_sha256"] in hashes:
+            failures.append(city + ": duplicate urban tile payload")
+        hashes.add(tile["decoded_sha256"])
+    if not {"render_height", "render_min_height"} <= set(report["declared_layers"].get("building", [])):
+        failures.append("Missing declared building height fields")
+    checksum, size = file_identity(path)
+    require(identity() == before and size == report["archive_bytes"], "Vector changed during 3D inspection")
+    report.update(scope="sampled_building_height_and_ring_commands", policy="urban-buildings-v1",
+                  passed=not failures, failures=failures, vector_sha256=checksum)
     return report
