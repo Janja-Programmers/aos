@@ -239,6 +239,11 @@ def _trace(raw, request):
         points = _decode_shape(shape)
         if len(points) > MAX_GEOMETRY_POINTS:
             raise _bad()
+        first = {"latitude": points[0][0]/1e6, "longitude": points[0][1]/1e6}
+        last = {"latitude": points[-1][0]/1e6, "longitude": points[-1][1]/1e6}
+        if (distance_meters(first, output[0]["coordinates"]) > 10
+                or distance_meters(last, output[-1]["coordinates"]) > 10):
+            raise _bad()
         geometry = {"format": "polyline6", "value": shape}
     return {"points": output, "matched_count": matched, "continuous": continuous, "geometry": geometry}
 
@@ -253,7 +258,11 @@ def _coverage(raw, request):
         echoed = _coords(item.get("input_lat"), item.get("input_lon"))
         if distance_meters(echoed, original) > 2:
             raise _bad()
-        edges = item.get("edges")
+        if "edges" not in item:
+            raise _bad()
+        edges = item["edges"]
+        if edges is None:
+            edges = []  # Valhalla emits null for points with no correlation.
         if type(edges) is not list or len(edges) > 1000:
             raise _bad()
         distances = []
