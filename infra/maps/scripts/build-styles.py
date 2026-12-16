@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--public-base-url", required=True)
     parser.add_argument("--glyph-dir", type=Path, required=True, help="Verified glyph ranges and provenance")
     parser.add_argument("--terrain-dir", type=Path, help="Optional validated regional terrain package")
-    parser.add_argument("--imagery-dir", type=Path, help="Optional validated regional imagery package")
+    parser.add_argument("--imagery-dir", type=Path, help="Optional validated imagery package or overview/detail collection")
     parser.add_argument("--output", type=Path, required=True, help="New directory (must not exist)")
     args = parser.parse_args()
     doc, styles, files = build_release(args.archive, args.dataset_version, args.public_base_url, args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global")
