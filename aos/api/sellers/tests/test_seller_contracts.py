@@ -64,7 +64,8 @@ class TestSellerContracts(unittest.TestCase):
         self.assertNotIn(" OFFSET ", discovery.upper())
         self.assertIn("limit + 1", discovery)
         self.assertIn("crosses_antimeridian", discovery)
-        self.assertIn("_normalize_longitude", geo)
+        self.assertIn("from aos.services.maps.spatial import radius_bbox", geo)
+        self.assertIn("seller_distance_sql", discovery)
         self.assertIn("MAX_LIST_LIMIT = 50", constants)
         self.assertNotIn("Kenya", discovery + geo)
 

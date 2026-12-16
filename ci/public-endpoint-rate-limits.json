@@ -165,7 +165,7 @@
     "endpoint": "aos.api.v1.ads.__init__.list_ads",
     "access": "guest",
     "policy": "baseline_guest",
-    "rationale": "Covered by the Nginx public API baseline; endpoint-specific application limits may be stricter."
+    "rationale": "Existing public API baseline and 600/minute application IP admission; coordinate-based nearby mode additionally uses a dedicated 60/minute IP limit and bounded radius/pagination."
   },
   {
     "endpoint": "aos.api.v1.ads.__init__.list_my_ad_drafts",

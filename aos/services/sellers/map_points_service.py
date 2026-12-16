@@ -15,6 +15,7 @@ class SellerMapPointsService:
             viewer=viewer,
             maximum_rows=SELLER_MAP_POINTS_MAX_RAW_SELLERS,
         )
+        raw_limit_reached = len(rows) >= SELLER_MAP_POINTS_MAX_RAW_SELLERS
         if request["zoom"] < 14 or len(rows) > SELLER_MAP_POINTS_MAX_ITEMS:
             items = _cluster_rows(rows, request["zoom"])
             response_type = "clusters"
@@ -23,6 +24,7 @@ class SellerMapPointsService:
             displays = get_user_display_map(row.get("user") for row in selected)
             items = [_serialize_pin(row, displays) for row in selected]
             response_type = "pins"
+        truncated = raw_limit_reached or len(items) > SELLER_MAP_POINTS_MAX_ITEMS
         items = items[:SELLER_MAP_POINTS_MAX_ITEMS]
         maps_log("maps.seller_points.listed", count=len(items), status=response_type)
         return {
@@ -30,7 +32,7 @@ class SellerMapPointsService:
             "count": len(items),
             "type": response_type,
             "zoom": request["zoom"],
-            "truncated": len(rows) >= SELLER_MAP_POINTS_MAX_RAW_SELLERS,
+            "truncated": truncated,
             "viewport": {key: request[key] for key in ("north", "south", "east", "west")},
         }
 

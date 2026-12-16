@@ -19,7 +19,7 @@ from .constants import (
     STATUS_ACTIVE,
 )
 from .errors import SellerValidationError
-from .geo import radius_bbox
+from aos.services.maps.spatial import radius_bbox, seller_distance_sql
 from .observability import seller_log
 from .pagination import decode_cursor, encode_cursor, query_fingerprint
 from .serializers import display_map, guest_relationship, serialize_public_list_item
@@ -37,8 +37,6 @@ from .validation import (
     normalize_seller_type,
     normalize_sort,
 )
-
-_EARTH_RADIUS_KM = 6371.0
 
 _SORTS: dict[str, tuple[list[str], list[str], list[str]]] = {
     "recommended": (
@@ -162,8 +160,9 @@ class SellerDiscoveryService:
         distance_select = "NULL AS distance_km"
         if geo:
             conditions.extend([
-                "COALESCE(s.has_location, 0) = 1",
-                "s.latitude IS NOT NULL", "s.longitude IS NOT NULL",
+                "s.has_location = 1",
+                "s.latitude IS NOT NULL", "s.longitude BETWEEN -180 AND 180",
+                "s.country_code REGEXP '^[A-Za-z]{2}$'",
                 "s.latitude BETWEEN %s AND %s",
             ])
             params.extend([geo["south"], geo["north"]])
@@ -307,8 +306,4 @@ class SellerDiscoveryService:
 
     @staticmethod
     def _distance_expression() -> str:
-        return f"""({_EARTH_RADIUS_KM} * 2 * ASIN(SQRT(
-            POWER(SIN(RADIANS(%s - s.latitude) / 2), 2)
-            + COS(RADIANS(%s)) * COS(RADIANS(s.latitude))
-            * POWER(SIN(RADIANS(%s - s.longitude) / 2), 2)
-        ))) AS distance_km"""
+        return seller_distance_sql(latitude_parameter="%s", longitude_parameter="%s") + " AS distance_km"

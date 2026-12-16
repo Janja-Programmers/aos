@@ -7,6 +7,7 @@ import unicodedata
 from typing import Any
 
 from .errors import MapsValidationError
+from .spatial import distance_meters
 from .search_policy import center_for, lexical_score, viewport_contains
 
 _COORDINATES = re.compile(r"^([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))\s*,\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
@@ -183,14 +184,6 @@ def coordinate_place(point: dict) -> dict:
 
 def folded(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
-
-
-def distance_meters(a: dict, b: dict) -> float:
-    la, lb = map(math.radians, (a["latitude"], b["latitude"]))
-    dlat = lb - la
-    dlon = math.radians(b["longitude"] - a["longitude"])
-    h = math.sin(dlat / 2)**2 + math.cos(la) * math.cos(lb) * math.sin(dlon / 2)**2
-    return 12_742_000 * math.asin(math.sqrt(min(1, max(0, h))))
 
 
 def place_matches_request(place: dict, request: dict) -> bool:

@@ -1,8 +1,9 @@
 """Provider-neutral geographic search policy; no network or framework dependency."""
 from __future__ import annotations
 
-import math
 import unicodedata
+
+from .spatial import radius_bbox
 
 # Representative discovery queries, not an exhaustive POI inventory.
 CATEGORY_QUERIES = {
@@ -87,19 +88,9 @@ def provider_boxes(request):
     if viewport is not None:
         west, south, east, north = (viewport[k] for k in ("west", "south", "east", "north"))
     elif request.get("radius_meters") is not None:
-        lat, lon = request["latitude"], request["longitude"]
-        angle = request["radius_meters"] / 6_371_000
-        delta_lat = math.degrees(angle)
-        south, north = max(-90, lat - delta_lat), min(90, lat + delta_lat)
-        if abs(lat) + delta_lat >= 90:
-            west, east = -180, 180
-        else:
-            delta_lon = math.degrees(math.asin(min(1, math.sin(angle) / math.cos(math.radians(lat)))))
-            west, east = lon - delta_lon, lon + delta_lon
-            if west < -180:
-                west += 360
-            if east > 180:
-                east -= 360
+        box = radius_bbox(latitude=request["latitude"], longitude=request["longitude"],
+                          radius_km=request["radius_meters"]/1000)
+        west, south, east, north = (box[k] for k in ("west", "south", "east", "north"))
     else:
         return [None]
     ranges = [(west, east)] if west < east else [(west, 180), (-180, east)]

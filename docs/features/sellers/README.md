@@ -129,7 +129,7 @@ Public v1 endpoints are intentionally small:
 - `GET list_sellers`: strict filters, maximum 50 rows, opaque keyset cursor, optional global WGS84 proximity filter.
 - `GET get_seller`: canonical `seller_id` only.
 - `GET list_seller_map_points`: validated bounded viewport returning pins/clusters.
-- `GET get_seller_location`: canonical `seller_id` for public reads, or no ID for the authenticated owner's location.
+- `GET get_seller_location`: canonical `seller_id` for public reads, or no ID for the authenticated owner's location. Successful authorized reads include nullable `route_destination` (`latitude`, `longitude`, `kind: stop`); absent or invalid locations return null. Route only from a fresh authorized read. Nearby queries use a shared conservative spherical prefilter and exact distance calculation. Map-point `truncated` also signals dropped output clusters, not only raw-row caps.
 - `GET get_my_seller_status`: authenticated owner status/capabilities.
 - `POST update_my_seller`: strict storefront schema and optimistic `expected_version`.
 - `POST set_my_seller_location`: explicit owner save with Maps validation/geocoding and optimistic versioning.

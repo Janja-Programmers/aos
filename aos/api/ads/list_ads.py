@@ -13,13 +13,14 @@ from frappe.utils import add_days, add_to_date, getdate, now_datetime, nowdate
 
 from aos.api.shared.auth import current_user
 from aos.api.shared.market_context import resolve_market_context
-from aos.api.shared.rate_limit import rate_limit, request_ip
+from aos.api.shared.rate_limit import rate_limit, request_ip, rate_limit_key
 from aos.api.shared.responses import ok
 from aos.api.shared.sql_safety import clean_safe_docnames, safe_like_contains
 from aos.api.shared.utils import get_active_wishlist_ad_ids
 from aos.services.ads.api import run_ads_api
 from aos.services.ads.constants import MAX_IMAGES
 from aos.services.ads.errors import AdsValidationError
+from aos.services.ads.nearby import NEARBY_IP_LIMIT, nearby_metadata, nearby_sql
 from aos.services.ads.validation import decode_recent_cursor, encode_recent_cursor, normalize_public_list_filters
 from aos.services.currency_conversion import sql_conversion_expressions
 from aos.services.marketplace_discovery.geography import sql_geographic_bucket
@@ -87,8 +88,11 @@ def _attribute_conditions(attributes: list[dict[str, Any]], values: dict[str, An
     return conditions
 
 
-def _empty(limit: int, offset: int):
-    return ok("Ads fetched.", data={"items": [], "pagination": {"limit": limit, "offset": offset, "returned": 0, "next_cursor": None}})
+def _empty(limit: int, offset: int, nearby=None):
+    data = {"items": [], "pagination": {"limit": limit, "offset": offset, "returned": 0, "next_cursor": None}}
+    if nearby:
+        data["nearby"] = nearby_metadata(nearby)
+    return ok("Ads fetched.", data=data)
 
 
 def list_ads_impl(**kwargs):
@@ -101,13 +105,19 @@ def list_ads_impl(**kwargs):
 
     def _list():
         filters = normalize_public_list_filters(kwargs)
+        nearby = filters.get("nearby")
+        if nearby:
+            limited = rate_limit(key=rate_limit_key("ads", "nearby", request_ip()), ttl_seconds=60,
+                                 limit=NEARBY_IP_LIMIT, message="Too many nearby listing requests.")
+            if limited:
+                return limited
         if filters["cursor"] and (filters["sort"] != "recent" or filters["offset"] != 0 or filters["q"]):
             raise AdsValidationError("Cursor pagination requires recent sort, zero offset, and no search query.", code="INVALID_AD_CURSOR")
 
         if filters["seller"]:
             filters["seller"] = resolve_public_seller_id(filters["seller"]) or ""
             if not filters["seller"]:
-                return _empty(filters["limit"], filters["offset"])
+                return _empty(filters["limit"], filters["offset"], nearby)
 
         country, display_currency, market_error = resolve_market_context(country=filters["country"], currency=filters["currency"])
         if market_error:
@@ -144,13 +154,24 @@ def list_ads_impl(**kwargs):
         if filters["category"]:
             categories = resolve_category_filter_values(filters["category"])
             if not categories:
-                return _empty(limit, offset)
+                return _empty(limit, offset, nearby)
             conditions.append("a.category IN %(categories)s"); values["categories"] = tuple(categories)
         conditions.extend(_attribute_conditions(filters.get("attributes") or [], values))
+        distance_select = ""
+        if nearby:
+            proximity_conditions, proximity_values, expression = nearby_sql(nearby)
+            conditions.extend(proximity_conditions)
+            values.update(proximity_values)
+            distance_select = f", {expression} AS seller_distance_km, s.public_id AS nearby_seller_id"
 
         candidate_ids: list[str] = []
         candidate_order = ""
-        if filters["q"]:
+        if filters["q"] and nearby:
+            # A global bounded candidate list can omit local matches. Nearby
+            # mode uses the authoritative SQL title filter before pagination.
+            conditions.append("a.title LIKE %(q)s ESCAPE '\\\\'")
+            values["q"] = safe_like_contains(filters["q"])
+        elif filters["q"]:
             try:
                 # Geography is intentionally absent here: it is the final rerank,
                 # not a candidate filter. Pull bounded headroom before reranking.
@@ -164,12 +185,12 @@ def list_ads_impl(**kwargs):
                     limit=candidate_scan, offset=0,
                 ))
                 if not candidate_ids:
-                    return _empty(limit, offset)
+                    return _empty(limit, offset, nearby)
                 conditions.append("a.public_id IN %(candidate_ids)s")
                 values["candidate_ids"] = tuple(candidate_ids)
                 candidate_order = _search_order_sql(candidate_ids)
-            except Exception:
-                frappe.log_error(frappe.get_traceback(), "AOS Search Ranking Candidate Fetch Failed")
+            except Exception as exc:
+                frappe.log_error(f"Search candidate failure: {type(exc).__name__}", "AOS Search Ranking Candidate Fetch Failed")
                 conditions.append("a.title LIKE %(q)s ESCAPE '\\\\'")
                 values["q"] = safe_like_contains(filters["q"])
 
@@ -210,7 +231,10 @@ def list_ads_impl(**kwargs):
             )
             values["offset"] = 0
 
-        order_by = f"{geo_bucket} ASC, {primary}"
+        if nearby:
+            order_by = "seller_distance_km ASC, a.creation DESC, a.public_id DESC"
+        else:
+            order_by = f"{geo_bucket} ASC, {primary}"
         rows = frappe.db.sql(
             f"""
             SELECT a.name, a.public_id, a.title, a.status, a.country, a.location, loc.location AS location_name, a.category, a.seller,
@@ -222,7 +246,7 @@ def list_ads_impl(**kwargs):
                    a.offer_percent, a.price_unit, a.average_rating, a.total_reviews, a.creation,
                    {geo_bucket} AS geo_bucket,
                    {original_fx['amount']} AS original_price_converted,
-                   {current_fx['amount']} AS current_price
+                   {current_fx['amount']} AS current_price{distance_select}
             FROM `tabAOS Ad` a
             INNER JOIN `tabAOS Seller` s ON s.name=a.seller
             LEFT JOIN `tabAOS Location` loc ON loc.name=a.location
@@ -257,12 +281,20 @@ def list_ads_impl(**kwargs):
         for row in rows:
             row.images = images.get(row.name, [])
             row.is_offer_active = bool(row.offer_price and (row.offer_start_date is None or row.offer_start_date <= today) and (row.offer_end_date is None or row.offer_end_date >= today))
-            items.append(serialize_ad_list_item(row, is_wishlisted=row.name in wishlisted))
+            item = serialize_ad_list_item(row, is_wishlisted=row.name in wishlisted)
+            if nearby:
+                item["seller_location"] = {"seller_id": str(row.nearby_seller_id),
+                                           "distance_meters": round(float(row.seller_distance_km)*1000),
+                                           "basis": "seller_public_location"}
+            items.append(item)
 
         next_cursor = None
         if filters["sort"] == "recent" and len(rows) == limit:
             last = rows[-1]
             next_cursor = encode_recent_cursor(geo_bucket=int(last.geo_bucket), creation=last.creation, public_id=last.public_id)
-        return ok("Ads fetched.", data={"items":items, "pagination":{"limit":limit,"offset":offset,"returned":len(items),"next_cursor":next_cursor}})
+        data = {"items":items, "pagination":{"limit":limit,"offset":offset,"returned":len(items),"next_cursor":next_cursor}}
+        if nearby:
+            data["nearby"] = nearby_metadata(nearby)
+        return ok("Ads fetched.", data=data)
 
-    return run_ads_api(_list, fallback="Failed to fetch ads.", log_title="AOS List Ads Failed")
+    return run_ads_api(_list, fallback="Failed to fetch ads.", log_title="AOS List Ads Failed", redact_diagnostics=True)

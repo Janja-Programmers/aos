@@ -19,6 +19,8 @@ def location_coordinates(data: dict[str, Any]) -> dict[str, Any]:
         longitude = round(float(validate_longitude(data.get("longitude"))), 7)
         accuracy = data.get("accuracy_m")
         if accuracy is not None:
+            if isinstance(accuracy, bool):
+                raise ValueError("Invalid accuracy")
             accuracy = float(accuracy)
             if not math.isfinite(accuracy) or accuracy < 0 or accuracy > 10000:
                 raise ValueError("Invalid accuracy")
@@ -33,7 +35,7 @@ def validate_location_share(value: Any) -> dict[str, Any]:
     if set(value) - {"kind", "latitude", "longitude", "accuracy_m", "duration_seconds", "label"}:
         raise ChatError("Unsupported location field.", code="CHAT_UNKNOWN_FIELD")
     kind = value.get("kind")
-    if kind not in {"static", "live"}:
+    if not isinstance(kind, str) or kind not in {"static", "live"}:
         raise ChatError("location.kind must be static or live.", code="CHAT_INVALID_REQUEST", http_status=422)
     point = location_coordinates({k: value[k] for k in ("latitude", "longitude", "accuracy_m") if k in value})
     duration = value.get("duration_seconds")

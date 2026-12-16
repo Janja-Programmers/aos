@@ -120,6 +120,7 @@ class TestSellerLocationAPI(AOSFeatureTestMixin, FrappeTestCase):
         self.assertFalse(data.get("is_owner"))
         self.assertNotIn("location_version", data)
         self.assertNotIn("version", data.get("location", {}))
+        self.assertEqual(data["route_destination"], {"latitude": -33.8688, "longitude": 151.2093, "kind": "stop"})
 
     def test_suspended_seller_location_is_hidden_at_api_and_repository_boundaries(self):
         frappe.set_user(self.owner)

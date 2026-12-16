@@ -20,10 +20,12 @@ from aos.services.chat.location_validation import location_coordinates
 from aos.services.chat.lock import authorize_locked_conversation
 from aos.services.chat.membership import active_members, require_active_membership
 from aos.services.chat.repository import lock_conversations
+from aos.services.maps.spatial import route_destination
 
 MAX_UPDATE_REQUESTS_PER_MINUTE = 30
 MAX_READ_REQUESTS_PER_MINUTE = 90
 POSITION_INTERVAL_SECONDS = 4
+LIVE_ROUTE_MAX_AGE_SECONDS = 120
 
 
 def create_location_share(*, message_id: str, conversation_id: str, owner: str, share: dict[str, Any]) -> None:
@@ -139,6 +141,20 @@ def _visible_message(*, message_id: str, viewer: str, lock_token: str | None):
     return msg
 
 
+def shared_route_destination(location, *, now):
+    """A destination is a snapshot, never a live-tracking authorization token."""
+    if location.get("kind") == "live" and location.get("status") == "active":
+        try:
+            age = (now - get_datetime(location["last_updated_at"])).total_seconds() if location.get("last_updated_at") else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if age is None or not 0 <= age <= LIVE_ROUTE_MAX_AGE_SECONDS:
+            return None
+    elif not (location.get("kind") == "static" and location.get("status") == "static"):
+        return None
+    return route_destination(location.get("latitude"), location.get("longitude"))
+
+
 def get_shared_location_impl(**kwargs):
     user, err = require_login()
     if err: return err
@@ -153,7 +169,8 @@ def get_shared_location_impl(**kwargs):
     if msg.sender == user and location["kind"] == "live":
         seq = frappe.db.get_value("AOS Chat Location", {"message":message_id}, "position_sequence")
         location["next_sequence"] = int(seq or 0) + 1
-    return ok("Location loaded.", data={"message_id":message_id,"conversation_id":msg.conversation,"location":location})
+    return ok("Location loaded.", data={"message_id":message_id,"conversation_id":msg.conversation,"location":location,
+                                        "route_destination": shared_route_destination(location, now=now_datetime())})
 
 
 def _lock_location(message_id: str):
