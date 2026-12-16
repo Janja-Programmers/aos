@@ -96,7 +96,8 @@ The protected Frappe `/api/method/aos.api.metrics.background_jobs` scrape now
 includes `aos_video_*` database and scheduler gauges. The private video API
 `/metrics` scrape includes `aos_video_queue_*` and
 `aos_video_companion_metrics_ready`. No separate exporter or public endpoint is
-required. Use the existing metrics bearer secret and private scrape network.
+required. Use the existing metrics credential and private scrape network; Frappe
+uses the dedicated metrics header while companion services use bearer authorization.
 
 | Signal | Initial alert threshold |
 | --- | --- |
@@ -210,10 +211,19 @@ A failed refresh must alert operators; interruption may leave previous evidence
 valid until its deadline. The snapshot records historical verification, not
 continuous integrity or the current identity of a changed artifact.
 
-Proxied and production scrapes require a configured `AOS_METRICS_TOKEN`; a
-configured token never falls back to loopback identity. Only a direct local
+Proxied and production Frappe scrapes require a configured `AOS_METRICS_TOKEN`
+provided in the `X-AOS-Metrics-Token` request header. Do not send it as
+`Authorization: Bearer`: Frappe processes that header as OAuth before dispatch.
+The metrics header grants no Frappe user identity and is checked only by the
+metrics endpoints. A configured token never falls back to loopback identity.
+The three Frappe Prometheus jobs use `http_headers` with a credential file;
+companion services retain their existing bearer authentication. Only a direct local
 nonproduction request without forwarding metadata can use explicitly enabled
 `AOS_METRICS_ALLOW_LOOPBACK=true` when no token exists. The default is disabled.
 Do not enable this fallback behind a proxy that strips all forwarding metadata.
-Commission the bearer secret privately before activating this release wherever
-scrapes traverse a reverse proxy. Never expose token values in command output.
+Commission the metrics credential privately before activating this release wherever
+scrapes traverse a reverse proxy. Use HTTPS and prevent the metrics header from
+being recorded by proxy/application access logs or diagnostic traces. Never
+expose token values in command output or process arguments. Verify all three
+Frappe endpoints through the deployed proxy, including rejection of missing,
+incorrect, and forwarded-identity-only credentials.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest import TestCase
@@ -40,6 +41,13 @@ class TestSecureLogging(TestCase):
             self.assertNotIn(secret, sanitized)
         self.assertIn("object_key='keep/me'", sanitized)
         self.assertIn(REDACTED, sanitized)
+
+    def test_metrics_header_redaction_covers_wire_and_serialized_forms(self):
+        credential = secrets.token_hex(32)
+        for key in ("X-AOS-Metrics-Token", "x-aos-metrics-token", "HTTP_X_AOS_METRICS_TOKEN"):
+            for text in (f"{key}: {credential}", repr({key: credential}), f'{key}="{credential}"'):
+                self.assertNotIn(credential, redact_sensitive_text(text))
+            self.assertEqual(redact_sensitive_data({key: credential})[key], REDACTED)
 
     def test_structured_redaction_is_recursive_and_does_not_mask_object_key(self):
         source = {

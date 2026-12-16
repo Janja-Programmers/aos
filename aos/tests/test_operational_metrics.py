@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import secrets
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from werkzeug.wrappers import Request
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -222,13 +226,55 @@ class TestOperationalMetrics(FrappeTestCase):
 		with patch.dict(
 			"os.environ", {"AOS_METRICS_TOKEN": token, "AOS_METRICS_ALLOW_LOOPBACK": "false"}, clear=False
 		):
-			with patch("aos.utils.metrics.frappe.get_request_header", return_value=f"Bearer {token}"):
+			with patch("aos.utils.metrics.frappe.get_request_header", side_effect={"X-AOS-Metrics-Token": token}.get):
 				with patch("aos.api.metrics.render_metrics", return_value="# HELP test metric\ntest 1\n"):
 					response = prometheus()
 		self.assertIsNone(response)
 		self.assertEqual(frappe.local.response.get("type"), "binary")
 		self.assertIn("application/openmetrics-text", frappe.local.response.get("content_type", ""))
 		self.assertNotIn(token, str(frappe.local.response))
+
+	def test_metrics_header_survives_frappe_guest_authentication(self):
+		"""Exercise real Frappe validate_auth and request-header lookup before dispatch."""
+		from frappe.auth import validate_auth
+
+		from aos.api import metrics as endpoints
+
+		credential = secrets.token_hex(32)
+		invalid = secrets.token_hex(32)
+		methods = (
+			("prometheus", "render_metrics"),
+			("background_jobs", "render_background_metrics"),
+			("backup_readiness", "render_backup_metrics"),
+		)
+		cases = (
+			({}, False),
+			({"X-AOS-Metrics-Token": invalid}, False),
+			({"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"}, False),
+			({"X-AOS-Metrics-Token": credential}, True),
+		)
+		with patch.dict("os.environ", {"AOS_METRICS_TOKEN": credential, "AOS_METRICS_ALLOW_LOOPBACK": "false"}):
+			# Isolate unrelated installed-app hooks, not Frappe's authentication gate.
+			with patch("frappe.auth.validate_auth_via_hooks"):
+				for method, renderer in methods:
+					for headers, allowed in cases:
+						with self.subTest(method=method, allowed=allowed, header_names=tuple(headers)), ExitStack() as stack:
+							request = Request.from_values(path=f"/api/method/aos.api.metrics.{method}", headers=headers)
+							stack.enter_context(patch.object(frappe.local, "request", request, create=True))
+							stack.enter_context(patch.object(frappe.local, "session", SimpleNamespace(user="Guest")))
+							stack.enter_context(patch.object(frappe.local, "response", {}))
+							render = stack.enter_context(patch.object(endpoints, renderer, return_value="# EOF\n"))
+							validate_auth()
+							self.assertEqual(frappe.session.user, "Guest")
+							response = getattr(endpoints, method)()
+							if allowed:
+								render.assert_called_once_with()
+								self.assertIsNone(response)
+								self.assertEqual(frappe.local.response["filecontent"], b"# EOF\n")
+							else:
+								render.assert_not_called()
+								self.assertEqual(response["error"], "PERMISSION_DENIED")
+								self.assertEqual(frappe.local.response["http_status_code"], 403)
 
 	def test_redis_aggregation_is_consistent_across_simulated_workers(self):
 		class FakeRedis:
@@ -443,14 +489,15 @@ class TestBackupMetricsSnapshot(unittest.TestCase):
 
 
 class TestMetricsPeerAuthorization(unittest.TestCase):
-    def allowed(self, peer="127.0.0.1", headers=None, token="", supplied="", opt_in="true", environment="staging", proxyfix=False):
+    def allowed(self, peer="127.0.0.1", headers=None, token="", supplied="", opt_in="true", environment="staging", proxyfix=False, authorization=""):
         environ = {"REMOTE_ADDR": peer}
         if proxyfix:
             environ["werkzeug.proxy_fix.orig"] = {"REMOTE_ADDR": peer}
         request = SimpleNamespace(environ=environ, remote_addr=peer, headers=headers or {})
         local = SimpleNamespace(request=request, request_ip="127.0.0.1")
         with patch.dict("os.environ", {"AOS_METRICS_TOKEN": token, "AOS_METRICS_ALLOW_LOOPBACK": opt_in, "AOS_ENVIRONMENT": environment}):
-            with patch.object(metrics.frappe, "local", local), patch.object(metrics.frappe, "get_request_header", return_value=supplied):
+            request_headers = {"X-AOS-Metrics-Token": supplied, "Authorization": authorization}
+            with patch.object(metrics.frappe, "local", local), patch.object(metrics.frappe, "get_request_header", side_effect=request_headers.get):
                 return metrics.metrics_access_allowed()
 
     def test_direct_loopback_requires_explicit_nonproduction_opt_in(self):
@@ -468,6 +515,14 @@ class TestMetricsPeerAuthorization(unittest.TestCase):
 
     def test_token_has_no_loopback_fallback(self):
         self.assertFalse(self.allowed(token="test-token"))
-        self.assertFalse(self.allowed(token="test-token", supplied="Bearer invalid"))
-        self.assertFalse(self.allowed(token="test-token", supplied="Bearer \u00e9"))
-        self.assertTrue(self.allowed(peer="198.51.100.2", token="test-token", supplied="Bearer test-token", headers={"X-Forwarded-For": "198.51.100.2"}, environment="production"))
+        self.assertFalse(self.allowed(token="test-token", supplied="invalid"))
+        self.assertFalse(self.allowed(token="test-token", supplied="\u00e9"))
+        self.assertTrue(self.allowed(peer="198.51.100.2", token="test-token", supplied="test-token", headers={"X-Forwarded-For": "198.51.100.2"}, environment="production"))
+
+    def test_standard_authorization_and_ambiguous_credentials_are_rejected(self):
+        credential = secrets.token_hex(32)
+        self.assertFalse(self.allowed(token=credential, authorization="Bearer " + credential))
+        self.assertFalse(self.allowed(token=credential, supplied=credential, authorization="Bearer " + credential))
+        self.assertFalse(self.allowed(supplied=credential))
+        self.assertFalse(self.allowed(token=credential, supplied=credential + "," + credential))
+        self.assertTrue(self.allowed(token=credential, supplied=credential))

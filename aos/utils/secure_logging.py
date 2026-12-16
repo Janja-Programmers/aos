@@ -52,6 +52,7 @@ _SENSITIVE_KEY_TEXT = (
     r"password|passwd|pwd|secret|secret_key|api_secret|api_key|access_key|"
     r"private_key|client_secret|service_secret|callback_secret|request_secret|"
     r"internal_secret|classification_secret|sid|session_id|token|x[-_]aos[-_]signature|"
+    r"(?:http[-_])?x[-_]aos[-_]metrics[-_]token|"
     r"livekit_keys|[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*_(?:secret|token|password|passwd|pwd))"
 )
 _KEY_VALUE_RE = re.compile(

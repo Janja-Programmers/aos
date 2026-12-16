@@ -866,17 +866,20 @@ def render_backup_metrics() -> str:
 
 
 def metrics_access_allowed() -> bool:
-	"""Bearer for proxied/production scrapes; explicit direct-local development opt-in."""
+	"""Dedicated metrics header; explicit direct-local development opt-in."""
 	token = str(os.getenv("AOS_METRICS_TOKEN", "") or "").strip()
 	try:
-		authorization = str(frappe.get_request_header("Authorization") or "")
+		# Frappe authenticates Authorization before dispatching guest methods.
+		# The independent scrape credential is not an OAuth token or API key.
+		if frappe.get_request_header("Authorization"):
+			return False
+		supplied = str(frappe.get_request_header("X-AOS-Metrics-Token") or "")
 		if token:
-			supplied = authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else ""
 			return bool(supplied) and hmac.compare_digest(token.encode("utf-8"), supplied.encode("utf-8"))
 		allow_loopback = str(os.getenv("AOS_METRICS_ALLOW_LOOPBACK", "false")).lower() in {
 			"1", "true", "yes", "on",
 		}
-		if not allow_loopback or _production() or authorization:
+		if not allow_loopback or _production() or supplied:
 			return False
 		request = frappe.local.request
 		peer = request.environ.get("REMOTE_ADDR")
