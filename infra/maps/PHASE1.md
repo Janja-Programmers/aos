@@ -1,7 +1,7 @@
 # Standard map and global cartography — Phase 1
 
 Schema V7 remains unchanged. Cartography revision 2 adds a style metadata marker;
-unmarked revision 1 styles are regenerated with the frozen legacy generator for
+unmarked revision 1 styles are regenerated with the frozen revision 1 generator for
 rollback. Existing sprite assets and their immutable hashes are unchanged.
 Changes apply to light/dark default and navigation profiles. The inherited
 terrain/hybrid base cartography is generated consistently, but no new imagery,

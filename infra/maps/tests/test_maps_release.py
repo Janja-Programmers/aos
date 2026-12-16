@@ -161,7 +161,7 @@ class ReleaseTests(unittest.TestCase):
         self.origin = m.PublicOrigin("https://maps.example/basemap", "https://web.example", session=self.session)
 
     def stage(self, version="v1"):
-        # The legacy fixture deliberately has no real MVT tiles. Phase 1 tests
+        # The revision_one fixture deliberately has no real MVT tiles. Phase 1 tests
         # exercise the real coverage gate using populated synthetic archives.
         with patch("maps_vector.inspect_global_coverage", return_value={"passed": True}):
             return m.publish(self.store, self.path, version, "https://maps.example/basemap", self.glyph_dir)

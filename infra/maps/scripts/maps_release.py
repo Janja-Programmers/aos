@@ -259,12 +259,12 @@ def read_vector_layers(stream, probe):
     return validate_layers(layers)
 
 
-def generate_release_style(profile, vector, base, pack, terrain=None, imagery=None, *, legacy=False):
+def generate_release_style(profile, vector, base, pack, terrain=None, imagery=None, *, revision_one=False):
     asset_base = base + "/assets/" + pack["id"]
     is_terrain = profile.startswith("terrain-")
     is_imagery = profile == "satellite" or profile.startswith("hybrid-")
     base_profile = "default-light" if profile == "satellite" else profile.replace("terrain-", "default-", 1).replace("hybrid-", "default-", 1)
-    generator = generate_style_v1 if legacy else generate_style
+    generator = generate_style_v1 if revision_one else generate_style
     style = generator(base_profile,
                            vector, public_url(base, vector["object"]), asset_base, pack["provenance"]["fontstack"])
     if is_terrain:
@@ -287,10 +287,10 @@ def validate_style(raw, doc, profile):
     require(raw == canonical(style), "Noncanonical style JSON")
     metadata = style.get("metadata") if isinstance(style, dict) else None
     require(isinstance(metadata, dict), "Missing style metadata")
-    legacy = "aos:cartography-revision" not in metadata
-    require(legacy or metadata["aos:cartography-revision"] == CARTOGRAPHY_REVISION, "Unknown cartography revision")
+    revision_one = "aos:cartography-revision" not in metadata
+    require(revision_one or metadata["aos:cartography-revision"] == CARTOGRAPHY_REVISION, "Unknown cartography revision")
     if profile.startswith(("terrain-", "hybrid-")) or profile == "satellite":
-        require(style == generate_release_style(profile, doc["datasets"]["vector"], doc["public_base_url"], doc["assets"], doc["datasets"].get("terrain"), doc["datasets"].get("imagery"), legacy=legacy), "Additional style differs from canonical cartography")
+        require(style == generate_release_style(profile, doc["datasets"]["vector"], doc["public_base_url"], doc["assets"], doc["datasets"].get("terrain"), doc["datasets"].get("imagery"), revision_one=revision_one), "Additional style differs from canonical cartography")
         return style
     exact(style, ("version", "name", "sources", "layers", "metadata", "glyphs", "sprite"))
     pack = doc["assets"]
@@ -299,7 +299,7 @@ def validate_style(raw, doc, profile):
     require(style["version"] == 8 and style["name"] == f"AOS {profile}", "Invalid style identity")
     vector = doc["datasets"]["vector"]
     require(style["sources"] == {"basemap": {"type": "vector", "url": "pmtiles://" + public_url(doc["public_base_url"], vector["object"]), "attribution": ATTRIBUTION}}, "Invalid style source")
-    require(style["metadata"] == {"aos:profile": profile, "aos:basemap-version": vector["version"], "aos:basemap-sha256": vector["sha256"], "aos:label-mode": "hosted-glyphs", "aos:language-policy": "local-name", **({} if legacy else {"aos:cartography-revision": CARTOGRAPHY_REVISION})}, "Invalid style metadata")
+    require(style["metadata"] == {"aos:profile": profile, "aos:basemap-version": vector["version"], "aos:basemap-sha256": vector["sha256"], "aos:label-mode": "hosted-glyphs", "aos:language-policy": "local-name", **({} if revision_one else {"aos:cartography-revision": CARTOGRAPHY_REVISION})}, "Invalid style metadata")
     require(isinstance(style["layers"], list) and bool(style["layers"]), "Missing style layers")
     seen = set()
     def check_fields(value, allowed):
@@ -333,7 +333,7 @@ def validate_style(raw, doc, profile):
     require((BUILDING_3D_LAYER in seen) == buildings_3d_declared(vector), "3D layer capability mismatch")
     # The extrusion is a safety-sensitive opt-in contract: validate its exact
     # generated rules instead of accepting arbitrary heights or visibility.
-    generator = generate_style_v1 if legacy else generate_style
+    generator = generate_style_v1 if revision_one else generate_style
     expected = generator(profile, vector, public_url(doc["public_base_url"], vector["object"]), asset_base, pack["provenance"]["fontstack"])
     require(style == expected, "Style differs from canonical cartography")
     require({"water", "place-labels", "road-primary"} <= seen, "Required style layers absent")

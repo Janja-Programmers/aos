@@ -55,7 +55,7 @@ class Phase1Tests(unittest.TestCase):
             path.write_bytes(sampled_archive())
             self.assertFalse(v.inspect_global_coverage(path)["passed"])
 
-    def test_current_style_and_legacy_style_rollback(self):
+    def test_current_style_and_revision_one_style_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "world.pmtiles"
@@ -69,13 +69,13 @@ class Phase1Tests(unittest.TestCase):
                 self.assertEqual(items["road-references"]["filter"][-1][-1], 8)
                 self.assertEqual(items["building"]["filter"], ["==", ["geometry-type"], "Polygon"])
                 self.assertEqual("landmark-labels" in items, profile.startswith("default-"))
-                legacy = r.generate_release_style(profile, doc["datasets"]["vector"], doc["public_base_url"], doc["assets"], legacy=True)
-                legacy_raw = r.canonical(legacy)
-                checksum = r.sha(legacy_raw)
-                doc["styles"][profile].update(object=r.style_key(profile, checksum), sha256=checksum, bytes=len(legacy_raw))
-                self.assertEqual(r.validate_style(legacy_raw, doc, profile), legacy)
-                legacy["layers"][0]["paint"]["background-color"] = "#000000"
-                tampered = r.canonical(legacy)
+                revision_one = r.generate_release_style(profile, doc["datasets"]["vector"], doc["public_base_url"], doc["assets"], revision_one=True)
+                revision_one_raw = r.canonical(revision_one)
+                checksum = r.sha(revision_one_raw)
+                doc["styles"][profile].update(object=r.style_key(profile, checksum), sha256=checksum, bytes=len(revision_one_raw))
+                self.assertEqual(r.validate_style(revision_one_raw, doc, profile), revision_one)
+                revision_one["layers"][0]["paint"]["background-color"] = "#000000"
+                tampered = r.canonical(revision_one)
                 doc["styles"][profile].update(sha256=r.sha(tampered), bytes=len(tampered))
                 with self.assertRaises(r.ReleaseError):
                     r.validate_style(tampered, doc, profile)
@@ -86,7 +86,7 @@ class Phase1Tests(unittest.TestCase):
         self.assertEqual(c.classify_poi({"class": "shop", "subclass": "unknown"}), "shop")
         self.assertIsNone(c.classify_poi({"class": "unknown"}))
 
-    def test_global_publish_gate_and_legacy_pointer_rollback(self):
+    def test_global_publish_gate_and_revision_one_pointer_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "world.pmtiles"
