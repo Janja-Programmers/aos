@@ -480,7 +480,8 @@ def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_di
     if global_required:
         from maps_vector import inspect_global_coverage
         report = inspect_global_coverage(path)
-        require(report["passed"], "Global tile coverage sample failed: " + "; ".join(report["failures"]))
+        if not report["passed"]:
+            raise ReleaseError("Global tile coverage sample failed: " + "; ".join(report["failures"]))
         if coverage_report is not None:
             coverage_report.update(report, vector_sha256=doc["datasets"]["vector"]["sha256"])
     require(identity() == before, "Vector changed during release preparation")
