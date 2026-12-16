@@ -16,10 +16,10 @@ _LOG_EVENTS = frozenset({"maps.autocomplete", "maps.search", "maps.reverse", "ma
     "maps.seller_location.read", "maps.seller_location.updated", "maps.seller_location.removed",
     "maps.seller_points.listed", "maps.provider.fallback", "maps.provider.error"})
 _LOG_OUTCOMES = frozenset({"success", "rejected", "failure", "cache_hit", "idempotent"})
-_API_EVENTS = frozenset("api." + op for op in ("config", "autocomplete", "search", "reverse", "route"))
+_API_EVENTS = frozenset("api." + op for op in ("config", "autocomplete", "search", "reverse", "route", "navigation"))
 _PROVIDER_EVENTS = frozenset("provider." + provider for provider in _PROVIDERS)
 _CACHE_EVENTS = frozenset("cache." + op for op in ("autocomplete", "search", "reverse", "route"))
-_RATE_EVENTS = frozenset("admission." + op for op in ("config", "autocomplete", "search", "reverse", "calculate_route"))
+_RATE_EVENTS = frozenset("admission." + op for op in ("config", "autocomplete", "search", "reverse", "calculate_route", "navigation", "navigation_plan"))
 _EVENT_OUTCOMES = {
     **{event: frozenset({"success", "rejected", "rate_limited", "not_found", "dependency", "failure"}) for event in _API_EVENTS},
     **{event: frozenset({"success", "not_found", "timeout", "deadline", "failure"}) for event in _PROVIDER_EVENTS},
@@ -124,7 +124,7 @@ def _api_outcome(response):
         return "rate_limited"
     if code in ("MAP_SERVICE_ERROR", "MAP_TRAVEL_MODE_UNAVAILABLE"):
         return "dependency"
-    if code in ("MAP_LOCATION_NOT_FOUND", "MAP_ROUTE_NOT_FOUND"):
+    if code in ("MAP_LOCATION_NOT_FOUND", "MAP_ROUTE_NOT_FOUND", "MAP_NAVIGATION_NOT_FOUND"):
         return "not_found"
     if isinstance(code, str):
         from aos.api.shared.responses import http_status_for_code

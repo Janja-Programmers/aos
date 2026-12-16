@@ -816,6 +816,12 @@
     "rationale": "Read-only configured Maps capabilities; application IP limit of 60/minute."
   },
   {
+    "endpoint": "aos.api.v1.maps.__init__.navigate_route",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Session-required navigation with application user/IP limits of 60/240 requests per minute; start and reroute additionally enforce 6/24 plan requests per minute and share the existing calculate_route user/IP admission budget."
+  },
+  {
     "endpoint": "aos.api.v1.maps.__init__.reverse_geocode",
     "access": "guest",
     "policy": "baseline_guest",
