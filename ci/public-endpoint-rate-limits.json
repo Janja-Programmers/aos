@@ -798,6 +798,12 @@
     "rationale": "Canonical locale resolver; covered by the Nginx guest baseline and bounded shared application rate limiting."
   },
   {
+    "endpoint": "aos.api.v1.maps.__init__.analyze_routes",
+    "access": "authenticated",
+    "policy": "baseline_authenticated",
+    "rationale": "Authenticated bounded geographic analysis with application user/IP admission of 6/24 requests per minute plus the shared calculate_route budget; no guest or provider bypass."
+  },
+  {
     "endpoint": "aos.api.v1.maps.__init__.autocomplete_places",
     "access": "guest",
     "policy": "baseline_guest",

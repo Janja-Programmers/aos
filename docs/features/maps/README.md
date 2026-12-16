@@ -35,6 +35,7 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 
 | Endpoint | HTTP | Decorator access | Audience |
 |---|---|---|---|
+| `analyze_routes` | POST | Session required | Client |
 | `autocomplete_places` | GET | Guest allowed | Client |
 | `calculate_route` | POST | Session required | Client |
 | `get_map_config` | GET | Guest allowed | Client |
@@ -401,6 +402,10 @@ Response `data`: `travel_mode`, `locations`, `alternatives_requested`, `preferen
 For runtime acceptance, run the updated `smoke-valhalla-global.py` (add `--motorcycle` before enabling that mode). It exercises the canonical adapter and normalizer, regional routes, preferences, alternatives, stopovers and via points. Fewer alternative routes are legal; inspect representative results before exposing route selection. This does not replace authenticated AOS endpoint and actual frontend navigation acceptance.
 
 Routing is coordinate-only. Consumers resolve private Seller/Chat references under their own authorization policy and send validated coordinates to `calculate_route`. The authenticated `navigate_route` POST supports `start`, `progress` and explicit `reroute` actions using one user-scoped, two-hour route plan. Progress is geometric matching against the selected route, with uncertainty, remaining static distance/duration and maneuver guidance; rerouting preserves the client-confirmed next unvisited waypoint and remaining locations. See [Phase 5 navigation contract](../../../infra/maps/PHASE5.md) for exact fields, limits, privacy and acceptance. No GPS history or background tracking is maintained.
+
+#### `POST /api/method/aos.api.v1.maps.analyze_routes`
+
+Authenticated, disabled until the operator accepts the graph services and explicitly sets `maps_advanced_mapping_enabled`. Supports `matrix`, `isochrone`, `trace_match` and `coverage` using the configured private Valhalla service. Results are normalized, bounded and stateless; no trace history or analysis cache is created. The coverage operation reports nearby graph correlation, not guaranteed route connectivity or worldwide service coverage. Traffic and public transport remain explicitly unavailable. See [Phase 6 advanced mapping](../../../infra/maps/PHASE6.md) for request/response contracts, limits and target-host acceptance.
 
 Seller-facing API wrappers remain Seller-owned and are not redefined in this Maps pass.
 
@@ -864,6 +869,7 @@ The authoritative field-level contract is in the Maps README and implementation.
 | `reverse_geocode` GET | `coordinates` is the requested pin, `place.coordinates` the matched object. Display `place.address.formatted`; never move a selected pin on reverse lookup. |
 | `calculate_route` POST | Authenticated. Use `travel_mode`, `locations`, `alternatives`, `preferences`, `language`; read `routes` and `recommended_route_id`. |
 | `navigate_route` POST | Authenticated. Start the selected route, submit a fix for geometric progress, or explicitly reroute with the next unvisited location index. |
+| `analyze_routes` POST | Authenticated and operator-gated. Bounded matrix, isochrone, road-network trace matching and point graph coverage. |
 
 Use `place.category` for icons and `place.address` for structured labels. Valid OSM IDs are stable; null IDs and coordinate-only results are legal. Geographic bounds have explicit antimeridian semantics. Cancel stale search and reverse requests. Honor 429s and avoid retry loops; use bounded transient retry only. Never log exact coordinates or address queries in client telemetry.
 
