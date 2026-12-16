@@ -10,16 +10,16 @@ from functools import wraps
 import frappe
 
 _OPERATIONS = frozenset({"config", "autocomplete", "search", "reverse", "route", "calculate_route",
-                         "place search", "reverse geocoding", "route calculation", "status check"})
+                         "place search", "reverse geocoding", "route calculation", "status check", "geographic analysis"})
 _PROVIDERS = frozenset({"photon", "nominatim", "valhalla"})
 _LOG_EVENTS = frozenset({"maps.autocomplete", "maps.search", "maps.reverse", "maps.route",
     "maps.seller_location.read", "maps.seller_location.updated", "maps.seller_location.removed",
     "maps.seller_points.listed", "maps.provider.fallback", "maps.provider.error"})
 _LOG_OUTCOMES = frozenset({"success", "rejected", "failure", "cache_hit", "idempotent"})
-_API_EVENTS = frozenset("api." + op for op in ("config", "autocomplete", "search", "reverse", "route", "navigation"))
+_API_EVENTS = frozenset("api." + op for op in ("config", "autocomplete", "search", "reverse", "route", "navigation", "analysis"))
 _PROVIDER_EVENTS = frozenset("provider." + provider for provider in _PROVIDERS)
 _CACHE_EVENTS = frozenset("cache." + op for op in ("autocomplete", "search", "reverse", "route"))
-_RATE_EVENTS = frozenset("admission." + op for op in ("config", "autocomplete", "search", "reverse", "calculate_route", "navigation", "navigation_plan"))
+_RATE_EVENTS = frozenset("admission." + op for op in ("config", "autocomplete", "search", "reverse", "calculate_route", "navigation", "navigation_plan", "analysis"))
 _EVENT_OUTCOMES = {
     **{event: frozenset({"success", "rejected", "rate_limited", "not_found", "dependency", "failure"}) for event in _API_EVENTS},
     **{event: frozenset({"success", "not_found", "timeout", "deadline", "failure"}) for event in _PROVIDER_EVENTS},

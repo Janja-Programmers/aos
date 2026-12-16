@@ -35,6 +35,10 @@ def routing_enabled() -> bool:
     return _boolean_config(MAPS_ROUTING_ENABLED_CONFIG_KEY, default=False)
 
 
+def advanced_mapping_enabled() -> bool:
+    return routing_enabled() and _boolean_config("maps_advanced_mapping_enabled", default=False)
+
+
 def motorcycle_routing_enabled() -> bool:
     return _boolean_config("maps_motorcycle_routing_enabled", default=False)
 
