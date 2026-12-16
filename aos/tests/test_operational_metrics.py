@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+import tempfile
+import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -93,7 +97,7 @@ class TestOperationalMetrics(FrappeTestCase):
 			"aos.services.transactional_outbox.outbox_monitoring_summary", return_value=self._outbox_summary()
 		):
 			with patch("aos.utils.operational_health.validate_readiness", return_value=health):
-				with patch("aos.utils.backup_readiness.validate_backup_readiness", return_value=backup):
+				with patch("aos.utils.backup_metrics_snapshot.load_backup_metrics_snapshot", return_value=backup):
 					with patch("aos.utils.production_config.validate_production_config", return_value=config):
 						return metrics.render_metrics()
 
@@ -301,3 +305,169 @@ class TestOperationalMetrics(FrappeTestCase):
 		self.assertIn('purpose="unknown"', output)
 		self.assertNotIn("unregistered-purpose", output)
 		self.assertIn(f'aos_media_bytes_total{{purpose="{purpose}"}} 128', output)
+
+
+class TestBackupMetricsSnapshot(unittest.TestCase):
+    def setUp(self):
+        from aos.utils import backup_metrics_snapshot as snapshot
+
+        self.snapshot = snapshot
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "private" / "backup-readiness.json"
+        patcher = patch.object(snapshot, "_path", return_value=self.path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.now = 1_800_000_000.0
+        clock = patch.object(snapshot.time, "time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.report = {"ready": True, "checks": [
+            {"name": "latest_backup_artifact", "status": "healthy", "details": {
+                "latest_backup_age_hours": 25, "latest_backup_age_seconds": 25 * 3600, "max_backup_age_hours": 26,
+                "secret": "never-persist-this"}},
+            {"name": "offsite_backup_scope", "status": "healthy", "details": {
+                "sync_marker_age_hours": 2, "sync_marker_age_seconds": 2 * 3600, "max_sync_age_hours": 26}},
+            {"name": "restore_rehearsal", "status": "healthy", "details": {
+                "restore_rehearsal_age_days": 1, "restore_rehearsal_age_seconds": 86400, "max_age_days": 30}},
+            {"name": "backup_encryption", "status": "healthy", "details": {}},
+        ]}
+
+    def publish(self):
+        self.snapshot._write(self.snapshot._project(self.report, self.now))
+
+    def test_snapshot_round_trip_redacted_and_age_advanced(self):
+        self.publish()
+        self.assertNotIn("never-persist-this", self.path.read_text())
+        self.now += 60
+        report = self.snapshot.load_backup_metrics_snapshot()
+        self.assertTrue(report["ready"])
+        self.assertTrue(report["snapshot_ready"])
+        self.assertEqual(report["snapshot_age_seconds"], 60)
+        self.assertAlmostEqual(report["checks"][0]["details"]["latest_backup_age_hours"], 25 + 1/60)
+
+    def test_underlying_deadline_expires_before_snapshot(self):
+        self.publish()
+        self.now += 3601
+        result = self.snapshot.load_backup_metrics_snapshot()
+        self.assertTrue(result["snapshot_ready"])
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["checks"][0]["status"], "unhealthy")
+
+    def test_offsite_and_rehearsal_deadlines_advance(self):
+        self.report["checks"][0]["details"]["latest_backup_age_seconds"] = 0
+        self.report["checks"][1]["details"]["sync_marker_age_seconds"] = 25.9 * 3600
+        self.report["checks"][2]["details"]["restore_rehearsal_age_seconds"] = 29.99 * 86400
+        self.publish()
+        self.now += 900
+        result = self.snapshot.load_backup_metrics_snapshot()
+        checks = {item["name"]: item["status"] for item in result["checks"]}
+        self.assertEqual(checks["offsite_backup_scope"], "unhealthy")
+        self.assertEqual(checks["restore_rehearsal"], "unhealthy")
+        self.assertFalse(result["ready"])
+
+    def test_missing_stale_future_invalid_or_oversized_fail_closed(self):
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+        self.publish()
+        self.now += self.snapshot._MAX_AGE_SECONDS + 1
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+        self.publish()
+        self.now -= 1
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+        for raw in (b"{", b"x" * 4097, b'{"version":1,"version":1}', b'{"version":true}'):
+            self.path.write_bytes(raw)
+            self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+
+    def test_permissions_symlink_and_nonregular_files_fail_closed(self):
+        self.publish()
+        self.path.chmod(0o644)
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+        self.path.unlink()
+        target = self.path.with_name("other")
+        target.write_text("{}")
+        self.path.symlink_to(target)
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+        self.path.unlink()
+        self.path.mkdir()
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["snapshot_ready"])
+
+    def test_incomplete_healthy_report_is_not_healthy_snapshot(self):
+        self.report["checks"].pop()
+        self.publish()
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["ready"])
+
+    def test_rounded_age_without_exact_evidence_fails_closed(self):
+        del self.report["checks"][0]["details"]["latest_backup_age_seconds"]
+        self.publish()
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["ready"])
+
+    def test_exact_age_does_not_round_down_or_accept_future(self):
+        from datetime import UTC, datetime, timedelta
+        from aos.utils.backup_readiness import _exact_age_seconds
+
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        self.assertEqual(_exact_age_seconds(now - timedelta(seconds=3599.5), now), 3599.5)
+        self.assertIsNone(_exact_age_seconds(now + timedelta(seconds=1), now))
+        self.assertIsNone(_exact_age_seconds(None, now))
+
+    def test_unknown_evidence_is_not_zero_age_or_healthy(self):
+        lines = []
+        metrics._safe_backup_metrics(lines)
+        output = "\n".join(lines)
+        self.assertIn("aos_backup_snapshot_ready 0", output)
+        self.assertIn("aos_backup_verification_status 0", output)
+        self.assertIn("aos_backup_age_seconds NaN", output)
+        self.assertIn("aos_restore_rehearsal_age_seconds NaN", output)
+
+    def test_scrape_never_runs_validator(self):
+        self.publish()
+        with patch("aos.utils.backup_readiness.validate_backup_readiness", side_effect=AssertionError("deep verification forbidden")) as verify:
+            lines = []
+            metrics._safe_backup_metrics(lines)
+        verify.assert_not_called()
+        self.assertIn("aos_backup_snapshot_ready 1", lines)
+        self.assertIn("aos_backup_readiness 1", lines)
+
+    def test_refresh_failure_replaces_old_healthy_evidence(self):
+        self.publish()
+        with patch("aos.utils.backup_readiness.validate_backup_readiness", side_effect=RuntimeError("private")):
+            with self.assertRaisesRegex(RuntimeError, "Backup metrics verification failed"):
+                self.snapshot.refresh_backup_metrics_snapshot()
+        self.assertFalse(self.snapshot.load_backup_metrics_snapshot()["ready"])
+
+    def test_refresh_passes_explicit_verification_time(self):
+        with patch("aos.utils.backup_readiness.validate_backup_readiness", return_value=self.report) as verify:
+            result = self.snapshot.refresh_backup_metrics_snapshot()
+        self.assertTrue(result["ready"])
+        self.assertEqual(verify.call_args.kwargs["now"].timestamp(), self.now)
+
+
+class TestMetricsPeerAuthorization(unittest.TestCase):
+    def allowed(self, peer="127.0.0.1", headers=None, token="", supplied="", opt_in="true", environment="staging", proxyfix=False):
+        environ = {"REMOTE_ADDR": peer}
+        if proxyfix:
+            environ["werkzeug.proxy_fix.orig"] = {"REMOTE_ADDR": peer}
+        request = SimpleNamespace(environ=environ, remote_addr=peer, headers=headers or {})
+        local = SimpleNamespace(request=request, request_ip="127.0.0.1")
+        with patch.dict("os.environ", {"AOS_METRICS_TOKEN": token, "AOS_METRICS_ALLOW_LOOPBACK": opt_in, "AOS_ENVIRONMENT": environment}):
+            with patch.object(metrics.frappe, "local", local), patch.object(metrics.frappe, "get_request_header", return_value=supplied):
+                return metrics.metrics_access_allowed()
+
+    def test_direct_loopback_requires_explicit_nonproduction_opt_in(self):
+        self.assertTrue(self.allowed())
+        self.assertTrue(self.allowed(peer="::1"))
+        self.assertFalse(self.allowed(opt_in="false"))
+        self.assertFalse(self.allowed(environment="production"))
+        self.assertFalse(self.allowed(peer="127.0.0.2"))
+
+    def test_forged_frappe_identity_and_forwarding_are_not_authorization(self):
+        self.assertFalse(self.allowed(peer="198.51.100.2"))
+        for name in ("X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto", "Forwarded"):
+            self.assertFalse(self.allowed(headers={name: "127.0.0.1"}))
+        self.assertFalse(self.allowed(proxyfix=True))
+
+    def test_token_has_no_loopback_fallback(self):
+        self.assertFalse(self.allowed(token="test-token"))
+        self.assertFalse(self.allowed(token="test-token", supplied="Bearer invalid"))
+        self.assertFalse(self.allowed(token="test-token", supplied="Bearer \u00e9"))
+        self.assertTrue(self.allowed(peer="198.51.100.2", token="test-token", supplied="Bearer test-token", headers={"X-Forwarded-For": "198.51.100.2"}, environment="production"))
