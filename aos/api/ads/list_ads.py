@@ -231,7 +231,10 @@ def list_ads_impl(**kwargs):
             )
             values["offset"] = 0
 
-        order_by = "seller_distance_km ASC, a.creation DESC, a.public_id DESC" if nearby else f"{geo_bucket} ASC, {primary}"
+        if nearby:
+            order_by = "seller_distance_km ASC, a.creation DESC, a.public_id DESC"
+        else:
+            order_by = f"{geo_bucket} ASC, {primary}"
         rows = frappe.db.sql(
             f"""
             SELECT a.name, a.public_id, a.title, a.status, a.country, a.location, loc.location AS location_name, a.category, a.seller,
