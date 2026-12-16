@@ -116,8 +116,8 @@ def validate_manifest(doc):
         validate_registry(terrain)
     imagery = doc["datasets"].get("imagery")
     if "imagery" in doc["datasets"]:
-        from maps_imagery import validate_registry
-        validate_registry(imagery)
+        from maps_imagery_collection import validate_collection
+        validate_collection(imagery)
     v = doc["datasets"]["vector"]
     exact(v, ("version", "format", "schema", "object", "sha256", "probe_sha256", "bytes", "attribution", "min_zoom", "max_zoom", "bounds_e7", "layers"))
     require(v["format"] == "pmtiles" and v["schema"] == "openmaptiles", "Unsupported vector format/schema")
@@ -203,6 +203,7 @@ def map_types(terrain, imagery=None):
 
 
 def capabilities(vector, terrain=None, imagery=None):
+    from maps_imagery_collection import detail_capabilities
     declared = buildings_3d_declared(vector)
     return {"buildings_3d": {"dataset_declared": declared,
                              "layer_id": BUILDING_3D_LAYER if declared else None,
@@ -212,7 +213,7 @@ def capabilities(vector, terrain=None, imagery=None):
                 "dataset_declared": True, "map_type": "terrain", "bounds_e7": terrain["bounds_e7"],
                 "min_zoom": terrain["coverage"][0], "configuration": {"source": "elevation", "exaggeration": 1},
                 "renderer_acceptance_required": True},
-            "imagery": None if imagery is None else {"map_types": ["satellite", "hybrid"], "bounds_e7": imagery["bounds_e7"], "min_zoom": imagery["coverage"][0], "max_native_zoom": imagery["coverage"][-1], "native_resolution_mm": imagery["provenance"]["native_resolution_mm"], "renderer_acceptance_required": True}}
+            "imagery": None if imagery is None else {"map_types": ["satellite", "hybrid"], "bounds_e7": imagery["bounds_e7"], "min_zoom": imagery["coverage"][0], "max_native_zoom": imagery["coverage"][-1], "native_resolution_mm": imagery["provenance"]["native_resolution_mm"], "renderer_acceptance_required": True, **detail_capabilities(imagery)}}
 
 
 def style_key(profile, checksum):
@@ -277,6 +278,8 @@ def generate_release_style(profile, vector, base, pack, terrain=None, imagery=No
         from maps_imagery import add_imagery
         require(imagery is not None, "Imagery data missing")
         add_imagery(style, imagery, base, profile)
+        from maps_imagery_collection import add_detail_layers
+        add_detail_layers(style, imagery, base)
     return style
 
 
@@ -355,8 +358,8 @@ def build_release(path: Path, dataset_version: str, public_base_url: str, glyph_
         terrain, _ = import_package(terrain_dir)
     imagery = None
     if imagery_dir is not None:
-        from maps_imagery import import_package
-        imagery, _ = import_package(imagery_dir)
+        from maps_imagery_collection import import_collection
+        imagery = import_collection(imagery_dir)
     styles = {profile: canonical(generate_release_style(profile, vector, base, pack, terrain, imagery)) for profile in profiles(terrain, imagery)}
     descriptors = {profile: {"object": style_key(profile, sha(raw)), "sha256": sha(raw), "bytes": len(raw), "label_mode": "none" if profile == "satellite" else "hosted-glyphs"} for profile, raw in styles.items()}
     payload = {"schema_version": SCHEMA_VERSION, "public_base_url": base, "datasets": {"vector": vector, **({"terrain": terrain} if terrain is not None else {}), **({"imagery": imagery} if imagery is not None else {})}, "map_types": map_types(terrain, imagery), "styles": descriptors, "assets": pack, "capabilities": capabilities(vector, terrain, imagery)}
@@ -493,11 +496,10 @@ def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_di
             require(file_identity(local) == (descriptor["sha256"], descriptor["bytes"]), "Terrain changed after validation")
             store.upload_vector(local, descriptor)
     if imagery_dir is not None:
-        from maps_imagery import FILENAME
-        descriptor = doc["datasets"]["imagery"]["archive"]
-        local = imagery_dir / FILENAME
-        require(file_identity(local) == (descriptor["sha256"], descriptor["bytes"]), "Imagery changed after validation")
-        store.upload_vector(local, descriptor)
+        from maps_imagery_collection import archive_paths
+        for local, descriptor in archive_paths(imagery_dir, doc["datasets"]["imagery"]):
+            require(file_identity(local) == (descriptor["sha256"], descriptor["bytes"]), "Imagery changed after validation")
+            store.upload_vector(local, descriptor)
     for path, raw in files.items():
         store.put_immutable(assets.asset_key(doc["assets"], path), raw, assets.mime(path))
     for profile, raw in styles.items():
@@ -521,7 +523,9 @@ def activate_release(store, release_id, expected_etag, verify_public, *, global_
         for descriptor in doc["datasets"]["terrain"]["archives"].values():
             store.verify_vector(descriptor)
     if "imagery" in doc["datasets"]:
-        store.verify_vector(doc["datasets"]["imagery"]["archive"])
+        from maps_imagery_collection import datasets
+        for imagery in datasets(doc["datasets"]["imagery"]):
+            store.verify_vector(imagery["archive"])
     for profile, descriptor in doc["styles"].items():
         validate_style(store.read(descriptor["object"]), doc, profile)
     pack = doc["assets"]
@@ -590,9 +594,10 @@ class PublicOrigin:
 
         if "imagery" in doc["datasets"]:
             from maps_imagery import inspect_header as imagery_header
-            imagery = doc["datasets"]["imagery"]
-            descriptor = imagery["archive"]
-            imagery_header(self.verify_range(descriptor), descriptor["bytes"], imagery["coverage"])
+            from maps_imagery_collection import datasets
+            for imagery in datasets(doc["datasets"]["imagery"]):
+                descriptor = imagery["archive"]
+                imagery_header(self.verify_range(descriptor), descriptor["bytes"], imagery["coverage"])
 
     def verify_range(self, vector):
         end = min(PROBE_BYTES, vector["bytes"]) - 1
