@@ -47,6 +47,7 @@ def run_ads_api(
     fallback: str,
     log_title: str,
     transactional: bool = False,
+    redact_diagnostics: bool = False,
 ) -> dict[str, Any]:
     """Run one Ads operation and normalize domain failures.
 
@@ -77,7 +78,7 @@ def run_ads_api(
         from .errors import AdsNotFoundError
 
         return ads_fail(AdsNotFoundError("Ad not found."), fallback=fallback)
-    except Exception:
+    except Exception as exc:
         _rollback()
-        frappe.log_error(frappe.get_traceback(), log_title)
+        frappe.log_error(f"Unexpected Ads failure: {type(exc).__name__}" if redact_diagnostics else frappe.get_traceback(), log_title)
         return fail(fallback, error="INTERNAL_ERROR", http_status=500)

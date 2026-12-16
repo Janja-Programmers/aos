@@ -620,6 +620,7 @@ def _normalize_listing_filters(
     allowed_fields: Iterable[str],
     include_cursor: bool,
     default_sort: str = "rating_high",
+    allow_nearest: bool = False,
 ) -> dict[str, Any]:
     ensure_known_fields(payload, allowed_fields)
     limit, offset = normalize_pagination(payload)
@@ -632,7 +633,7 @@ def _normalize_listing_filters(
         )
     except AdsValidationError as exc:
         raise AdsValidationError("Invalid sort.", code="VALIDATION_ERROR") from exc
-    if sort not in PUBLIC_LIST_SORTS:
+    if sort not in PUBLIC_LIST_SORTS and not (allow_nearest and sort == "nearest"):
         raise AdsValidationError("Invalid sort.", code="VALIDATION_ERROR")
     promotion = normalize_text(payload.get("promotion_type"), field="promotion_type", max_length=32)
     if promotion and promotion not in PUBLIC_PROMOTION_TYPES:
@@ -671,12 +672,23 @@ def _normalize_listing_filters(
 
 def normalize_public_list_filters(payload: Mapping[str, Any]) -> dict[str, Any]:
     from .constants import PUBLIC_LIST_FIELDS
+    from .nearby import normalize_nearby
 
+    ensure_known_fields(payload, PUBLIC_LIST_FIELDS)
+    nearby = normalize_nearby(payload)
     result = _normalize_listing_filters(
         payload,
         allowed_fields=PUBLIC_LIST_FIELDS,
         include_cursor=True,
+        default_sort="nearest" if nearby else "rating_high",
+        allow_nearest=nearby is not None,
     )
+    if nearby:
+        if result["sort"] != "nearest":
+            raise AdsValidationError("Nearby search requires nearest sort.", code="INVALID_AD_INPUT")
+        if result["cursor"]:
+            raise AdsValidationError("Nearby search uses offset pagination.", code="INVALID_AD_CURSOR")
+        result["nearby"] = nearby
     if result["q"] and len(result["q"]) < 2:
         raise AdsValidationError(
             "Search query must contain at least two characters.",

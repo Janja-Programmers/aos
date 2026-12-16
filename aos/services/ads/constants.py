@@ -122,6 +122,9 @@ PUBLIC_LIST_FIELDS = frozenset(
         "limit",
         "offset",
         "cursor",
+        "latitude",
+        "longitude",
+        "radius_km",
     }
 )
 REPORT_AD_FIELDS = frozenset({"ad", "ad_id", "reason", "details"})
