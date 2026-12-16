@@ -118,7 +118,68 @@ def list_map_rows(
         "COALESCE(p.account_status, 'Active') = 'Active'",
         "COALESCE(s.has_location, 0) = 1",
         "s.latitude IS NOT NULL",
-        "s.longitude IS NOT NULL",
+        "s.longitude BETWEEN -180 AND 180",
+        "s.country_code REGEXP '^[A-Za-z]{2}
+    ]
+    params: list[Any] = [STATUS_ACTIVE, request["south"], request["north"]]
+    if request.get("crosses_antimeridian"):
+        conditions.append("(s.longitude >= %s OR s.longitude <= %s)")
+    else:
+        conditions.append("s.longitude BETWEEN %s AND %s")
+    params.extend([request["west"], request["east"]])
+
+    clean_viewer = str(viewer or "").strip()
+    if clean_viewer and clean_viewer != "Guest":
+        conditions.append("s.user != %s")
+        params.append(clean_viewer)
+        conditions.append(
+            """
+            NOT EXISTS (
+                SELECT 1 FROM `tabAOS User Block` b
+                WHERE b.status = 'Active'
+                  AND ((b.blocker_user = %s AND b.blocked_user = s.user)
+                    OR (b.blocked_user = %s AND b.blocker_user = s.user))
+            )
+            """
+        )
+        params.extend([clean_viewer, clean_viewer])
+    if request.get("seller_type"):
+        conditions.append("s.seller_type = %s")
+        params.append(request["seller_type"])
+    if request.get("business_category"):
+        conditions.append("s.business_category = %s")
+        params.append(request["business_category"])
+    if request.get("is_verified") is not None:
+        conditions.append("COALESCE(p.is_verified, 0) = %s")
+        params.append(1 if request["is_verified"] else 0)
+
+    rows = frappe.db.sql(
+        f"""
+        SELECT
+            s.name, s.public_id, s.user, s.business_category, s.seller_type,
+            s.location_name, s.locality, s.region, s.country_code,
+            s.latitude, s.longitude,
+            COALESCE(p.is_verified, 0) AS is_verified
+        FROM `tabAOS Seller` s
+        INNER JOIN `tabUser` u ON u.name = s.user
+        INNER JOIN `tabAOS Profile` p ON p.user = s.user
+        WHERE {' AND '.join(conditions)}
+        ORDER BY
+            COALESCE(p.is_verified, 0) DESC,
+            s.creation DESC,
+            s.name ASC
+        LIMIT %s
+        """,
+        (*params, max(1, int(maximum_rows))),
+        as_dict=True,
+    )
+    verification = get_request_summaries_for_users([str(row.user) for row in rows if row.user])
+    for row in rows:
+        summary = verification.get(str(row.user))
+        row.verification_type = getattr(summary, "verification_type", None) if summary else None
+        row.verification_status = getattr(summary, "status", None) if summary else None
+    return rows
+",
         "s.latitude BETWEEN %s AND %s",
     ]
     params: list[Any] = [STATUS_ACTIVE, request["south"], request["north"]]
