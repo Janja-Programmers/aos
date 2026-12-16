@@ -37,8 +37,8 @@ This table is generated from the current `@frappe.whitelist` declarations. Busin
 |---|---|---|---|
 | `autocomplete_places` | GET | Guest allowed | Client |
 | `calculate_route` | POST | Session required | Client |
-| `navigate_route` | POST | Session required | Client |
 | `get_map_config` | GET | Guest allowed | Client |
+| `navigate_route` | POST | Session required | Client |
 | `reverse_geocode` | GET | Guest allowed | Client |
 | `search_places` | GET | Guest allowed | Client |
 
