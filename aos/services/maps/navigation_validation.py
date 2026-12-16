@@ -5,6 +5,8 @@ import json
 import re
 
 from .errors import MapsValidationError
+from .navigation import MAX_NAVIGATION_POINTS
+from aos.api.maps.constants import ROUTE_MAX_LOCATIONS
 from .validation import validate_route_request, validate_latitude, validate_longitude, validate_coordinate, validate_integer
 
 _FIELDS = {
@@ -51,6 +53,8 @@ def _index(raw, name, maximum, *, optional=False):
 
 
 def validate_navigation_request(payload):
+    if type(payload) is not dict:
+        raise MapsValidationError("Navigation request must be an object.")
     action = payload.get("action")
     if not isinstance(action, str) or action not in _FIELDS or not payload.keys() <= _FIELDS[action]:
         raise MapsValidationError("Invalid navigation action or fields.")
@@ -64,9 +68,9 @@ def validate_navigation_request(payload):
     result = {"action": action, "navigation_id": _identifier(payload.get("navigation_id"), r"[a-f0-9]{32}"),
               "fix": {"latitude": validate_latitude(fix["latitude"]), "longitude": validate_longitude(fix["longitude"]),
                       "accuracy_meters": validate_coordinate(value=fix["accuracy_meters"], label="accuracy_meters", minimum=0, maximum=10000)},
-              "leg_index": _index(payload.get("leg_index"), "leg_index", 8)}
+              "leg_index": _index(payload.get("leg_index"), "leg_index", ROUTE_MAX_LOCATIONS - 2)}
     if action == "progress":
-        result["previous_segment_index"] = _index(payload.get("previous_segment_index"), "previous_segment_index", 19999, optional=True)
+        result["previous_segment_index"] = _index(payload.get("previous_segment_index"), "previous_segment_index", MAX_NAVIGATION_POINTS - 2, optional=True)
     else:
-        result["next_location_index"] = _index(payload.get("next_location_index"), "next_location_index", 9)
+        result["next_location_index"] = _index(payload.get("next_location_index"), "next_location_index", ROUTE_MAX_LOCATIONS - 1)
     return result

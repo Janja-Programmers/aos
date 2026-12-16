@@ -67,7 +67,8 @@ def validate_plan_size(route):
         count += len(points)
         if count > MAX_NAVIGATION_POINTS:
             raise MapsValidationError("Route is too large for navigation progress.")
-        if not any(a != b for a, b in zip(points, points[1:])):
+        if not any(_angle(_unit(a[0]/1e6, a[1]/1e6), _unit(b[0]/1e6, b[1]/1e6))*EARTH_RADIUS > 0.01
+                   for a, b in zip(points, points[1:])):
             raise MapsValidationError("Route has no usable navigation geometry.")
 
 
@@ -117,7 +118,7 @@ def navigation_progress(route, fix, leg_index, previous_segment_index=None):
     if not eligible:
         return result
     best = min(eligible, key=lambda c: (c[0], abs(c[1]-previous_segment_index) if previous_segment_index is not None else c[1], c[1]))
-    if best[0] > threshold:
+    if best[0] > threshold or closest[0] + max(5, accuracy) < best[0]:
         return result  # A nearby nonlocal branch is not proof of off-route movement.
     if any(c[0] <= best[0]+max(5, accuracy) and abs(c[4]-best[4]) > 100 for c in eligible):
         return result  # Ambiguous crossing or parallel/looping route.

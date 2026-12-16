@@ -12,6 +12,7 @@ from .navigation import (MAX_NAVIGATION_BYTES, NAVIGATION_TTL_SECONDS, navigatio
 from .providers import motorcycle_routing_enabled, routing_enabled, routing_revision
 from .routing import valid_cached_routes
 from .service import MapsService
+from .validation import validate_route_request
 
 
 def _missing():
@@ -30,7 +31,7 @@ def _check_mode(request):
         raise MapsDependencyError("Motorcycle routing is not enabled.", code="MAP_TRAVEL_MODE_UNAVAILABLE")
 
 
-def _snapshot(user, request, response, route_id):
+def _snapshot(user, request, response, route_id, revision):
     payload = {key: value for key, value in response.items() if key != "cached"}
     if not valid_cached_routes(payload, request):
         raise MapsDependencyError("Route is not available for navigation.")
@@ -40,7 +41,7 @@ def _snapshot(user, request, response, route_id):
     validate_plan_size(route)
     # Retain the selected route only, not all alternatives.
     chosen = {**payload, "routes": [route], "recommended_route_id": route_id}
-    plan = {"id": secrets.token_hex(16), "revision": routing_revision(), "request": request,
+    plan = {"id": secrets.token_hex(16), "revision": revision, "request": request,
             "result": chosen, "expires_at": int(time.time()) + NAVIGATION_TTL_SECONDS}
     if len(json.dumps(plan, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_NAVIGATION_BYTES:
         raise MapsValidationError("Route is too large for navigation progress.")
@@ -60,7 +61,7 @@ def _load(user, navigation_id):
         raise _missing()
     request = plan["request"]
     try:
-        if not valid_cached_routes(plan["result"], request) or len(plan["result"]["routes"]) != 1:
+        if validate_route_request(request) != request or not valid_cached_routes(plan["result"], request) or len(plan["result"]["routes"]) != 1:
             raise _missing()
     except (KeyError, TypeError, ValueError, AttributeError):
         raise _missing() from None
@@ -77,17 +78,16 @@ def navigate(user, request):
         response = MapsService().route(original)
         if revision != routing_revision():
             raise MapsDependencyError("Routing data changed. Calculate the route again.")
-        return _snapshot(user, original, response, request["route_id"])
+        return _snapshot(user, original, response, request["route_id"], revision)
     plan = _load(user, request["navigation_id"])
     route = plan["result"]["routes"][0]
     if action == "progress":
         return navigation_progress(route, request["fix"], request["leg_index"], request["previous_segment_index"])
     recovered = recovery_request(plan["request"], request["fix"], request["leg_index"], request["next_location_index"])
     # Revalidate the constructed route (including consecutive duplicate locations).
-    from .validation import validate_route_request
     recovered = validate_route_request(recovered)
     revision = routing_revision()
     response = MapsService().route(recovered)
     if revision != routing_revision():
         raise MapsDependencyError("Routing data changed. Calculate the route again.")
-    return _snapshot(user, recovered, response, response["recommended_route_id"])
+    return _snapshot(user, recovered, response, response["recommended_route_id"], revision)
