@@ -12,7 +12,7 @@ import maps_release as r
 import maps_vector as v
 
 
-def world_fixture(omit=None, duplicate=False):
+def world_fixture(omit=None, duplicate=False, building_layer=None):
     raw = bytearray(sampled_archive())
     plan = v.global_sample_plan()
     metadata_start, metadata_size = struct.unpack_from("<2Q", raw, 24)
@@ -25,7 +25,7 @@ def world_fixture(omit=None, duplicate=False):
         name = b"fixture" if duplicate else f"fixture {index}".encode()
         data = (layer("place", ["name"], [field(1, name)], [([0, 0], 1)])
                 + layer("transportation", ["class"], [field(1, b"primary")], [([0, 0], 2)])
-                + layer("building", [], [], [([], 3)])
+                + (building_layer if building_layer is not None else layer("building", [], [], [([], 3)]))
                 + layer("poi", ["name", "class", "subclass"], [field(1, name), field(1, b"other"), field(1, b"museum")], [([0, 0, 1, 1, 2, 2], 1)])
                 + layer("transportation_name", ["ref"], [field(1, b"A1")], [([0, 0], 2)]))
         entries.append((v.tile_id(*xyz), 1, len(payload), len(data)))
