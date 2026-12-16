@@ -7,6 +7,7 @@ import unicodedata
 from typing import Any
 
 from .errors import MapsValidationError
+from .search_policy import lexical_score, viewport_contains
 
 _COORDINATES = re.compile(r"^([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))\s*,\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
 
@@ -192,28 +193,51 @@ def distance_meters(a: dict, b: dict) -> float:
     return 12_742_000 * math.asin(math.sqrt(min(1, max(0, h))))
 
 
-def ranked_places(places: list[dict], request: dict) -> list[dict]:
-    query = folded(request["query"])
-    bias = coordinates(request.get("latitude"), request.get("longitude"))
+def place_matches_request(place: dict, request: dict) -> bool:
     country = request.get("country_code")
+    if country and place["address"]["country_code"] != country:
+        return False
+    if request.get("category") and place["category"] != request["category"]:
+        return False
+    point = place["coordinates"]
+    if request.get("viewport") and not viewport_contains(request["viewport"], point):
+        return False
+    radius = request.get("radius_meters")
+    if radius is not None:
+        bias = coordinates(request.get("latitude"), request.get("longitude"))
+        if bias is None or distance_meters(bias, point) > radius:
+            return False
+    return True
+
+
+def ranked_places(places: list[dict], request: dict) -> list[dict]:
+    bias = coordinates(request.get("latitude"), request.get("longitude"))
+    viewport = request.get("viewport")
+    if bias is None and viewport:
+        west, east = viewport["west"], viewport["east"]
+        center = west + ((east - west) % 360) / 2
+        bias = {"latitude": (viewport["south"] + viewport["north"]) / 2,
+                "longitude": (center + 180) % 360 - 180}
     seen_ids, seen_points = set(), set()
     ranked = []
     for index, place in enumerate(places):
-        if country and place["address"]["country_code"] != country:
+        if not place_matches_request(place, request):
             continue
-        name = folded(place["name"])
         point = place["coordinates"]
-        # Never merge distinct stable OSM objects solely because names match.
         identity = place["id"]
-        fallback = (name, place["category"], point["latitude"], point["longitude"], folded(place["address"]["formatted"]))
+        fallback = (folded(place["name"]), place["category"], point["latitude"], point["longitude"],
+                    folded(place["address"]["formatted"]))
         if (identity and identity in seen_ids) or (not identity and fallback in seen_points):
             continue
         if identity:
             seen_ids.add(identity)
         seen_points.add(fallback)
-        lexical = 2 if name == query else 1 if name.startswith(query) else 0
-        # Keep provider relevance dominant within each lexical group; proximity
-        # is a bounded adjustment (at most two provider positions).
-        proximity = 2 / (1 + distance_meters(bias, point) / 10_000) if bias else 0
-        ranked.append(((-lexical, index - proximity, index), place))
+        distance = distance_meters(bias, point) if bias else 0
+        if request.get("discovery"):
+            score = (distance, index)
+        else:
+            lexical, matched = lexical_score(place, request["query"], request.get("address_parts"))
+            proximity = 2 / (1 + distance / 10_000) if bias else 0
+            score = (-lexical, -matched, index - proximity, index)
+        ranked.append((score, place))
     return [place for _, place in sorted(ranked, key=lambda item: item[0])[:request["limit"]]]

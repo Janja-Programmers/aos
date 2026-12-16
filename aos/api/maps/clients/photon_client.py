@@ -48,8 +48,11 @@ class PhotonClient:
 		longitude: float | None = None,
 		country_code: str | None = None,
 		language: str | None = None,
+		bounds: dict | None = None,
 	) -> list[dict]:
 		params: dict[str, Any] = {"q": query, "limit": limit}
+		if bounds is not None:
+			params["bbox"] = ",".join(str(bounds[k]) for k in ("west", "south", "east", "north"))
 		if latitude is not None and longitude is not None:
 			params.update({
 				"lat": latitude,

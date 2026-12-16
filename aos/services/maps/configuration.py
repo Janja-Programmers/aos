@@ -6,6 +6,7 @@ from aos.api.maps.constants import AUTOCOMPLETE_MAX_LIMIT, SEARCH_MAX_LIMIT, ROU
 from .errors import MapsDependencyError
 from .public_url import normalize_public_base
 from .providers import geocoder_order, motorcycle_routing_enabled, routing_enabled
+from .search_policy import CATEGORY_QUERIES, SEARCH_CATEGORIES, MIN_RADIUS_METERS, MAX_RADIUS_METERS, MAX_VIEWPORT_SPAN
 
 
 def map_configuration() -> dict:
@@ -21,7 +22,10 @@ def map_configuration() -> dict:
         modes.append("motorcycle")
     return {"schema_version": 1, "asset_release_pointer_url": manifest,
             "geocoding": {"configured": bool(geocoder_order()), "coordinate_search": True,
-                          "autocomplete_max_limit": AUTOCOMPLETE_MAX_LIMIT, "search_max_limit": SEARCH_MAX_LIMIT},
+                          "autocomplete_max_limit": AUTOCOMPLETE_MAX_LIMIT, "search_max_limit": SEARCH_MAX_LIMIT,
+                          "search_filters": {"categories": sorted(SEARCH_CATEGORIES), "discovery_categories": sorted(CATEGORY_QUERIES),
+                                             "structured_address": True, "viewport_max_span_degrees": MAX_VIEWPORT_SPAN,
+                                             "radius_min_meters": MIN_RADIUS_METERS, "radius_max_meters": MAX_RADIUS_METERS}},
             "routing": {"configured": bool(modes), "travel_modes": modes, "max_locations": ROUTE_MAX_LOCATIONS,
                         "max_alternatives": ROUTE_MAX_ALTERNATIVES, "traffic_available": False},
             "availability_basis": "configuration_not_health"}
