@@ -59,8 +59,8 @@ def main() -> int:
 			content, encoding="utf-8"
 		)
 	for static in sorted((source / "snippets").glob("*.conf")):
-		if static.name == "rate-limits.conf":
-			shutil.copyfile(static, output / "conf.d" / "aos-rate-limits.conf")
+		if static.name in {"rate-limits.conf", "api-access-log.conf"}:
+			shutil.copyfile(static, output / "conf.d" / f"aos-{static.name}")
 		else:
 			shutil.copyfile(static, output / "snippets" / f"aos-{static.name}")
 	print(output)

@@ -4,6 +4,8 @@ server {
 
     server_name ${AOS_API_DOMAIN};
 
+    access_log /var/log/nginx/aos-api.access.log aos_api_private;
+
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/letsencrypt;
         default_type text/plain;
@@ -26,6 +28,8 @@ server {
     ${NGINX_HTTP2_DIRECTIVE}
 
     server_name ${AOS_API_DOMAIN};
+
+    access_log /var/log/nginx/aos-api.access.log aos_api_private;
 
     ssl_certificate
         /etc/letsencrypt/live/${AOS_API_DOMAIN}/fullchain.pem;

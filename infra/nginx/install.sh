@@ -413,6 +413,10 @@ require_file \
   "${NGINX_DIR}/snippets/rate-limits.conf" \
   "API rate-limit configuration"
 
+require_file \
+  "${NGINX_DIR}/snippets/api-access-log.conf" \
+  "API privacy-safe access logging"
+
 
 # TLS CERTIFICATES
 domains=(
@@ -498,6 +502,11 @@ install_static_snippet \
   "${NGINX_DIR}/snippets/rate-limits.conf" \
   "${NGINX_CONF_D_DIR}/aos-rate-limits.conf" \
   "API rate-limit configuration"
+
+install_static_snippet \
+  "${NGINX_DIR}/snippets/api-access-log.conf" \
+  "${NGINX_CONF_D_DIR}/aos-api-access-log.conf" \
+  "API privacy-safe access logging"
 
 
 # RENDER SITE CONFIGURATIONS
