@@ -356,11 +356,11 @@ All API endpoints use the standard AOS response envelope and stable Maps error m
 
 #### `GET /api/method/aos.api.v1.maps.autocomplete_places`
 
-Guest allowed. Query: required `q` (2-160 normalized characters), optional `limit` (1-8), `country_code`, `language`, and paired `latitude`/`longitude` for ranking bias. The bias does not create a geographic boundary. IP limit: 180/minute. Successful normalized lists are cached for 60 seconds via privacy-safe hashed keys. Clients should debounce search-as-you-type and cancel stale requests; retries should be limited to transient 5xx/network failures with jitter.
+Guest allowed. Query: `q` (2-160 normalized characters), structured `address`, or bounded category-only discovery; optional `limit` (1-8), `country_code`, `language`, paired `latitude`/`longitude` bias, `category`, `viewport`, or `radius_meters`. Bias alone does not create a geographic boundary. IP limit: 180/minute. Successful normalized lists are cached for 60 seconds via privacy-safe hashed keys. Clients should debounce search-as-you-type and cancel stale requests; retries should be limited to transient 5xx/network failures with jitter.
 
 #### `GET /api/method/aos.api.v1.maps.search_places`
 
-Guest allowed. Query: required `q` (2-160), optional `limit` (1-20), `country_code`, `language` and paired `latitude`/`longitude` bias. IP limit: 90/minute. Successful normalized lists are cached for 180 seconds. Empty search is a successful empty result, not a provider leak/error.
+Guest allowed. Query: the same advanced search fields as autocomplete with `limit` (1-20). See [Phase 4 geographic search](../../../infra/maps/PHASE4.md) for the precise request, provider, ranking and cache contracts. Category and viewport/radius are strict filters on returned candidates; category-only discovery requires a bounded area. Structured address input uses provider-native structured search when supported. No claim of exhaustive POI coverage. IP limit: 90/minute. Successful normalized lists are cached for 180 seconds. Empty search is a successful empty result, not a provider leak/error.
 
 #### `GET /api/method/aos.api.v1.maps.reverse_geocode`
 
@@ -858,8 +858,8 @@ The authoritative field-level contract is in the Maps README and implementation.
 | Endpoint | Client action |
 |---|---|
 | `get_map_config` GET | Discover configured asset pointer, services, modes and limits. |
-| `autocomplete_places` GET | Debounce `q`; optional paired coordinates, country and language; use canonical items/count/cached. |
-| `search_places` GET | Send optional bias directly; no parallel autocomplete request or client distance-only reranking is necessary. |
+| `autocomplete_places` GET | Debounce `q` or structured address input; optional category, viewport/radius, paired coordinates, country and language; use canonical items/count/cached. |
+| `search_places` GET | Send text, structured address or bounded category-only discovery and optional filters; no parallel autocomplete request or client distance-only reranking is necessary. |
 | `reverse_geocode` GET | `coordinates` is the requested pin, `place.coordinates` the matched object. Display `place.address.formatted`; never move a selected pin on reverse lookup. |
 | `calculate_route` POST | Authenticated. Use `travel_mode`, `locations`, `alternatives`, `preferences`, `language`; read `routes` and `recommended_route_id`. |
 

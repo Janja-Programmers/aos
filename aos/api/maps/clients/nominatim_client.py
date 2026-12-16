@@ -74,6 +74,8 @@ class NominatimClient:
         longitude: float | None = None,
         country_code: str | None = None,
         language: str | None = None,
+        bounds: dict | None = None,
+        address_parts: dict | None = None,
     ) -> list[dict]:
         """
         Search for places globally, with an optional explicit country filter.
@@ -93,8 +95,20 @@ class NominatimClient:
             "limit": limit,
         }
 
+        if address_parts:
+            params.pop("q")
+            street = " ".join(address_parts[k] for k in ("house_number", "street") if k in address_parts)
+            if street:
+                params["street"] = street
+            for source, target in (("locality", "city"), ("region", "state"), ("postcode", "postalcode"), ("country", "country")):
+                if source in address_parts:
+                    params[target] = address_parts[source]
+
         # Soft bias; avoid wrapping viewboxes at the antimeridian.
-        if latitude is not None and longitude is not None:
+        if bounds is not None:
+            params["viewbox"] = ",".join(str(bounds[k]) for k in ("west", "north", "east", "south"))
+            params["bounded"] = 1
+        elif latitude is not None and longitude is not None:
             west, east = max(-180, longitude - 0.25), min(180, longitude + 0.25)
             south, north = max(-90, latitude - 0.25), min(90, latitude + 0.25)
             params["viewbox"] = f"{west},{north},{east},{south}"

@@ -5,7 +5,7 @@ import math
 import re
 from typing import Any
 
-from .geocoding import osm_identity
+from .geocoding import osm_identity, place_matches_request
 
 _PLACE_FIELDS = {"id", "name", "category", "feature_type", "coordinates", "address", "bounding_box"}
 _ADDRESS_LIMITS = {
@@ -80,7 +80,7 @@ def valid_cached_place(value: Any) -> bool:
     )
 
 
-def valid_cached_places(value: Any, *, limit: int, country_code: str | None) -> bool:
+def valid_cached_places(value: Any, *, limit: int, country_code: str | None, request: dict | None = None) -> bool:
     if type(value) is not list or len(value) > limit:
         return False
     seen = set()
@@ -88,6 +88,8 @@ def valid_cached_places(value: Any, *, limit: int, country_code: str | None) -> 
         if not valid_cached_place(place):
             return False
         if country_code and place["address"]["country_code"] != country_code:
+            return False
+        if request is not None and not place_matches_request(place, request):
             return False
         identity = place["id"]
         if identity is not None:

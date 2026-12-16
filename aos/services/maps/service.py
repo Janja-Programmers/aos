@@ -22,6 +22,7 @@ from .observability import defer_telemetry, maps_log, record
 from .provider_http import GEOCODING_BUDGET_SECONDS, ProviderDeadline
 from .providers import geocoder_order, geocoder_revision, motorcycle_routing_enabled, routing_enabled, routing_revision
 from .routing import serialize_routes, valid_cached_routes
+from .search_policy import center_for, PHOTON_DISCOVERY, provider_boxes
 
 
 class MapsService:
@@ -39,9 +40,9 @@ class MapsService:
             record(f"cache.{operation}", "bypass")
             return {"items": [coordinate_place(request["coordinate_query"])], "count": 1, "cached": False}
         providers = geocoder_order()
-        key = maps_cache_key(operation, {"request": request, "providers": providers, "revision": geocoder_revision()})
+        key = maps_cache_key(operation + "-v2", {"request": request, "providers": providers, "revision": geocoder_revision()})
         cached = get_cached_json(key, expected_type=list)
-        if valid_cached_places(cached, limit=request["limit"], country_code=request.get("country_code")):
+        if valid_cached_places(cached, limit=request["limit"], country_code=request.get("country_code"), request=request):
             record(f"cache.{operation}", "hit")
             return {"items": cached, "count": len(cached), "cached": True}
         record(f"cache.{operation}", "miss" if cached is None else "invalid")
@@ -144,9 +145,25 @@ class MapsService:
                 client = get_photon_client(deadline=deadline) if photon else get_nominatim_client(deadline=deadline)
                 try:
                     search = client.autocomplete_places if photon else client.search_places
-                    raw = search(query=request["query"], limit=min(20, request["limit"] * 2),
-                                 latitude=request.get("latitude"), longitude=request.get("longitude"),
-                                 country_code=request.get("country_code"), language=request.get("language"))
+                    constrained = bool(request.get("category") or request.get("viewport") or request.get("radius_meters"))
+                    options = {"query": request["query"], "limit": min(40, max(20, request["limit"] * 3)) if constrained else min(20, request["limit"] * 2),
+                               "latitude": request.get("latitude"), "longitude": request.get("longitude"),
+                               "country_code": request.get("country_code"), "language": request.get("language")}
+                    if request.get("address_parts"):
+                        options["address_parts"] = request["address_parts"]
+                    if request.get("discovery"):
+                        center = center_for(request)
+                        options.update(center or {})
+                        if photon:
+                            options["query"] = None
+                            options["include_categories"] = PHOTON_DISCOVERY[request["category"]]
+                    raw = []
+                    for bounds in provider_boxes(request):
+                        deadline.check(MapsDependencyError)
+                        candidate_options = dict(options)
+                        if bounds is not None:
+                            candidate_options["bounds"] = bounds
+                        raw.extend(search(**candidate_options))
                 finally:
                     client.close()
                 deadline.check(MapsDependencyError)

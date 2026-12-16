@@ -42,14 +42,30 @@ class PhotonClient:
 	def autocomplete_places(
 		self,
 		*,
-		query: str,
+		query: str | None,
 		limit: int,
 		latitude: float | None = None,
 		longitude: float | None = None,
 		country_code: str | None = None,
 		language: str | None = None,
+		bounds: dict | None = None,
+		include_categories: tuple[str, ...] | None = None,
+		address_parts: dict | None = None,
 	) -> list[dict]:
-		params: dict[str, Any] = {"q": query, "limit": limit}
+		params: dict[str, Any] = {"limit": limit}
+		endpoint = "/api"
+		if address_parts and "country" not in address_parts:
+			endpoint = "/structured"
+			fields = {"house_number": "housenumber", "street": "street", "locality": "city", "region": "state", "postcode": "postcode"}
+			params.update({fields[k]: v for k, v in address_parts.items()})
+		elif query:
+			params["q"] = query
+		elif not include_categories or bounds is None:
+			raise PhotonClientError("Category discovery requires bounded filters.")
+		if include_categories:
+			params["include"] = ",".join(include_categories)
+		if bounds is not None:
+			params["bbox"] = ",".join(str(bounds[k]) for k in ("west", "south", "east", "north"))
 		if latitude is not None and longitude is not None:
 			params.update({
 				"lat": latitude,
@@ -61,7 +77,7 @@ class PhotonClient:
 		photon_language = _canonical_photon_language(language)
 		if photon_language:
 			params["lang"] = photon_language
-		payload = self._get_json(endpoint="/api", params=params, operation="place search")
+		payload = self._get_json(endpoint=endpoint, params=params, operation="place search")
 		return _features(payload, operation="place search")
 
 	def reverse_geocode(

@@ -37,6 +37,7 @@ from aos.services.sellers.constants import (
 
 from .errors import MapsValidationError
 from .geocoding import parse_coordinate_query
+from .search_policy import ADDRESS_FIELDS, CATEGORY_QUERIES, SEARCH_CATEGORIES, MIN_RADIUS_METERS, MAX_RADIUS_METERS, MAX_VIEWPORT_SPAN
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
@@ -46,7 +47,7 @@ _MAX_ROUTE_JSON_BYTES = 64 * 1024
 _MAX_VIEWPORT_SPAN_DEGREES = 30.0
 _HIGH_ZOOM_MAX_SPAN_DEGREES = 2.0
 
-_SEARCH_KEYS = frozenset({"q", "limit", "country_code", "language", "latitude", "longitude"})
+_SEARCH_KEYS = frozenset({"q", "limit", "country_code", "language", "latitude", "longitude", "category", "viewport", "radius_meters", "address"})
 _REVERSE_KEYS = frozenset({"latitude", "longitude", "language"})
 _ROUTE_KEYS = frozenset({"locations", "travel_mode", "alternatives", "preferences", "language"})
 _MAP_POINTS_KEYS = frozenset(
@@ -68,31 +69,96 @@ def validate_search_request(
 ) -> dict[str, Any]:
 	request = _mapping(payload)
 	_reject_unknown(request, _SEARCH_KEYS)
-	if not isinstance(request.get("q"), str):
-		raise MapsValidationError("Search query must be text.", code="INVALID_SEARCH_QUERY")
-	query = normalize_required_text(request.get("q"), label="Search query", max_length=SEARCH_MAX_QUERY_LENGTH)
-	if len(query) < SEARCH_MIN_QUERY_LENGTH:
-		raise MapsValidationError(
-			f"Search query must contain at least {SEARCH_MIN_QUERY_LENGTH} characters.",
-			code="INVALID_SEARCH_QUERY",
-		)
+	category = validate_choice(request.get("category"), label="category", default=None, allowed=SEARCH_CATEGORIES)
+	address = _search_address(request.get("address"))
+	viewport = _search_viewport(request.get("viewport"))
 	latitude = validate_optional_latitude(request.get("latitude"))
 	longitude = validate_optional_longitude(request.get("longitude"))
 	if (latitude is None) != (longitude is None):
 		raise MapsValidationError("Both latitude and longitude are required when using location bias.")
+	radius = validate_integer(request.get("radius_meters"), label="radius_meters", default=None,
+		minimum=MIN_RADIUS_METERS, maximum=MAX_RADIUS_METERS)
+	if radius is not None and latitude is None:
+		raise MapsValidationError("A radius requires latitude and longitude.")
+	if radius is not None and viewport is not None:
+		raise MapsValidationError("Use either viewport or radius, not both.")
 	country = validate_country_code(request.get("country_code"))
-	point = parse_coordinate_query(query)
-	if point is not None and country:
-		raise MapsValidationError("A coordinate query cannot include a country filter.")
+	raw_query = request.get("q")
+	if raw_query is not None and not isinstance(raw_query, str):
+		raise MapsValidationError("Search query must be text.", code="INVALID_SEARCH_QUERY")
+	query = normalize_optional_text(raw_query, label="Search query", max_length=SEARCH_MAX_QUERY_LENGTH)
+	if query and address:
+		raise MapsValidationError("Use either q or structured address, not both.")
+	discovery = not query and not address
+	if discovery:
+		if category not in CATEGORY_QUERIES or (radius is None and viewport is None):
+			raise MapsValidationError("Category discovery requires a supported category and viewport or radius.", code="INVALID_SEARCH_QUERY")
+		query = CATEGORY_QUERIES[category]
+	elif address:
+		street = " ".join(address[k] for k in ("house_number", "street") if k in address)
+		query = ", ".join(v for v in (street, *(address.get(k) for k in ADDRESS_FIELDS[2:])) if v)
+		query = normalize_required_text(query, label="Structured address", max_length=SEARCH_MAX_QUERY_LENGTH)
+	if len(query) < SEARCH_MIN_QUERY_LENGTH:
+		raise MapsValidationError(
+			f"Search query must contain at least {SEARCH_MIN_QUERY_LENGTH} characters.", code="INVALID_SEARCH_QUERY")
+	point = parse_coordinate_query(query) if not address and not discovery else None
+	if point is not None and (country or category or radius is not None or viewport is not None):
+		raise MapsValidationError("A coordinate query cannot include geographic or category filters.")
 	return {
-		"query": query,
-		"coordinate_query": point,
+		"query": query, "coordinate_query": point,
 		"limit": validate_limit(request.get("limit"), default=default_limit, maximum=max_limit),
-		"country_code": country,
-		"language": validate_language(request.get("language")),
-		"latitude": latitude,
-		"longitude": longitude,
+		"country_code": country, "language": validate_language(request.get("language")),
+		"latitude": latitude, "longitude": longitude, "category": category,
+		"viewport": viewport, "radius_meters": radius, "address_parts": address, "discovery": discovery,
 	}
+
+
+def _search_object(raw, label):
+	if raw is None or raw == "":
+		return None
+	if isinstance(raw, str):
+		if len(raw.encode("utf-8")) > 2048:
+			raise MapsValidationError(f"{label} payload is too large.")
+		try:
+			raw = json.loads(raw, object_pairs_hook=_unique_search_fields)
+		except (ValueError, RecursionError) as exc:
+			raise MapsValidationError(f"{label} must be a JSON object.") from exc
+	return _mapping(raw)
+
+
+def _unique_search_fields(pairs):
+	result = {}
+	for key, value in pairs:
+		if key in result:
+			raise ValueError("Duplicate search field")
+		result[key] = value
+	return result
+
+
+def _search_address(raw):
+	value = _search_object(raw, "address")
+	if value is None:
+		return None
+	_reject_unknown(value, frozenset(ADDRESS_FIELDS), label="address")
+	if not value or any(not isinstance(v, str) for v in value.values()):
+		raise MapsValidationError("Structured address requires text fields.")
+	parts = {k: normalize_required_text(v, label=k, max_length=100) for k, v in value.items()}
+	if "house_number" in parts and "street" not in parts:
+		raise MapsValidationError("A house number requires a street.")
+	return parts
+
+
+def _search_viewport(raw):
+	value = _search_object(raw, "viewport")
+	if value is None:
+		return None
+	_reject_unknown(value, frozenset({"west", "south", "east", "north"}), label="viewport")
+	west, east = (validate_longitude(value.get(k)) for k in ("west", "east"))
+	south, north = (validate_latitude(value.get(k)) for k in ("south", "north"))
+	span = _longitude_span(west=west, east=east)
+	if not 0 < span <= MAX_VIEWPORT_SPAN or not 0 < north - south <= MAX_VIEWPORT_SPAN:
+		raise MapsValidationError("Viewport must have positive spans of at most 30 degrees.")
+	return {"west": west, "south": south, "east": east, "north": north}
 
 
 def validate_autocomplete_request(payload: dict[str, Any]) -> dict[str, Any]:
@@ -262,7 +328,7 @@ def validate_coordinate(*, value: Any, label: str, minimum: float, maximum: floa
 		raise MapsValidationError(f"{label} must be a valid number.")
 	try:
 		normalized = float(value)
-	except (TypeError, ValueError) as exc:
+	except (TypeError, ValueError, OverflowError) as exc:
 		raise MapsValidationError(f"{label} must be a valid number.") from exc
 	if not math.isfinite(normalized):
 		raise MapsValidationError(f"{label} must be a finite number.")
