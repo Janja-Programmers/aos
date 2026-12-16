@@ -200,8 +200,9 @@ AOS targets fresh-site installation. `aos.patches.v1_0.add_outbox_indexes` is th
 bench --site <site> execute aos.tasks.outbox.publish_transactional_outbox \
   --kwargs '{"limit":100}'
 bench --site <site> execute aos.services.transactional_outbox.outbox_monitoring_summary
-curl -H "Authorization: Bearer $AOS_METRICS_TOKEN" \
-  https://<private-api>/api/method/aos.api.metrics.background_jobs
+# Send the Frappe metrics credential via stdin, not command-line arguments.
+printf 'X-AOS-Metrics-Token: %s\n' "$AOS_METRICS_TOKEN" | \
+  curl --header @- 'https://<private-api>/api/method/aos.api.metrics.background_jobs'
 curl -H "Authorization: Bearer $AOS_METRICS_TOKEN" \
   http://127.0.0.1:<service-port>/metrics
 ```
