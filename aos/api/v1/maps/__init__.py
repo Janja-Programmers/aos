@@ -12,6 +12,7 @@ from aos.api.shared.transport import execute_endpoint as _execute_endpoint
 
 from aos.api.maps.config import get_map_config_impl as _get_map_config_impl
 from aos.api.maps.navigation import navigate_route_impl as _navigate_route_impl
+from aos.api.maps.advanced import analyze_routes_impl as _analyze_routes_impl
 from aos.api.maps.autocomplete import (
     autocomplete_places_impl as _autocomplete_places_impl,
 )
@@ -71,3 +72,9 @@ def get_map_config(**kwargs):
 def navigate_route(**kwargs):
     """Start a navigation plan, match a fix or explicitly reroute."""
     return _execute_endpoint(_navigate_route_impl, kwargs)
+
+
+@frappe.whitelist(methods=["POST"])
+def analyze_routes(**kwargs):
+    """Calculate bounded geographic graph analysis."""
+    return _execute_endpoint(_analyze_routes_impl, kwargs)

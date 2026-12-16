@@ -70,6 +70,11 @@ class ValhallaClient:
             raise ValhallaClientError("The routing service returned an invalid route response.")
         return result
 
+    def analyze(self, *, request: dict) -> Any:
+        from aos.services.maps.advanced import provider_analysis_request
+        endpoint, payload = provider_analysis_request(request)
+        return self._post_json(endpoint=endpoint, payload=payload, operation="geographic analysis")
+
     def status(self) -> dict:
         """Fetch the internal Valhalla status response."""
 
@@ -121,7 +126,7 @@ class ValhallaClient:
                 if missing is not None:
                     raise missing
             raise ValhallaClientError("The routing service rejected the request.")
-        return read_json(response, ValhallaClientError, deadline=deadline, max_bytes=MAX_ROUTING_BYTES)
+        return read_json(response, ValhallaClientError, deadline=deadline, max_bytes=2 * 1024 * 1024 if operation == "geographic analysis" else MAX_ROUTING_BYTES)
 
     def _log_service_error(
         self,
