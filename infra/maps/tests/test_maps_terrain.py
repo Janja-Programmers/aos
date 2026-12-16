@@ -6,6 +6,7 @@ import json
 import math
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from test_maps_release import archive, glyph_fixture, MemoryS3, OriginSession
@@ -51,7 +52,9 @@ class TerrainTests(unittest.TestCase):
         return r.build_release(self.vector,'test','https://maps.example/basemap',self.glyphs,terrain)
 
     def stage(self,terrain=None):
-        return r.publish(self.store,self.vector,'test','https://maps.example/basemap',self.glyphs,terrain)
+        # This suite tests optional packages against a metadata-only vector fixture.
+        with patch("maps_vector.inspect_global_coverage", return_value={"passed": True}):
+            return r.publish(self.store,self.vector,'test','https://maps.example/basemap',self.glyphs,terrain)
 
     def test_coverage_limits_and_bounds(self):
         self.assertEqual(len(t.coverage_tiles([8,128,128,128,128,10])),21)

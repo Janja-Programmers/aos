@@ -76,8 +76,13 @@ def main():
             filename = env("BASEMAP_PMTILES_FILENAME")
             require(Path(filename).name == filename and filename.endswith(".pmtiles"), "Invalid PMTiles filename")
             root = Path(__file__).resolve().parents[3]
-            doc = publish(store, root / "maps" / "basemap" / dataset_version / filename, dataset_version, env("MAPS_PUBLIC_BASE_URL"), args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global")
+            archive = root / "maps" / "basemap" / dataset_version / filename
+            coverage = {}
+            doc = publish(store, archive, dataset_version, env("MAPS_PUBLIC_BASE_URL"), args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global", coverage_report=coverage)
             result = {"staged": doc["release_id"], "activated": False}
+            if args.scope == "global":
+                result["coverage"] = coverage
+                result["vector_sha256"] = doc["datasets"]["vector"]["sha256"]
         else:
             origin = PublicOrigin(env("MAPS_PUBLIC_BASE_URL"), env("MAPS_WEB_ORIGIN"), global_required=args.scope == "global")
             doc = activate_release(store, args.release_id, args.expect_current, origin.verify, global_required=args.scope == "global")

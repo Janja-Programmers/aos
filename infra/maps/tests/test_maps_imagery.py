@@ -6,6 +6,7 @@ import json
 import math
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from test_maps_release import archive, glyph_fixture, MemoryS3, OriginSession
@@ -44,7 +45,9 @@ class ImageryTests(unittest.TestCase):
         return r.build_release(self.vector,'test','https://maps.example/basemap',self.glyphs,terrain,imagery)
 
     def stage(self, imagery=None, terrain=None):
-        return r.publish(self.store,self.vector,'test','https://maps.example/basemap',self.glyphs,terrain,imagery)
+        # This suite tests optional packages against a metadata-only vector fixture.
+        with patch("maps_vector.inspect_global_coverage", return_value={"passed": True}):
+            return r.publish(self.store,self.vector,'test','https://maps.example/basemap',self.glyphs,terrain,imagery)
 
     def test_optional_profiles_and_coverage(self):
         doc,_,_=self.build(); self.assertIsNone(doc['capabilities']['imagery']); self.assertNotIn('satellite',doc['map_types'])

@@ -76,7 +76,7 @@ def one_of(field, values):
     return ["in", ["get", field], ["literal", list(values)]]
 
 
-def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
+def generate_style_v1(profile, vector, public_vector_url, asset_base, fontstack):
     if profile not in STYLE_PROFILES:
         raise ValueError("Unknown cartographic profile")
     p = PALETTES[profile.rsplit("-", 1)[1]]
@@ -255,3 +255,100 @@ def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
         (item for item in layers if item["type"] == "symbol"), key=lambda item: priority[item["id"]])
     return {"version": 8, "name": f"AOS {profile}", "sources": {"basemap": {"type": "vector", "url": f"pmtiles://{public_vector_url}", "attribution": ATTRIBUTION}}, "layers": layers, "sprite": asset_base + "/sprite", "glyphs": asset_base + "/glyphs/{fontstack}/{range}.pbf",
             "metadata": {"aos:profile": profile, "aos:basemap-version": vector["version"], "aos:basemap-sha256": vector["sha256"], "aos:label-mode": "hosted-glyphs", "aos:language-policy": "local-name"}}
+
+
+# Revision 2 retains the v1 generator and assets verbatim for immutable rollback.
+# Do not modify v1 constants or output when evolving the current style.
+CARTOGRAPHY_REVISION = "2"
+POI_V2_MATCH = tuple((tuple(classes), name) for classes, name in POI_MATCH) + (
+    (("convenience", "department_store", "marketplace", "bakery", "clothes"), "shop"),
+    (("dentist", "veterinary"), "health"),
+    (("ferry_terminal", "tram_stop", "subway", "rail", "public_transport"), "transport"),
+    (("guest_house", "resort"), "lodging"),
+    (("historic", "memorial", "viewpoint", "zoo", "gallery", "theme_park", "fort", "archaeological_site"), "attraction"),
+)
+# Prefer a recognized specific subtype over a broad class. Do not infer a
+# category for arbitrary provider values.
+POI_V2_CATEGORIES = {value: name for values, name in POI_V2_MATCH for value in values}
+NAV_POI_CATEGORIES = ("fuel", "health", "transport")
+
+
+def classify_poi(props):
+    for key in ("subclass", "class"):
+        value = props.get(key)
+        if isinstance(value, str) and value in POI_V2_CATEGORIES:
+            return POI_V2_CATEGORIES[value]
+    return None
+
+
+def generate_style(profile, vector, public_vector_url, asset_base, fontstack):
+    style = generate_style_v1(profile, vector, public_vector_url, asset_base, fontstack)
+    style["metadata"]["aos:cartography-revision"] = CARTOGRAPHY_REVISION
+    navigation = profile.startswith("navigation-")
+    p = PALETTES[profile.rsplit("-", 1)[1]]
+    fields = vector["layers"]
+    items = {item["id"]: item for item in style["layers"]}
+    # Keep highways visually dominant; reduce dense local-road casings and
+    # preserve distinct bridge/tunnel passes in both palettes.
+    for prefix in ("", "bridge-", "tunnel-"):
+        for road, _, _, widths, _ in ROAD_GROUPS:
+            if road not in ("minor", "service"):
+                continue
+            for suffix in ("", "-casing"):
+                item = items.get(prefix + "road-" + road + suffix)
+                if item:
+                    extra = .7 if suffix else 0
+                    item["paint"]["line-width"] = zoom(4, widths[0], 14, widths[1] * .8 + extra, 18, widths[2] * .85 + extra)
+    if "road-references" in items:
+        shield = items["road-references"]
+        # Route lists and long regional identifiers cannot produce huge shields.
+        # Road names remain independent; do not invent or truncate identifiers.
+        shield["filter"] = ["all", shield["filter"], ["<=", ["length", ["to-string", ["get", "ref"]]], 8]]
+        shield["layout"].update({"text-size": zoom(7, 9, 15, 11),
+                                 "icon-size": .65, "icon-text-fit-padding": [0, 2, 0, 2],
+                                 "symbol-spacing": 650, "text-padding": 5})
+    if "building" in items:
+        building = items["building"]
+        building["filter"] = ["==", ["geometry-type"], "Polygon"]
+        building["paint"]["fill-opacity"] = zoom(13, .35 if navigation else .55, 16, .65 if navigation else .9, 18, .8 if navigation else .96)
+    # Empty local strings must not suppress a populated alternative name.
+    for item in style["layers"]:
+        layout = item.get("layout", {})
+        if item["type"] != "symbol" or item["id"] in ("road-references", "house-number-labels"):
+            continue
+        available = [name for name in NAME_FIELDS if name in fields.get(item["source-layer"], ())]
+        if len(available) > 1:
+            layout["text-field"] = ["case", *(part for name in available for part in (
+                ["!=", ["coalesce", ["get", name], ""], ""], ["get", name])), ""]
+    poi_fields = fields.get("poi", ())
+    poi = items.get("poi-labels")
+    detail = items.get("poi-detail-labels")
+    if poi:
+        candidates = [key for key in ("subclass", "class") if key in poi_fields]
+        keys = tuple(POI_V2_CATEGORIES)
+        category = ["case", *(part for key in candidates for part in (
+            one_of(key, keys), ["get", key])), ""]
+        visible = tuple(value for value, icon in POI_V2_CATEGORIES.items() if not navigation or icon in NAV_POI_CATEGORIES)
+        poi["filter"] = ["in", category, ["literal", list(visible)]]
+        poi["layout"]["icon-image"] = ["match", category, *(part for values, icon in POI_V2_MATCH for part in (list(values), icon)), "poi"]
+        if detail:
+            if navigation:
+                # Parking remains a text-only navigation category.
+                detail["filter"] = ["all", ["!", ["in", category, ["literal", list(keys)]]],
+                                    ["any", *(one_of(key, ("parking",)) for key in candidates)]]
+            else:
+                detail["filter"] = ["!", ["in", category, ["literal", list(keys)]]]
+        if not navigation:
+            # Earlier landmark labels with disjoint filters; no duplicate symbols.
+            import copy
+            landmark = copy.deepcopy(poi)
+            landmark["id"] = "landmark-labels"
+            landmark["minzoom"] = 12
+            landmark["layout"]["icon-size"] = zoom(12, .65, 16, .75, 18, .85)
+            landmark["paint"]["text-color"] = p["local_text"]
+            landmark_values = [value for value, icon in POI_V2_CATEGORIES.items() if icon == "attraction"]
+            is_landmark = ["in", category, ["literal", landmark_values]]
+            landmark["filter"] = is_landmark
+            poi["filter"] = ["all", poi["filter"], ["!", is_landmark]]
+            style["layers"].insert(style["layers"].index(poi) + 1, landmark)
+    return style
