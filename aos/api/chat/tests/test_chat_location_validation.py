@@ -41,7 +41,7 @@ class TestChatLocationValidation(unittest.TestCase):
                 location_coordinates({"latitude": x, "longitude": y})
 
     def test_accuracy_is_finite_and_bounded(self):
-        for accuracy in (-1, float("nan"), float("inf"), 10001, "bad"):
+        for accuracy in (-1, float("nan"), float("inf"), 10001, "bad", True):
             with self.subTest(accuracy=accuracy), self.assertRaises(ChatError):
                 location_coordinates({"latitude": 0, "longitude": 0, "accuracy_m": accuracy})
         self.assertEqual(location_coordinates({"latitude": 0, "longitude": 0, "accuracy_m": 50})["accuracy_m"], 50)

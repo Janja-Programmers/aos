@@ -13,14 +13,14 @@ from frappe.utils import add_days, add_to_date, getdate, now_datetime, nowdate
 
 from aos.api.shared.auth import current_user
 from aos.api.shared.market_context import resolve_market_context
-from aos.api.shared.rate_limit import rate_limit, request_ip
+from aos.api.shared.rate_limit import rate_limit, request_ip, rate_limit_key
 from aos.api.shared.responses import ok
 from aos.api.shared.sql_safety import clean_safe_docnames, safe_like_contains
 from aos.api.shared.utils import get_active_wishlist_ad_ids
 from aos.services.ads.api import run_ads_api
 from aos.services.ads.constants import MAX_IMAGES
 from aos.services.ads.errors import AdsValidationError
-from aos.services.ads.nearby import nearby_metadata, nearby_sql
+from aos.services.ads.nearby import NEARBY_IP_LIMIT, nearby_metadata, nearby_sql
 from aos.services.ads.validation import decode_recent_cursor, encode_recent_cursor, normalize_public_list_filters
 from aos.services.currency_conversion import sql_conversion_expressions
 from aos.services.marketplace_discovery.geography import sql_geographic_bucket
@@ -106,6 +106,11 @@ def list_ads_impl(**kwargs):
     def _list():
         filters = normalize_public_list_filters(kwargs)
         nearby = filters.get("nearby")
+        if nearby:
+            limited = rate_limit(key=rate_limit_key("ads", "nearby", request_ip()), ttl_seconds=60,
+                                 limit=NEARBY_IP_LIMIT, message="Too many nearby listing requests.")
+            if limited:
+                return limited
         if filters["cursor"] and (filters["sort"] != "recent" or filters["offset"] != 0 or filters["q"]):
             raise AdsValidationError("Cursor pagination requires recent sort, zero offset, and no search query.", code="INVALID_AD_CURSOR")
 

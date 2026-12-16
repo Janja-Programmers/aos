@@ -116,7 +116,7 @@ def list_map_rows(
         "s.status = %s",
         "u.enabled = 1",
         "COALESCE(p.account_status, 'Active') = 'Active'",
-        "COALESCE(s.has_location, 0) = 1",
+        "s.has_location = 1",
         "s.latitude IS NOT NULL",
         "s.longitude BETWEEN -180 AND 180",
         "s.country_code REGEXP '^[A-Za-z]{2}

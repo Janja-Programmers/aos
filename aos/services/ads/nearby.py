@@ -9,6 +9,7 @@ from aos.services.maps.validation import validate_coordinate, validate_latitude,
 DEFAULT_RADIUS_KM = 10
 MIN_RADIUS_KM = 0.1
 MAX_RADIUS_KM = 100
+NEARBY_IP_LIMIT = 60
 
 
 def normalize_nearby(payload):
@@ -32,8 +33,22 @@ def nearby_sql(nearby):
               **{"near_"+key: box[key] for key in ("south", "north", "west", "east")}}
     expression = seller_distance_sql(latitude_parameter="%(near_lat)s", longitude_parameter="%(near_lon)s")
     conditions = [
-        "COALESCE(s.has_location, 0) = 1",
-        "s.public_id IS NOT NULL", "s.public_id <> ''",
+        "s.has_location = 1",
+        "s.public_id REGEXP '^SELLER-[A-Z2-7]{20}
+        "s.country_code REGEXP '^[A-Za-z]{2}$'",
+        "s.latitude BETWEEN %(near_south)s AND %(near_north)s",
+        "s.longitude BETWEEN -180 AND 180",
+        "(s.longitude >= %(near_west)s OR s.longitude <= %(near_east)s)" if box["crosses_antimeridian"]
+        else "s.longitude BETWEEN %(near_west)s AND %(near_east)s",
+        f"{expression} <= %(near_radius)s",
+    ]
+    return conditions, values, expression
+
+
+def nearby_metadata(nearby):
+    return {"radius_km": nearby["radius_km"], "distance_basis": "seller_public_location",
+            "distance_method": "great_circle", "sort": "nearest"}
+",
         "s.country_code REGEXP '^[A-Za-z]{2}$'",
         "s.latitude BETWEEN %(near_south)s AND %(near_north)s",
         "s.longitude BETWEEN -180 AND 180",
