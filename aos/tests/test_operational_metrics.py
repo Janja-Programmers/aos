@@ -230,13 +230,21 @@ class TestOperationalMetrics(FrappeTestCase):
 				with patch("aos.api.metrics.render_metrics", return_value="# HELP test metric\ntest 1\n"):
 					response = prometheus()
 		self.assertIsNone(response)
-		self.assertEqual(frappe.local.response.get("type"), "binary")
-		self.assertIn("application/openmetrics-text", frappe.local.response.get("content_type", ""))
+		from frappe.utils.response import build_response
+
+		self.assertEqual(frappe.local.response.get("type"), "download")
+		serialized = build_response()
+		self.assertEqual(serialized.status_code, 200)
+		self.assertEqual(serialized.mimetype, "application/openmetrics-text")
+		self.assertEqual(serialized.mimetype_params.get("version"), "1.0.0")
+		self.assertEqual(serialized.mimetype_params.get("charset"), "utf-8")
+		self.assertEqual(serialized.get_data(), b"# HELP test metric\ntest 1\n")
 		self.assertNotIn(token, str(frappe.local.response))
 
 	def test_metrics_header_survives_frappe_guest_authentication(self):
-		"""Exercise real Frappe validate_auth and request-header lookup before dispatch."""
+		"""Exercise real Frappe authentication and HTTP response serialization."""
 		from frappe.auth import validate_auth
+		from frappe.utils.response import build_response
 
 		from aos.api import metrics as endpoints
 
@@ -270,7 +278,12 @@ class TestOperationalMetrics(FrappeTestCase):
 							if allowed:
 								render.assert_called_once_with()
 								self.assertIsNone(response)
-								self.assertEqual(frappe.local.response["filecontent"], b"# EOF\n")
+								serialized = build_response()
+								self.assertEqual(serialized.status_code, 200)
+								self.assertEqual(serialized.mimetype, "application/openmetrics-text")
+								self.assertEqual(serialized.mimetype_params.get("version"), "1.0.0")
+								self.assertEqual(serialized.mimetype_params.get("charset"), "utf-8")
+								self.assertEqual(serialized.get_data(), b"# EOF\n")
 							else:
 								render.assert_not_called()
 								self.assertEqual(response["error"], "PERMISSION_DENIED")

@@ -19,7 +19,8 @@ def _serve(renderer):
 	payload = renderer().encode("utf-8")
 	frappe.local.response.update(
 		{
-			"type": "binary",
+			# Frappe as_binary forces octet-stream; as_raw honors content_type.
+			"type": "download",
 			"filename": "metrics",
 			"filecontent": payload,
 			"content_type": "application/openmetrics-text; version=1.0.0; charset=utf-8",
