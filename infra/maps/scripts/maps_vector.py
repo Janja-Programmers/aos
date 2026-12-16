@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import bisect
 import gzip
+import hashlib
 import io
 import math
 import struct
 from pathlib import Path
 
 from maps_release import ReleaseError, inspect_header, read_vector_layers, require
-from maps_cartography import MAX_BUILDING_HEIGHT, ROAD_GROUPS
+from maps_cartography import MAX_BUILDING_HEIGHT, ROAD_GROUPS, NAME_FIELDS, classify_poi
 
 MAX_BLOCK = 8 * 1024 * 1024
 MAX_ENTRIES = 100_000
@@ -178,6 +179,8 @@ def summarize_mvt(raw):
         require(bool(name) and name not in summary, "Missing or duplicate MVT layer")
         require(len(keys) == len(set(keys)), "Duplicate MVT keys")
         used, classes = set(), {}
+        named = referenced = classified = polygons = 0
+        geometry_counts = {}
         counts = {k: 0 for k in ("extrudable", "hidden_outline", "missing_or_invalid_height", "non_polygon")}
         for feature in features:
             indices, geometry = [], 0
@@ -194,13 +197,22 @@ def summarize_mvt(raw):
                 require(k < len(keys) and v < len(values) and keys[k] not in props, "Invalid MVT tag index")
                 props[keys[k]] = values[v]
             used.update(props)
+            geometry_counts[str(geometry)] = geometry_counts.get(str(geometry), 0) + 1
+            named += any(isinstance(props.get(k), str) and props[k].strip() for k in NAME_FIELDS)
+            referenced += isinstance(props.get('ref'), str) and bool(props['ref'].strip())
+            classified += name == 'poi' and classify_poi(props) is not None
+            polygons += geometry == 3
             if name == "building":
                 counts[building_status(props, geometry)] += 1
             if name == "transportation":
                 cls = props.get("class")
                 if isinstance(cls, str):
                     classes[cls] = classes.get(cls, 0) + 1
-        record = {"features": len(features), "observed_fields": sorted(used)}
+        record = {"features": len(features), "observed_fields": sorted(used),
+                  "named_features": named, "referenced_features": referenced,
+                  "geometry_types": geometry_counts, "polygon_features": polygons}
+        if name == "poi":
+            record["classified_features"] = classified
         if name == "building":
             record["building_status"] = counts
         if name == "transportation":
@@ -251,7 +263,8 @@ class Archive:
                     return None
                 start, span = self.sections[6:8]
                 require(offset + length <= span, "Tile outside tile-data section")
-                return {"compressed_bytes": length, "layers": summarize_mvt(self.read_block(start + offset, length, self.tile_compression))}
+                raw = self.read_block(start + offset, length, self.tile_compression)
+                return {"compressed_bytes": length, "decoded_sha256": hashlib.sha256(raw).hexdigest(), "layers": summarize_mvt(raw)}
             start, span = self.sections[4:6]
             require(offset + length <= span and (offset, length) not in visited, "Invalid leaf directory range or cycle")
             visited.add((offset, length))
@@ -269,3 +282,68 @@ def inspect_samples(path: Path, samples, *, global_required=True):
     return {"scope": "sampled_attributes_only" if samples else "metadata_and_root_only", "archive_bytes": size, "header": archive.header,
             "root_entries": len(archive.root),
             "declared_layers": archive.layers, "samples": records}
+
+
+# Fixed independent urban anchors across six inhabited continents. Three zooms
+# check overview labels, regional roads and actual high-zoom urban detail.
+GLOBAL_ANCHORS = (
+    ("Africa", "Nairobi", -1.2864, 36.8172),
+    ("Africa", "Cape Town", -33.9249, 18.4241),
+    ("Africa", "Cairo", 30.0444, 31.2357),
+    ("Europe", "London", 51.5074, -.1278),
+    ("Asia", "Tokyo", 35.6762, 139.6503),
+    ("North America", "New York", 40.7128, -74.0060),
+    ("South America", "Sao Paulo", -23.5505, -46.6333),
+    ("Oceania", "Sydney", -33.8688, 151.2093),
+)
+GLOBAL_ZOOMS = (6, 10, 14)
+
+
+def xyz_at(z, lat, lon):
+    n = 1 << z
+    return (z, int((lon + 180) / 360 * n),
+            int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n))
+
+
+def global_sample_plan():
+    return [(continent, city, xyz_at(z, lat, lon))
+            for continent, city, lat, lon in GLOBAL_ANCHORS for z in GLOBAL_ZOOMS]
+
+
+def inspect_global_coverage(path):
+    plan = global_sample_plan()
+    report = inspect_samples(path, [xyz for _, _, xyz in plan])
+    failures, urban_hashes = [], set()
+    for record, (continent, city, xyz) in zip(report["samples"], plan, strict=True):
+        record.update(continent=continent, city=city)
+        tile = record["tile"]
+        z = xyz[0]
+        missing = []
+        if tile is None:
+            missing.append("missing tile")
+        else:
+            layers = tile["layers"]
+            if z == 6 and not layers.get("place", {}).get("named_features"):
+                missing.append("named overview place")
+            if z >= 10:
+                roads = layers.get("transportation", {}).get("road_classes", {})
+                if not any(roads.get(cls, 0) for _, group, *_ in ROAD_GROUPS for cls in group):
+                    missing.append("classified road")
+            if z == 14:
+                if not layers.get("building", {}).get("polygon_features"):
+                    missing.append("building polygon")
+                poi = layers.get("poi", {})
+                if not poi.get("classified_features") or not poi.get("named_features"):
+                    missing.append("classified and named POI evidence")
+                names = layers.get("transportation_name", {})
+                if not (names.get("named_features") or names.get("referenced_features")):
+                    missing.append("road label or reference")
+                if tile["decoded_sha256"] in urban_hashes:
+                    missing.append("duplicate urban tile payload")
+                urban_hashes.add(tile["decoded_sha256"])
+        record["missing"] = missing
+        if missing:
+            failures.append(f"{city} z{z}: {', '.join(missing)}")
+    report.update(scope="global_sampled_coverage", passed=not failures, failures=failures,
+                  policy="urban-anchors-v1", continents=sorted({c for c, *_ in GLOBAL_ANCHORS}))
+    return report

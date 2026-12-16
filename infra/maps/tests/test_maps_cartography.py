@@ -13,7 +13,7 @@ import maps_cartography as c
 def style(profile="default-light", fields=None):
     vector = {"version": "fixture", "sha256": "0" * 64,
               "max_zoom": 14, "layers": fields if fields is not None else c.LAYER_FIELDS}
-    return c.generate_style(profile, vector, "https://maps.example/basemap/world.pmtiles",
+    return c.generate_style_v1(profile, vector, "https://maps.example/basemap/world.pmtiles",
                             "https://maps.example/basemap/assets/fixture", "Fixture Sans")
 
 

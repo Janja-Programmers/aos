@@ -22,9 +22,13 @@ artifact="${ROOT_DIR}/maps/basemap/${MAP_DATA_VERSION}/${BASEMAP_PMTILES_FILENAM
 assert_nonempty_file "${source_file}"
 assert_nonempty_file "${artifact}"
 [[ "$(sha256_file "${source_file}")" == "${OSM_PLANET_SHA256,,}" ]] || fail "Planet checksum mismatch"
-python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${artifact}" --metadata-only --scope "$scope"
+if [[ "$scope" == global ]]; then
+    python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${artifact}" --global-coverage
+else
+    python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${artifact}" --metadata-only --scope regional
+fi
 if [[ "$services" == true ]]; then
     require_command curl
     curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${PHOTON_PORT:-2322}/status" >/dev/null
 fi
-info "Planet checksum, basemap header/metadata/root checks passed (not full tile coverage)"
+info "Planet checksum and selected scope checks passed (not exhaustive tile coverage)"
