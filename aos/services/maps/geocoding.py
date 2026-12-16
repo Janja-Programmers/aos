@@ -7,7 +7,7 @@ import unicodedata
 from typing import Any
 
 from .errors import MapsValidationError
-from .search_policy import lexical_score, viewport_contains
+from .search_policy import center_for, lexical_score, viewport_contains
 
 _COORDINATES = re.compile(r"^([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))\s*,\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))$")
 
@@ -211,13 +211,7 @@ def place_matches_request(place: dict, request: dict) -> bool:
 
 
 def ranked_places(places: list[dict], request: dict) -> list[dict]:
-    bias = coordinates(request.get("latitude"), request.get("longitude"))
-    viewport = request.get("viewport")
-    if bias is None and viewport:
-        west, east = viewport["west"], viewport["east"]
-        center = west + ((east - west) % 360) / 2
-        bias = {"latitude": (viewport["south"] + viewport["north"]) / 2,
-                "longitude": (center + 180) % 360 - 180}
+    bias = center_for(request)
     seen_ids, seen_points = set(), set()
     ranked = []
     for index, place in enumerate(places):

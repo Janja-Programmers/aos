@@ -22,7 +22,7 @@ from .observability import defer_telemetry, maps_log, record
 from .provider_http import GEOCODING_BUDGET_SECONDS, ProviderDeadline
 from .providers import geocoder_order, geocoder_revision, motorcycle_routing_enabled, routing_enabled, routing_revision
 from .routing import serialize_routes, valid_cached_routes
-from .search_policy import provider_bounds
+from .search_policy import center_for, PHOTON_DISCOVERY, provider_boxes
 
 
 class MapsService:
@@ -149,10 +149,21 @@ class MapsService:
                     options = {"query": request["query"], "limit": min(40, max(20, request["limit"] * 3)) if constrained else min(20, request["limit"] * 2),
                                "latitude": request.get("latitude"), "longitude": request.get("longitude"),
                                "country_code": request.get("country_code"), "language": request.get("language")}
-                    bounds = provider_bounds(request)
-                    if bounds is not None:
-                        options["bounds"] = bounds
-                    raw = search(**options)
+                    if request.get("address_parts"):
+                        options["address_parts"] = request["address_parts"]
+                    if request.get("discovery"):
+                        center = center_for(request)
+                        options.update(center or {})
+                        if photon:
+                            options["query"] = None
+                            options["include_categories"] = PHOTON_DISCOVERY[request["category"]]
+                    raw = []
+                    for bounds in provider_boxes(request):
+                        deadline.check(MapsDependencyError)
+                        candidate_options = dict(options)
+                        if bounds is not None:
+                            candidate_options["bounds"] = bounds
+                        raw.extend(search(**candidate_options))
                 finally:
                     client.close()
                 deadline.check(MapsDependencyError)

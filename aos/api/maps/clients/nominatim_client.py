@@ -75,6 +75,7 @@ class NominatimClient:
         country_code: str | None = None,
         language: str | None = None,
         bounds: dict | None = None,
+        address_parts: dict | None = None,
     ) -> list[dict]:
         """
         Search for places globally, with an optional explicit country filter.
@@ -93,6 +94,15 @@ class NominatimClient:
             ),
             "limit": limit,
         }
+
+        if address_parts:
+            params.pop("q")
+            street = " ".join(address_parts[k] for k in ("house_number", "street") if k in address_parts)
+            if street:
+                params["street"] = street
+            for source, target in (("locality", "city"), ("region", "state"), ("postcode", "postalcode"), ("country", "country")):
+                if source in address_parts:
+                    params[target] = address_parts[source]
 
         # Soft bias; avoid wrapping viewboxes at the antimeridian.
         if bounds is not None:

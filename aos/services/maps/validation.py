@@ -328,7 +328,7 @@ def validate_coordinate(*, value: Any, label: str, minimum: float, maximum: floa
 		raise MapsValidationError(f"{label} must be a valid number.")
 	try:
 		normalized = float(value)
-	except (TypeError, ValueError) as exc:
+	except (TypeError, ValueError, OverflowError) as exc:
 		raise MapsValidationError(f"{label} must be a valid number.") from exc
 	if not math.isfinite(normalized):
 		raise MapsValidationError(f"{label} must be a finite number.")
