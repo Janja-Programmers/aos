@@ -109,3 +109,9 @@ The TCP fallback port `7881` and configured UDP range bypass Nginx and must rema
 ### Browser CORS ownership
 
 The AOS Maps origin serves immutable PMTiles and the small basemap publication pointer from private object storage. The Maps Nginx origin strips any upstream `Access-Control-Allow-Origin` header and emits one canonical wildcard header. Do not remove `proxy_hide_header Access-Control-Allow-Origin;` from the `/basemap/` proxy location; duplicate wildcard headers are accepted by `curl` but rejected by browsers.
+
+## API access-log privacy
+
+The API HTTP and HTTPS virtual hosts write structured JSON to `/var/log/nginx/aos-api.access.log` using `aos_api_private`. The HTTP-context policy is installed as `/etc/nginx/conf.d/aos-api-access-log.conf`. It records generated request IDs, bounded operation and method labels, timestamps, status, bytes and timing. It does not record raw paths, query strings, request lines, bodies, referrers, user-agent strings, client IP addresses, forwarded identities or credentials. Unknown operations are classified with fixed fallback labels. ACME challenge access logging remains disabled; other virtual hosts are unchanged. Rate limiting and proxy headers are unchanged.
+
+Verify `nginx -t`, controlled reload, application health, and synthetic query/path/header markers absent from access logs while the expected operation records remain present. Restrict log access and retention. Existing logs are not rewritten or deleted by this change. Nginx error logs, malformed requests handled before API virtual-host selection, framework/provider logs and external proxy/CDN logs require separate privacy review; this access-log format is not a guarantee about those surfaces. Do not disable diagnostic error logging indiscriminately.

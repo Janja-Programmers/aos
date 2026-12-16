@@ -68,6 +68,54 @@ def main() -> int:
 	if "@aos_rate_limited" not in api or '"error":"RATE_LIMIT"' not in api:
 		errors.append("shared sanitized rate-limit response is missing")
 
+	# Permit only bounded, fixed labels and reviewed operational fields in API logs.
+	access_policy = (root / "infra/nginx/snippets/api-access-log.conf").read_text(encoding="utf-8")
+	directives = re.findall(r"(?m)^\s*access_log\s+([^;]+);", api)
+	expected_log = "/var/log/nginx/aos-api.access.log aos_api_private"
+	server_logs = re.findall(
+		r"(?m)^\s*server_name\s+\$\{AOS_API_DOMAIN\};\s+access_log\s+([^;]+);", api
+	)
+	if server_logs != [expected_log, expected_log] or directives != [
+		expected_log,
+		"off",
+		expected_log,
+		"off",
+	]:
+		errors.append("both API server blocks must use the private log, with only ACME logging disabled")
+	log_fields = (
+		"time_iso8601",
+		"request_id",
+		"aos_api_log_operation",
+		"aos_api_log_method",
+		"status",
+		"body_bytes_sent",
+		"request_time",
+		"upstream_status",
+		"upstream_response_time",
+	)
+	code = re.sub(r"(?m)^\s*#.*$", "", access_policy)
+	variable_pattern = r"\$([A-Za-z_][A-Za-z0-9_]*)"
+	if set(re.findall(variable_pattern, code)) != {*log_fields, "uri", "request_method"}:
+		errors.append("API access log policy uses unreviewed variables or omits required fields")
+	log_format = re.search(r"\blog_format\s+aos_api_private\s+escape=json\s+([\s\S]+?);", code)
+	if not log_format or tuple(re.findall(variable_pattern, log_format.group(1))) != log_fields:
+		errors.append("API access log format must contain exactly the reviewed structured fields")
+	for variable, source, default in (
+		("aos_api_log_operation", "uri", "other"),
+		("aos_api_log_method", "request_method", "OTHER"),
+	):
+		mapping = re.search(rf"map\s+\${source}\s+\${variable}\s*\{{([^}}]+)\}}", code)
+		if not mapping:
+			errors.append(f"missing bounded API log map: {variable}")
+			continue
+		rows = [row.split() for row in mapping.group(1).split(";") if row.strip()]
+		if (
+			not rows
+			or rows[0] != ["default", default]
+			or any(len(row) != 2 or not re.fullmatch(r"[A-Za-z_]+", row[1]) for row in rows)
+		):
+			errors.append(f"API log map must emit fixed labels: {variable}")
+
 	# Maps origin serves only immutable/read-only PMTiles artifacts from private
 	# object storage. Preserve byte-range requests and keep CORS canonical.
 	if "TILESERVER" in maps or "tileserver" in maps.lower():
