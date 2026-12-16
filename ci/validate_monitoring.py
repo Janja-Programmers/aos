@@ -196,15 +196,23 @@ def main() -> int:
 		config = next((item for item in scrape_configs if item.get("job_name") == job), {})
 		if (
 			config.get("scheme") != "https"
-			or any(key in config for key in ("authorization", "basic_auth", "oauth2", "bearer_token", "bearer_token_file"))
-			or config.get("http_headers") != {"X-AOS-Metrics-Token": {"files": ["/run/secrets/aos_metrics_token"]}}
+			or any(
+				key in config
+				for key in ("authorization", "basic_auth", "oauth2", "bearer_token", "bearer_token_file")
+			)
+			or config.get("http_headers")
+			!= {"X-AOS-Metrics-Token": {"files": ["/run/secrets/aos_metrics_token"]}}
 		):
 			errors.append(f"Frappe scrape must use HTTPS and a file-backed metrics header: {job}")
 
 	worker_config = next(
 		(item for item in scrape_configs if item.get("job_name") == "aos-worker-services"), {}
 	)
-	if worker_config.get("authorization") != {"type": "Bearer", "credentials_file": "/run/secrets/aos_metrics_token"} or "http_headers" in worker_config:
+	if (
+		worker_config.get("authorization")
+		!= {"type": "Bearer", "credentials_file": "/run/secrets/aos_metrics_token"}
+		or "http_headers" in worker_config
+	):
 		errors.append("companion-service scrape must retain file-backed bearer authorization")
 	worker_targets: dict[str, str] = {}
 	for static in worker_config.get("static_configs") or []:
