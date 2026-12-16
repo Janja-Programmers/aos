@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import tempfile
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from maps_release import (canonical, digest, exact, file_identity,
@@ -196,6 +197,7 @@ def build_package(source, config, output):
     try:
         with rasterio.Env(GDAL_PAM_ENABLED="NO"), rasterio.open(source) as src, tempfile.TemporaryFile() as d, tempfile.TemporaryFile() as c:
             require(src.driver=='GTiff' and src.count==1 and src.crs is not None and src.nodata is not None,'Require single-band georeferenced GeoTIFF with explicit nodata')
+            require(all(Path(f).resolve()==source.resolve() for f in src.files),'DEM must be self-contained; external sidecars not accepted')
             require(set(src.mask_flag_enums[0]) <= {MaskFlags.nodata,MaskFlags.all_valid},'Unsupported source mask; normalize before build')
             require(src.scales==(1.0,) and src.offsets==(0.0,) and src.units[0] in (None,'m','metre','meter','metres','meters'),'Normalize DEM to metres, scale=1 and offset=0')
             dem,contours=Writer(d),Writer(c)

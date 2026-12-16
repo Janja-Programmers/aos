@@ -112,8 +112,8 @@ def validate_manifest(doc):
     require(isinstance(doc["datasets"], dict) and "vector" in doc["datasets"] and set(doc["datasets"]) <= {"vector", "terrain", "imagery"}, "Invalid dataset registry")
     terrain = doc["datasets"].get("terrain")
     if "terrain" in doc["datasets"]:
-        from maps_terrain import validate_registry
-        validate_registry(terrain)
+        from maps_terrain_collection import validate_collection
+        validate_collection(terrain)
     imagery = doc["datasets"].get("imagery")
     if "imagery" in doc["datasets"]:
         from maps_imagery_collection import validate_collection
@@ -204,6 +204,7 @@ def map_types(terrain, imagery=None):
 
 def capabilities(vector, terrain=None, imagery=None):
     from maps_imagery_collection import detail_capabilities
+    from maps_terrain_collection import detail_capabilities as terrain_detail_capabilities
     declared = buildings_3d_declared(vector)
     return {"buildings_3d": {"dataset_declared": declared,
                              "layer_id": BUILDING_3D_LAYER if declared else None,
@@ -212,7 +213,7 @@ def capabilities(vector, terrain=None, imagery=None):
             "terrain_3d": None if terrain is None else {
                 "dataset_declared": True, "map_type": "terrain", "bounds_e7": terrain["bounds_e7"],
                 "min_zoom": terrain["coverage"][0], "configuration": {"source": "elevation", "exaggeration": 1},
-                "renderer_acceptance_required": True},
+                "renderer_acceptance_required": True, **terrain_detail_capabilities(terrain)},
             "imagery": None if imagery is None else {"map_types": ["satellite", "hybrid"], "bounds_e7": imagery["bounds_e7"], "min_zoom": imagery["coverage"][0], "max_native_zoom": imagery["coverage"][-1], "native_resolution_mm": imagery["provenance"]["native_resolution_mm"], "renderer_acceptance_required": True, **detail_capabilities(imagery)}}
 
 
@@ -274,6 +275,8 @@ def generate_release_style(profile, vector, base, pack, terrain=None, imagery=No
         style["name"] = f"AOS {profile}"
         style["metadata"]["aos:profile"] = profile
         add_terrain(style, terrain, base)
+        from maps_terrain_collection import add_detail_layers
+        add_detail_layers(style, terrain, base)
     if is_imagery:
         from maps_imagery import add_imagery
         require(imagery is not None, "Imagery data missing")
@@ -354,8 +357,8 @@ def build_release(path: Path, dataset_version: str, public_base_url: str, glyph_
     pack, files = assets.build_pack(glyph_dir, parse_json)
     terrain = None
     if terrain_dir is not None:
-        from maps_terrain import import_package
-        terrain, _ = import_package(terrain_dir)
+        from maps_terrain_collection import import_collection
+        terrain = import_collection(terrain_dir)
     imagery = None
     if imagery_dir is not None:
         from maps_imagery_collection import import_collection
@@ -490,9 +493,8 @@ def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_di
     require(identity() == before, "Vector changed during release preparation")
     store.upload_vector(path, doc["datasets"]["vector"])
     if terrain_dir is not None:
-        from maps_terrain import SOURCES
-        for kind, descriptor in doc["datasets"]["terrain"]["archives"].items():
-            local = terrain_dir / SOURCES[kind][1]
+        from maps_terrain_collection import archive_paths
+        for local, descriptor in archive_paths(terrain_dir, doc["datasets"]["terrain"]):
             require(file_identity(local) == (descriptor["sha256"], descriptor["bytes"]), "Terrain changed after validation")
             store.upload_vector(local, descriptor)
     if imagery_dir is not None:
@@ -520,8 +522,10 @@ def activate_release(store, release_id, expected_etag, verify_public, *, global_
     validate_vector_bounds(doc["datasets"]["vector"]["bounds_e7"], global_required=global_required)
     store.verify_vector(doc["datasets"]["vector"])
     if "terrain" in doc["datasets"]:
-        for descriptor in doc["datasets"]["terrain"]["archives"].values():
-            store.verify_vector(descriptor)
+        from maps_terrain_collection import datasets
+        for terrain in datasets(doc["datasets"]["terrain"]):
+            for descriptor in terrain["archives"].values():
+                store.verify_vector(descriptor)
     if "imagery" in doc["datasets"]:
         from maps_imagery_collection import datasets
         for imagery in datasets(doc["datasets"]["imagery"]):
@@ -588,9 +592,10 @@ class PublicOrigin:
         require(all(vector[k] == val for k, val in metadata.items()), "Public PMTiles header differs from manifest")
         if "terrain" in doc["datasets"]:
             from maps_terrain import inspect_header as terrain_header
-            terrain = doc["datasets"]["terrain"]
-            for kind, descriptor in terrain["archives"].items():
-                terrain_header(self.verify_range(descriptor), descriptor["bytes"], kind, terrain["coverage"])
+            from maps_terrain_collection import datasets
+            for terrain in datasets(doc["datasets"]["terrain"]):
+                for kind, descriptor in terrain["archives"].items():
+                    terrain_header(self.verify_range(descriptor), descriptor["bytes"], kind, terrain["coverage"])
 
         if "imagery" in doc["datasets"]:
             from maps_imagery import inspect_header as imagery_header

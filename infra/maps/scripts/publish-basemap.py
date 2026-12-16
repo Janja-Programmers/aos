@@ -55,7 +55,7 @@ def main():
     stage = commands.add_parser("stage")
     stage.add_argument("--scope", choices=("global", "regional"), default="global", help="Regional is an explicit staging-only operator policy")
     stage.add_argument("--glyph-dir", type=Path, required=True, help="Verified glyph ranges and provenance")
-    stage.add_argument("--terrain-dir", type=Path, help="Optional validated regional terrain package")
+    stage.add_argument("--terrain-dir", type=Path, help="Optional validated terrain package or overview/detail collection")
     stage.add_argument("--imagery-dir", type=Path, help="Optional validated imagery package or overview/detail collection")
     for name in ("activate", "rollback"):
         p = commands.add_parser(name)
