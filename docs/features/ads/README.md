@@ -184,7 +184,7 @@ All client endpoints are under `aos.api.v1.ads` and pass through `aos.api.shared
 | Endpoint | HTTP/Auth | Inputs | Canonical output / behavior |
 |---|---|---|---|
 | `create_ad` | POST/session | canonical create fields; `idempotency_key` required; Catalog/Media/location rules determine conditional required values | `{id,status,version,review_job_queued}`; duplicate idempotency key replays the accepted result |
-| `list_ads` | GET/guest | `country,currency,location,category,seller,attributes,q,price_type,promotion_type,price_min,price_max,rating_min,verified_seller,sort,limit,offset,cursor` | bounded eligible buyer cards + pagination |
+| `list_ads` | GET/guest | `country,currency,location,category,seller,attributes,q,price_type,promotion_type,price_min,price_max,rating_min,verified_seller,sort,limit,offset,cursor,latitude,longitude,radius_km` | bounded eligible buyer cards + pagination |
 | `search_ads_by_image` | POST/guest | multipart image plus `limit,country,currency,location` | eligible buyer cards ordered from derived visual candidates |
 | `get_ad` | GET/guest | `ad_id`, optional display `currency,country` | eligible buyer detail |
 | `related_ads` | GET/guest | `ad_id`; optional `limit,country,currency,location` | same-category eligible related items; Search Ranking may degrade to bounded DB fallback |
@@ -198,6 +198,8 @@ All client endpoints are under `aos.api.v1.ads` and pass through `aos.api.shared
 | `get_my_ad_draft` | GET/session | `draft_id` | canonical round-trippable payload |
 | `abandon_ad_draft` | POST/session | `draft_id,version` | idempotent abandonment |
 | `submit_ad_draft` | POST/session | `draft_id,version` | resulting public Ad id |
+
+**Nearby storefront discovery:** paired `latitude` and `longitude` enable strict great-circle radius filtering on the Seller's currently published storefront (default 10 km, 0.1–100 km). `sort=nearest` is required or inferred; offset pagination only, with existing limit/offset bounds. Nearby text search is a canonical escaped title match, not global candidate retrieval. Existing Ad/Seller/account/block eligibility and category/attribute/price filters apply. Results add `seller_location: {seller_id, distance_meters, basis: seller_public_location}` and response-level `nearby` metadata. Distance is to the storefront, not the item's precise location or a delivery estimate. No extra exact coordinates are returned; use authorized Seller location read for directions. The nearby mode has a dedicated 60/minute IP limit in addition to ordinary list admission. See [Phase 7](../../../infra/maps/PHASE7.md).
 
 ### Frappe Desk manual review
 
