@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[4]
 class TestMapsContracts(unittest.TestCase):
     def test_v1_search_surface_is_get_only_and_transport_clean(self):
         source = (ROOT / "aos/api/v1/maps/__init__.py").read_text()
-        self.assertEqual(source.count("_execute_endpoint("), 5)
+        self.assertEqual(source.count("_execute_endpoint("), 6)
         self.assertIn("aos.api.shared.transport", source)
         self.assertNotIn("aos.api.v1._transport", source)
         self.assertEqual(source.count('allow_guest=True,\n    methods=["GET"]'), 4)

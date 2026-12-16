@@ -27,5 +27,6 @@ def map_configuration() -> dict:
                                              "structured_address": True, "viewport_max_span_degrees": MAX_VIEWPORT_SPAN,
                                              "radius_min_meters": MIN_RADIUS_METERS, "radius_max_meters": MAX_RADIUS_METERS}},
             "routing": {"configured": bool(modes), "travel_modes": modes, "max_locations": ROUTE_MAX_LOCATIONS,
-                        "max_alternatives": ROUTE_MAX_ALTERNATIVES, "traffic_available": False},
+                        "max_alternatives": ROUTE_MAX_ALTERNATIVES, "traffic_available": False, "navigation": {"configured": bool(modes), "plan_ttl_seconds": 7200,
+                            "max_shape_points": 20000, "max_fix_accuracy_meters": 50, "progress_basis": "route_geometry", "explicit_reroute": True}},
             "availability_basis": "configuration_not_health"}
