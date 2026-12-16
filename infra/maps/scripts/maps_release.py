@@ -468,8 +468,22 @@ def public_url(base, key):
     return base + "/" + key.removeprefix("basemap/")
 
 
-def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_dir=None, imagery_dir=None, *, global_required=True):
+def publish(store, path, dataset_version, public_base_url, glyph_dir, terrain_dir=None, imagery_dir=None, *, global_required=True, coverage_report=None):
+    # Bind the sampling evidence to the local archive used to compute the release
+    # descriptor. Detect ordinary replacement or modification during preparation.
+    def identity():
+        st = path.stat()
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+    before = identity()
     doc, styles, files = build_release(path, dataset_version, public_base_url, glyph_dir, terrain_dir, imagery_dir, global_required=global_required)
+    if global_required:
+        from maps_vector import inspect_global_coverage
+        report = inspect_global_coverage(path)
+        require(report["passed"], "Global tile coverage sample failed: " + "; ".join(report["failures"]))
+        if coverage_report is not None:
+            coverage_report.update(report, vector_sha256=doc["datasets"]["vector"]["sha256"])
+    require(identity() == before, "Vector changed during release preparation")
     store.upload_vector(path, doc["datasets"]["vector"])
     if terrain_dir is not None:
         from maps_terrain import SOURCES

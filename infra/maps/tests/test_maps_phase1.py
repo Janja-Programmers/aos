@@ -1,13 +1,12 @@
 """Phase 1: current cartography, immutable rollback and sampled coverage."""
-import io
-import json
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from test_maps_vector import layer, encode_dir, sampled_archive
-from test_maps_release import field, glyph_fixture
+from test_maps_release import field, glyph_fixture, MemoryS3, OriginSession
 import maps_cartography as c
 import maps_release as r
 import maps_vector as v
@@ -86,3 +85,29 @@ class Phase1Tests(unittest.TestCase):
         self.assertEqual(c.classify_poi({"class": "shop", "subclass": "pharmacy"}), "health")
         self.assertEqual(c.classify_poi({"class": "shop", "subclass": "unknown"}), "shop")
         self.assertIsNone(c.classify_poi({"class": "unknown"}))
+
+    def test_global_publish_gate_and_legacy_pointer_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "world.pmtiles"
+            glyphs = glyph_fixture(root / "glyphs")
+            s3 = MemoryS3()
+            store = r.Store(s3, "maps")
+            origin = r.PublicOrigin("https://maps.example/basemap", "https://web.example", session=OriginSession(s3))
+            path.write_bytes(world_fixture(omit=("Tokyo", 14)))
+            with self.assertRaisesRegex(r.ReleaseError, "Global tile coverage sample failed"):
+                r.publish(store, path, "fixture", "https://maps.example/basemap", glyphs)
+            self.assertFalse(s3.objects)
+            path.write_bytes(world_fixture())
+            with patch.object(r, "generate_style", c.generate_style_v1):
+                old = r.publish(store, path, "fixture", "https://maps.example/basemap", glyphs)
+            r.activate_release(store, old["release_id"], "absent", origin.verify)
+            report = {}
+            new = r.publish(store, path, "fixture", "https://maps.example/basemap", glyphs, coverage_report=report)
+            self.assertTrue(report["passed"])
+            self.assertEqual(report["vector_sha256"], new["datasets"]["vector"]["sha256"])
+            self.assertNotEqual(old["release_id"], new["release_id"])
+            self.assertEqual(old["datasets"], new["datasets"])
+            r.activate_release(store, new["release_id"], store.head(r.POINTER)["ETag"], origin.verify)
+            r.activate_release(store, old["release_id"], store.head(r.POINTER)["ETag"], origin.verify)
+            self.assertEqual(origin.verify_active(), old)

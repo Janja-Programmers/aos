@@ -57,6 +57,9 @@ done <"${CI_ROOT}/ci/service-matrix.txt"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_startup_diagnostics.py"
 "${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/ci" -p "test_opensearch_bootstrap_diagnostics.py"
 
+"${venv}/bin/python" -m unittest discover -s "${CI_ROOT}/infra/maps/tests" -p "test_maps_*.py"
+bash "${CI_ROOT}/ci/test_maps_manifest_scoping.sh"
+
 (
 	cd "${CI_ROOT}"
 	PATH="${venv}/bin:${PATH}" PRE_COMMIT_HOME="${AOS_CI_WORKDIR}/pre-commit" \

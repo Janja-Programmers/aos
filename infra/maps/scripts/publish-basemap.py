@@ -77,11 +77,8 @@ def main():
             require(Path(filename).name == filename and filename.endswith(".pmtiles"), "Invalid PMTiles filename")
             root = Path(__file__).resolve().parents[3]
             archive = root / "maps" / "basemap" / dataset_version / filename
-            if args.scope == "global":
-                from maps_vector import inspect_global_coverage
-                coverage = inspect_global_coverage(archive)
-                require(coverage["passed"], "Global tile coverage sample failed: " + "; ".join(coverage["failures"]))
-            doc = publish(store, archive, dataset_version, env("MAPS_PUBLIC_BASE_URL"), args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global")
+            coverage = {}
+            doc = publish(store, archive, dataset_version, env("MAPS_PUBLIC_BASE_URL"), args.glyph_dir, args.terrain_dir, args.imagery_dir, global_required=args.scope == "global", coverage_report=coverage)
             result = {"staged": doc["release_id"], "activated": False}
             if args.scope == "global":
                 result["coverage"] = coverage

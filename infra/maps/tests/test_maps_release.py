@@ -161,7 +161,10 @@ class ReleaseTests(unittest.TestCase):
         self.origin = m.PublicOrigin("https://maps.example/basemap", "https://web.example", session=self.session)
 
     def stage(self, version="v1"):
-        return m.publish(self.store, self.path, version, "https://maps.example/basemap", self.glyph_dir)
+        # The legacy fixture deliberately has no real MVT tiles. Phase 1 tests
+        # exercise the real coverage gate using populated synthetic archives.
+        with patch("maps_vector.inspect_global_coverage", return_value={"passed": True}):
+            return m.publish(self.store, self.path, version, "https://maps.example/basemap", self.glyph_dir)
 
     def test_regional_release_requires_explicit_policy_at_every_gate(self):
         raw = bytearray(archive())
@@ -509,7 +512,8 @@ class Phase7OriginTests(unittest.TestCase):
             vector = root / 'world.pmtiles'
             vector.write_bytes(archive())
             store = m.Store(MemoryS3(), 'maps')
-            doc = m.publish(store, vector, 'test', 'https://maps.example/basemap', glyph_fixture(root / 'glyphs'))
+            with patch('maps_vector.inspect_global_coverage', return_value={'passed': True}):
+                doc = m.publish(store, vector, 'test', 'https://maps.example/basemap', glyph_fixture(root / 'glyphs'))
             for header in ('Access-Control-Expose-Headers', 'ETag'):
                 class BrokenOrigin(OriginSession):
                     def get(self, url, headers, **kwargs):

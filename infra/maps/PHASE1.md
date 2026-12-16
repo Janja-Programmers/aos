@@ -24,11 +24,13 @@ observed fields, geometry-type counts, class counts and hashes. This is sampled
 attribute evidence, not exhaustive geographic coverage, geometry command
 validation, road topology, actual glyph availability or renderer acceptance.
 
-The world build, global verify command and global publisher CLI require the
+The world build, global verify command and release publisher require the
 gate; regional staging retains its explicit regional policy. Save the build
 and publish JSON evidence with the exact archive SHA-256 and release ID. Do
 not activate a release merely because source tests or these samples pass.
-The low-level release library remains usable for synthetic fixture tests.
+Offline style generation remains usable for metadata-only fixtures. Publisher
+fixture tests mock the admission check only where their scope is unrelated;
+Phase 1 tests exercise actual decoded synthetic tiles and pointer rollback.
 Review both palettes in actual MapLibre renderers once frontend work resumes.
 Real OSM input, build capacity, licensed glyphs (including local scripts),
 actual archive sample results and public origin/range/rollback rehearsal

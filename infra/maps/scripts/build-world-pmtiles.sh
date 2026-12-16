@@ -10,14 +10,14 @@ require_command docker
 SOURCE="${ROOT_DIR}/maps/downloads/${OSM_PLANET_FILENAME}"
 OUT_DIR="${ROOT_DIR}/maps/basemap/${MAP_DATA_VERSION}"
 DEST="${OUT_DIR}/${BASEMAP_PMTILES_FILENAME}"
-TMP="${OUT_DIR}/.${BASEMAP_PMTILES_FILENAME}.partial.pmtiles"
-TMP_REL="basemap/${MAP_DATA_VERSION}/$(basename "${TMP}")"
 assert_nonempty_file "${SOURCE}"
 [[ "$(sha256_file "${SOURCE}")" == "${OSM_PLANET_SHA256,,}" ]] || fail "Planet checksum mismatch"
 [[ ! -e "${DEST}" && ! -L "${DEST}" && ! -e "${DEST}.sha256" && ! -L "${DEST}.sha256" ]] || fail "Dataset version already exists"
 mkdir -p "${OUT_DIR}" "${ROOT_DIR}/${PLANETILER_TMP_DIR:-maps/planetiler/tmp}"
-rm -f "${TMP}"
-trap 'rm -f "${TMP}"' EXIT
+TMP_DIR="$(mktemp -d "${OUT_DIR}/.build.XXXXXXXX")"
+TMP="${TMP_DIR}/${BASEMAP_PMTILES_FILENAME}"
+TMP_REL="basemap/${MAP_DATA_VERSION}/$(basename "${TMP_DIR}")/${BASEMAP_PMTILES_FILENAME}"
+trap 'rm -rf "${TMP_DIR}"' EXIT
 ensure_image "${PLANETILER_IMAGE}"
 info "Building global OpenMapTiles-compatible PMTiles artifact; this is an offline build job"
 docker_args=(--rm --user "$(id -u):$(id -g)" --security-opt no-new-privileges:true)
@@ -34,8 +34,7 @@ docker run "${docker_args[@]}" \
 assert_nonempty_file "${TMP}"
 python3 -B "${SCRIPT_DIR}/inspect-vector.py" "${TMP}" --global-coverage
 # A dataset version is immutable: publish under a new version instead of replacing it.
-ln "${TMP}" "${DEST}"
-rm "${TMP}"
-trap - EXIT
-sha256_file "${DEST}" > "${DEST}.sha256"
+sha256_file "${TMP}" > "${TMP}.sha256"
+ln -T "${TMP}" "${DEST}"
+ln -T "${TMP}.sha256" "${DEST}.sha256"
 info "Basemap ready: ${DEST}"
