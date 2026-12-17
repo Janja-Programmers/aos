@@ -26,11 +26,23 @@ _MAX_SHAPE_BYTES = 1_500_000
 _MAX_MANEUVERS = 10_000
 
 
+# Retain Valhalla's ranking and access rules. An explicit small candidate
+# radius permits adjacent legal roads at grade-separated urban junctions.
+_DRIVING_CANDIDATE_RADIUS_METERS = 10
+
+
+def provider_correlation_point(point: dict, travel_mode: str) -> dict:
+    result = {"lat": point["latitude"], "lon": point["longitude"]}
+    if travel_mode == "driving":
+        result["radius"] = _DRIVING_CANDIDATE_RADIUS_METERS
+    return result
+
+
 def build_provider_request(request: dict) -> dict:
     costing = _COSTING[request["travel_mode"]]
     options = {provider_key: 0.0 for key, provider_key in _PREFERENCES.items() if request["preferences"][key]}
     return {
-        "locations": [{"lat": p["latitude"], "lon": p["longitude"], "type": "break" if p["kind"] == "stop" else "through"} for p in request["locations"]],
+        "locations": [{**provider_correlation_point(p, request["travel_mode"]), "type": "break" if p["kind"] == "stop" else "through"} for p in request["locations"]],
         "costing": costing,
         "costing_options": {costing: options},
         "units": "kilometers",

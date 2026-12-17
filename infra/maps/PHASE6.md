@@ -118,3 +118,10 @@ runtime proof):
 - https://valhalla.github.io/valhalla/api/locate/
 
 Production HOLD. Phase 7 not started.
+
+Driving matrix, isochrone and coverage location translation shares the bounded
+10 m driving candidate radius with route calculation. Trace matching retains
+its distinct observation matching semantics; non-driving modes are unchanged.
+Provider-specific search parameters are not part of the public API. Matrix
+and route algorithms can still return different distances; verify real
+provider interoperability and route quality separately.

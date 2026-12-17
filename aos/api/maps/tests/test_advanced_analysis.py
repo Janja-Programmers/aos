@@ -42,15 +42,22 @@ class TestAdvancedAnalysisValidation(unittest.TestCase):
             path, payload = a.provider_analysis_request(req)
             self.assertEqual(path, "/sources_to_targets")
             self.assertEqual(payload["costing"], costing)
-            self.assertEqual(payload["targets"], [{"lat": 0, "lon": .01}, {"lat": .01, "lon": .01}])
+            extra = {"radius": 10} if mode == "driving" else {}
+            self.assertEqual(payload["sources"], [{"lat": 0, "lon": 0, **extra}])
+            self.assertEqual(payload["targets"], [{"lat": 0, "lon": .01, **extra}, {"lat": .01, "lon": .01, **extra}])
             self.assertTrue(payload["verbose"])
         req = request("isochrone", {"origin": P, "minutes": [5,15,30]})
         path, payload = a.provider_analysis_request(req)
         self.assertEqual(path, "/isochrone")
         self.assertEqual(payload["contours"], [{"time": 5}, {"time": 15}, {"time": 30}])
         self.assertTrue(payload["polygons"])
-        self.assertEqual(a.provider_analysis_request(request("trace_match", {"points":[P,Q]}))[1]["shape_match"], "map_snap")
-        self.assertEqual(a.provider_analysis_request(request("coverage", {"points":[P]}))[0], "/locate")
+        self.assertEqual(payload["locations"], [{"lat": 0, "lon": 0, "radius": 10}])
+        _, trace_payload = a.provider_analysis_request(request("trace_match", {"points":[P,Q]}))
+        self.assertEqual(trace_payload["shape_match"], "map_snap")
+        self.assertEqual(trace_payload["shape"], [{"lat": 0, "lon": 0}, {"lat": 0, "lon": .01}])
+        path, coverage_payload = a.provider_analysis_request(request("coverage", {"points":[P]}))
+        self.assertEqual(path, "/locate")
+        self.assertEqual(coverage_payload["locations"], [{"lat": 0, "lon": 0, "radius": 10}])
 
     def test_strict_request_limits(self):
         for action, params, mode in (

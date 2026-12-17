@@ -46,6 +46,21 @@ class TestRouting(unittest.TestCase):
             self.assertEqual(payload["units"], "kilometers")
             self.assertEqual(payload["format"], "json")
 
+    def test_driving_candidate_radius_preserves_ranking_and_waypoint_types(self):
+        locations = [A, {**B, "kind": "via"}, C]
+        for mode in ("driving", "walking", "cycling", "motorcycle"):
+            canonical = request(locations=locations, travel_mode=mode)
+            payload = build_provider_request(canonical)
+            for index, (original, point) in enumerate(zip(locations, payload["locations"], strict=True)):
+                expected = {"lat": original["latitude"], "lon": original["longitude"],
+                            "type": "through" if index == 1 else "break"}
+                if mode == "driving":
+                    expected["radius"] = 10
+                self.assertEqual(point, expected)
+            self.assertNotIn("radius", canonical["locations"][0])
+        with self.assertRaises(MapsValidationError):
+            request(locations=[{**A, "radius": 100}, B])
+
     def test_preferences_are_best_effort(self):
         r = request(preferences={"avoid_tolls": True, "avoid_ferries": True})
         self.assertEqual(build_provider_request(r)["costing_options"], {"auto": {"use_tolls": 0.0, "use_ferry": 0.0}})

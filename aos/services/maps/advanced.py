@@ -7,7 +7,7 @@ from aos.api.maps.constants import ROUTE_ALLOWED_MODES
 from .errors import MapsDependencyError, MapsValidationError
 from .geocoding import distance_meters
 from .navigation_validation import _object as _json_object
-from .routing import _COSTING, _decode_shape
+from .routing import _COSTING, _decode_shape, provider_correlation_point
 from .validation import validate_choice, validate_latitude, validate_longitude
 
 MAX_MATRIX_POINTS = 10
@@ -95,15 +95,15 @@ def provider_analysis_request(request):
     action = request["action"]
     payload = {"costing": _COSTING[request["travel_mode"]], "units": "kilometers"}
     if action == "matrix":
-        payload.update(sources=[_provider_point(p) for p in request["sources"]],
-                       targets=[_provider_point(p) for p in request["targets"]], verbose=True)
+        payload.update(sources=[provider_correlation_point(p, request["travel_mode"]) for p in request["sources"]],
+                       targets=[provider_correlation_point(p, request["travel_mode"]) for p in request["targets"]], verbose=True)
     elif action == "isochrone":
-        payload.update(locations=[_provider_point(request["origin"])],
+        payload.update(locations=[provider_correlation_point(request["origin"], request["travel_mode"])],
                        contours=[{"time": m} for m in request["minutes"]], polygons=True, show_locations=False)
     elif action == "trace_match":
         payload.update(shape=[_provider_point(p) for p in request["points"]], shape_match="map_snap", shape_format="polyline6")
     else:
-        payload.update(locations=[_provider_point(p) for p in request["points"]], verbose=False)
+        payload.update(locations=[provider_correlation_point(p, request["travel_mode"]) for p in request["points"]], verbose=False)
     return ENDPOINTS[action], payload
 
 
