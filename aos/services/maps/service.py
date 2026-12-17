@@ -114,7 +114,7 @@ class MapsService:
             raise MapsDependencyError("The routing service is disabled.")
         if request["travel_mode"] == "motorcycle" and not motorcycle_routing_enabled():
             raise MapsDependencyError("Motorcycle routing is not enabled.", code="MAP_TRAVEL_MODE_UNAVAILABLE")
-        key = maps_cache_key("route-v4", {"request": request, "revision": routing_revision()})
+        key = maps_cache_key("route-v5", {"request": request, "revision": routing_revision()})
         cached = get_cached_json(key, expected_type=dict)
         if valid_cached_routes(cached, request):
             record("cache.route", "hit")
