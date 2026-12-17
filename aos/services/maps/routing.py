@@ -28,13 +28,13 @@ _MAX_MANEUVERS = 10_000
 
 # Retain Valhalla's ranking and access rules. An explicit small candidate
 # radius permits adjacent legal roads at grade-separated urban junctions.
-_DRIVING_CANDIDATE_RADIUS_METERS = 10
+_MOTORIZED_CANDIDATE_RADIUS_METERS = 10
 
 
 def provider_correlation_point(point: dict, travel_mode: str) -> dict:
     result = {"lat": point["latitude"], "lon": point["longitude"]}
-    if travel_mode == "driving":
-        result["radius"] = _DRIVING_CANDIDATE_RADIUS_METERS
+    if travel_mode in ("driving", "motorcycle"):
+        result["radius"] = _MOTORIZED_CANDIDATE_RADIUS_METERS
     return result
 
 

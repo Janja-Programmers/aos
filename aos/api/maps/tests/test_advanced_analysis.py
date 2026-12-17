@@ -42,7 +42,7 @@ class TestAdvancedAnalysisValidation(unittest.TestCase):
             path, payload = a.provider_analysis_request(req)
             self.assertEqual(path, "/sources_to_targets")
             self.assertEqual(payload["costing"], costing)
-            extra = {"radius": 10} if mode == "driving" else {}
+            extra = {"radius": 10} if mode in ("driving", "motorcycle") else {}
             self.assertEqual(payload["sources"], [{"lat": 0, "lon": 0, **extra}])
             self.assertEqual(payload["targets"], [{"lat": 0, "lon": .01, **extra}, {"lat": .01, "lon": .01, **extra}])
             self.assertTrue(payload["verbose"])
@@ -58,6 +58,25 @@ class TestAdvancedAnalysisValidation(unittest.TestCase):
         path, coverage_payload = a.provider_analysis_request(request("coverage", {"points":[P]}))
         self.assertEqual(path, "/locate")
         self.assertEqual(coverage_payload["locations"], [{"lat": 0, "lon": 0, "radius": 10}])
+
+    def test_point_analysis_uses_motorized_correlation_but_not_trace_matching(self):
+        for mode in ("driving", "motorcycle", "walking", "cycling"):
+            with self.subTest(mode=mode):
+                expected = {"lat": 0, "lon": 0}
+                if mode in ("driving", "motorcycle"):
+                    expected["radius"] = 10
+                _, isochrone = a.provider_analysis_request(
+                    request("isochrone", {"origin": P, "minutes": [5]}, mode)
+                )
+                _, coverage = a.provider_analysis_request(
+                    request("coverage", {"points": [P]}, mode)
+                )
+                _, trace = a.provider_analysis_request(
+                    request("trace_match", {"points": [P, Q]}, mode)
+                )
+                self.assertEqual(isochrone["locations"], [expected])
+                self.assertEqual(coverage["locations"], [expected])
+                self.assertEqual(trace["shape"], [{"lat": 0, "lon": 0}, {"lat": 0, "lon": .01}])
 
     def test_strict_request_limits(self):
         for action, params, mode in (

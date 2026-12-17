@@ -110,3 +110,19 @@ naturally and clients must recalculate and start again. Validate both route
 ends, ordinary roads, grade-separated roads, preferences, alternatives,
 stopovers, vias, and navigation on the installed runtime before acceptance.
 A single Nairobi fixture does not establish global route quality.
+
+### Motorcycle correlation extension
+
+After motorcycle activation on Kenya staging, the same origin/destination
+fixture returned 9,589 m / 703 s under motorcycle costing. Applying the
+same 10 m candidate radius to both endpoints returned 989 m / 191 s;
+25 m and 50 m yielded no additional improvement. Reverse and Westlands
+probes improved, while local, offset-origin and expressway-derived probes
+were unchanged. Extend the shared point policy to driving and motorcycle,
+retaining each costing model, normal candidate ranking and access checks.
+Walking and cycling remain unchanged. The expressway probe is provider
+behavior, not independent evidence of legal motorcycle access. Route and
+navigation namespaces advance to route-v5 and navigation-v3, invalidating
+previous cached routes and plans for all modes; clients must recalculate
+and start again. Recheck the installed authenticated motorcycle route,
+cache, navigation and advanced point analysis before acceptance. Production HOLD.

@@ -46,7 +46,7 @@ class TestRouting(unittest.TestCase):
             self.assertEqual(payload["units"], "kilometers")
             self.assertEqual(payload["format"], "json")
 
-    def test_driving_candidate_radius_preserves_ranking_and_waypoint_types(self):
+    def test_motorized_candidate_radius_preserves_ranking_and_waypoint_types(self):
         locations = [A, {**B, "kind": "via"}, C]
         for mode in ("driving", "walking", "cycling", "motorcycle"):
             canonical = request(locations=locations, travel_mode=mode)
@@ -54,7 +54,7 @@ class TestRouting(unittest.TestCase):
             for index, (original, point) in enumerate(zip(locations, payload["locations"], strict=True)):
                 expected = {"lat": original["latitude"], "lon": original["longitude"],
                             "type": "through" if index == 1 else "break"}
-                if mode == "driving":
+                if mode in ("driving", "motorcycle"):
                     expected["radius"] = 10
                 self.assertEqual(point, expected)
             self.assertNotIn("radius", canonical["locations"][0])
