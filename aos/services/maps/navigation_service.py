@@ -21,7 +21,7 @@ def _missing():
 
 
 def _key(user):
-    return maps_cache_key("navigation-v1", {"owner": user})
+    return maps_cache_key("navigation-v2", {"owner": user})
 
 
 def _check_mode(request):

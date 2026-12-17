@@ -166,7 +166,7 @@ class RouteCacheRecoveryTests(unittest.TestCase):
         self.assertEqual(service.MapsService().route(self.req), {**self.payload, "cached": True})
         self.provider.assert_not_called()
         self.write.assert_not_called()
-        self.assertIn(":route-v3:", self.read.call_args.args[0])
+        self.assertIn(":route-v4:", self.read.call_args.args[0])
 
     def test_invalid_hit_recalculates_and_replaces_cache(self):
         self.read.return_value = {**self.payload, "recommended_route_id": "invalid"}

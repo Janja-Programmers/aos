@@ -93,3 +93,20 @@ device fixes, intersections/parallel roads, missed turns, voice and
 renderer behavior remain target-host/client acceptance dependencies.
 True road-network trace matching, lane-level guidance, live speed limits,
 traffic and transit are not provided here. Production HOLD.
+
+## Driving correlation quality correction
+
+Staging Nairobi diagnostics showed a default auto route of 9,589 m / 703 s
+from a point adjacent to stacked motorway and surface-road edges. An explicit
+10 m candidate radius at the origin yielded 989 m / 191 s, retaining normal
+candidate ranking and road access checks. Use a provider-owned 10 m radius for
+driving route locations (including stops and vias); walking, cycling and the
+separately gated motorcycle mode retain their existing behavior. The radius is
+not a hard snap cutoff, a ground-level assumption, a road exclusion, or a
+shortest-distance guarantee. No public provider parameters are accepted.
+Navigation start and reroute use the same translation. Route and navigation
+cache namespaces advance to route-v4 and navigation-v2; old plans expire
+naturally and clients must recalculate and start again. Validate both route
+ends, ordinary roads, grade-separated roads, preferences, alternatives,
+stopovers, vias, and navigation on the installed runtime before acceptance.
+A single Nairobi fixture does not establish global route quality.
