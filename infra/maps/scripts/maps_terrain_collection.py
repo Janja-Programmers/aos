@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from maps_release import exact, public_url, require
+from maps_regional import MAX_TILES, coverage_count
 from maps_terrain import SOURCES, import_package, validate_registry
 
 REGISTRY_FIELDS = ("version", "coverage", "bounds_e7", "tile_size", "encoding",
@@ -23,6 +24,8 @@ def validate_collection(doc):
     versions, bounds = [], []
     for detail in details:
         validate_registry(detail)
+        require(coverage_count(detail["coverage"], max_zoom=15) <= MAX_TILES,
+                "Country-scale archives must be published as a single terrain package")
         require(detail["version"] != overview["version"], "Duplicate terrain dataset version")
         require(detail["coverage"][0] > overview["coverage"][-1],
                 "Terrain detail minimum zoom must exceed overview maximum zoom")

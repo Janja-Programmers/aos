@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from maps_release import exact, public_url, require
+from maps_regional import MAX_TILES, coverage_count
 from maps_imagery import FILENAME, import_package, validate_registry
 
 MAX_DETAIL_REGIONS = 8
@@ -28,6 +29,8 @@ def validate_collection(doc):
     bounds = []
     for detail in details:
         validate_registry(detail)
+        require(coverage_count(detail["coverage"], max_zoom=19) <= MAX_TILES,
+                "Country-scale archives must be published as a single imagery package")
         require(detail["version"] != overview["version"], "Duplicate imagery dataset version")
         require(detail["coverage"][0] > overview["coverage"][-1],
                 "Detail minimum zoom must exceed overview maximum zoom")

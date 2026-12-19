@@ -7,6 +7,7 @@ missing pixel is replaced with sea level. Not a planet-scale tiler.
 from __future__ import annotations
 
 import math
+import re
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 from maps_release import (canonical, digest, exact, file_identity,
                           integer, parse_json, require, sha, version)
 from maps_vector import protobuf, tags, mvt_value
-from maps_regional import (TILE_SIZE, MAX_TILE_BYTES, bounds_for, coverage_tiles, varint,
+from maps_regional import (TILE_SIZE, MAX_TILE_BYTES, bounds_for, coverage_count, coverage_tiles, varint,
                            Writer as RegionalWriter, rgb_png, decode_rgb_png,
                            inspect_header as regional_header, validate_archive as regional_validate)
 
@@ -51,7 +52,7 @@ def descriptor(path, kind, ver):
 
 def validate_registry(doc):
     exact(doc, ('version','coverage','bounds_e7','tile_size','encoding','contour_interval_meters','provenance','archives'))
-    version(doc['version']); coverage_tiles(doc['coverage'])
+    version(doc['version']); coverage_count(doc['coverage'])
     require(isinstance(doc['bounds_e7'], list) and all(type(v) is int for v in doc['bounds_e7']) and doc['bounds_e7']==bounds_for(doc['coverage']), 'Invalid terrain bounds')
     require(doc['tile_size']==TILE_SIZE and doc['encoding']=='terrarium' and doc['contour_interval_meters']==CONTOUR_INTERVAL, 'Unsupported terrain encoding')
     provenance(doc['provenance']); exact(doc['archives'], SOURCES)
@@ -74,13 +75,19 @@ class Writer(RegionalWriter):
         super().finish(output, SOURCES[kind][2], coverage, metadata(kind, coverage))
 
 
+# Exactly the original inclusive 24-bit physical interval
+# [20768*256, 42768*256] == [0x512000, 0xa71000]. Match whole 256-pixel
+# scanlines in the standard-library regex engine instead of Python work per
+# pixel; country-scale full archive validation otherwise becomes expensive.
+_VALID_TERRARIUM_ROW = re.compile(
+    rb'(?:\x51[\x20-\xff].|[\x52-\xa6]..|\xa7[\x00-\x0f].|\xa7\x10\x00){256}', re.DOTALL)
+
+
 def validate_png(raw):
     scan = decode_rgb_png(raw)
     stride = 256*3+1
-    # Validate encoded physical range used by the builder, not arbitrary RGB imagery.
     for i in range(0,len(scan),stride):
-        row=scan[i+1:i+stride]
-        require(all(20768*256 <= (row[j]<<16 | row[j+1]<<8 | row[j+2]) <= 42768*256 for j in range(0,len(row),3)), 'Elevation outside accepted physical range')
+        require(_VALID_TERRARIUM_ROW.fullmatch(scan, i+1, i+stride) is not None, 'Elevation outside accepted physical range')
 
 
 
@@ -122,7 +129,7 @@ def import_package(root):
     paths={kind:root/name for kind,(_,name,_) in SOURCES.items()}
     config=root/'terrain.json'; require(config.is_file() and not config.is_symlink() and config.stat().st_size<=65536,'Invalid terrain config')
     raw=parse_json(config.read_bytes()); exact(raw,('version','coverage','provenance'))
-    version(raw['version']); coverage_tiles(raw['coverage']); provenance(raw['provenance'])
+    version(raw['version']); coverage_count(raw['coverage']); provenance(raw['provenance'])
     for kind,path in paths.items():
         require(path.is_file() and not path.is_symlink(),'Missing terrain archive')
         validate_archive(path,kind,raw['coverage'])
