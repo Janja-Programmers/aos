@@ -53,7 +53,7 @@ def inspect_header(raw,size,coverage):
 
 def validate_registry(doc):
     exact(doc, ('version','coverage','bounds_e7','tile_size','encoding','provenance','archive'))
-    version(doc['version']); regional.coverage_tiles(doc['coverage'],max_zoom=MAX_ZOOM)
+    version(doc['version']); regional.coverage_count(doc['coverage'],max_zoom=MAX_ZOOM)
     require(isinstance(doc['bounds_e7'],list) and all(type(v) is int for v in doc['bounds_e7']) and doc['bounds_e7']==regional.bounds_for(doc['coverage']), 'Invalid imagery bounds')
     require(doc['tile_size']==256 and doc['encoding']=='rgb8-png','Unsupported imagery encoding')
     provenance(doc['provenance'])
@@ -68,7 +68,7 @@ def import_package(root):
     config=root/'imagery.json'; path=root/FILENAME
     require(config.is_file() and not config.is_symlink() and config.stat().st_size<=65536,'Invalid imagery config')
     doc=parse_json(config.read_bytes()); exact(doc,('version','coverage','provenance'))
-    version(doc['version']); regional.coverage_tiles(doc['coverage'],max_zoom=MAX_ZOOM); provenance(doc['provenance'])
+    version(doc['version']); regional.coverage_count(doc['coverage'],max_zoom=MAX_ZOOM); provenance(doc['provenance'])
     require(path.is_file() and not path.is_symlink(),'Missing imagery archive')
     regional.validate_archive(path,TILE_TYPE,doc['coverage'],metadata(doc['coverage']),regional.decode_rgb_png,max_zoom=MAX_ZOOM)
     checksum,size=file_identity(path)

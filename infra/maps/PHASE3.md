@@ -17,7 +17,8 @@ package includes its own DEM and contour archives, provenance and coverage;
 all must share vertical datum, DSM/DTM surface type and metre units.
 The current builder does not transform vertical datums, prove the true
 source resolution or blend DEM seams. Review these independently.
-Each package remains limited to 8,192 tiles and maximum native tile z15.
+Each collection package remains limited to 8,192 tiles and maximum native tile z15.
+Single country-scale packages have a separate bounded policy; see [Kenya coverage](PHASE_KENYA_COUNTRY.md).
 
 Schema V7 adds optional sorted terrain `details` and derived capability
 fields `coverage_mode`, `selection_policy`, `overview` and `details`.

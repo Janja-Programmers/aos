@@ -16,7 +16,8 @@ coverage is `[0,0,0,0,0,Z]` with Z >= 2 (recommend Z=6 for the existing
 not high-resolution worldwide photography. Detail minimum zoom must exceed
 overview maximum zoom and each detail source must have a finer reviewed
 ground sampling distance; overlapping detail rectangles are rejected.
-Each region has a maximum of 8,192 tiles and maximum tile zoom 19.
+Each collection region has a maximum of 8,192 tiles and maximum tile zoom 19.
+Single country-scale packages have a separate bounded policy; see [Kenya coverage](PHASE_KENYA_COUNTRY.md).
 The renderer overzooms the overview between detail regions and zoom levels;
 no higher source resolution is implied.
 
